@@ -36,3 +36,143 @@
 - [x] Add a control to fit the map to the journey and verify route overlays remain usable with cached map tiles offline. (`JournalPanel` Fit map button; `MapCanvas` `flyToLegsSignal`)
 - [~] Add focused tests for routed/unrouted transitions, persistence, branch restoration, and map rendering. (persistence and branch restoration covered; map-rendering assertions need Playwright and remain deferred)
 - [x] Update product and architecture documentation for persisted journey geometry and map presentation. (see `docs/PRODUCT.md` and `docs/ARCHITECTURE.md` in this batch)
+
+## 3. Themed map settings
+
+Let users choose how the traveller, the companion, routes, roads, places and labels look on the map, and offer themes that set all of these at once. This builds on Map look (`src/providers/mapLook.ts`, `useMapLook`, `MapLookControls`) and follows its rules: each setting works on its own, only explicit choices are saved, settings live in device settings (`UserSettings`) and not in the journey file, motion follows the motion setting (On/Auto/Off), and the photo is never changed.
+
+Batch 1 is the traveller and companion markers, companion colour, route style and walked roads. Batch 2 is themes, which only make sense once batch 1 exists. Batch 3 is places, labels and fog of war.
+
+### 3.0 Shared UX rules (apply to every task below)
+
+- [ ] **Placement.** Add a "Map style" section in Settings directly under "Map look", and a "Style" tab in the existing Layers popover (`MapLayersButton`), with tabs "Look" and "Style". Both places show the same state; changing one updates the other immediately.
+- [ ] **Control type.**
+  - Use a visual picker (a row of small preview tiles, each showing the option drawn on a map-coloured swatch, with a text label underneath) for appearance choices such as marker, route style and visited markers.
+  - Use a segmented control for 2–4 short text choices, such as label density.
+  - Use the existing `role="switch"` toggle only for on/off settings.
+  - Never use a bare `<select>` for something visual.
+- [ ] **Instant preview.** Every change applies to the live map within one frame, with no Save button. The map must not re-fly, re-fit or reload the style; only the changed layer or marker updates.
+- [ ] **Labels and help text.** Each setting gets a short name (2–3 words) and one plain sentence describing what changes on the map, in the same tone as the Map look descriptions. Notices (motion off, local archive, missing artwork) use the same amber notice style as Map look.
+- [ ] **Defaults.** Defaults reproduce today's map exactly (lime pin, solid lime route, dim visited dots, standard icons, local labels). Someone who never opens these settings sees no change after upgrading.
+- [ ] **Reset.** Each section has "Reset to defaults", shown only when something in that section differs from the defaults. A section with custom choices shows a small "Customised" tag next to its heading.
+- [ ] **Keyboard and screen readers.**
+  - Pickers are radio groups (`role="radiogroup"`). Arrow keys move between options and the selection follows focus.
+  - Each tile has an accessible name (for example "Traveller marker: pulsing dot") and shows a visible focus ring matching the existing `:focus-visible` style.
+  - The popover tabs use `role="tablist"`, and Escape keeps its current behaviour (closes the popover, not the map).
+- [ ] **Contrast.** Every marker and route option stays readable on the default map, with App colours on and off, at all four time-of-day tints and under the vignette. Aim for 3:1 non-text contrast against the surrounding map, and check it in screenshots for each combination.
+- [ ] **Touch and phone.**
+  - Picker tiles are at least 44×44 px.
+  - On phones (≤520px) tiles wrap to two per row in Settings and scroll horizontally in the popover. The popover stays above the dialogue, as fixed in #14.
+- [ ] **Motion.** Animated options (pulse, walking token, fading trail) show a static version when motion is off, with the notice "Paused: motion is off." The static version must still be clear without the animation.
+- [ ] **Storage shape.**
+  - Add one `UserSettings.mapStyle?: MapStyleChoices` object holding only explicit choices.
+  - Add `normalizeMapStyleChoices` to drop unknown keys and values, so older or newer settings files never break the map.
+- [ ] **Tests.**
+  - Unit tests for normalisation and default resolution.
+  - One Playwright test per batch that changes each setting and checks the map layer or marker state, plus screenshots for review.
+
+### 3.1 Traveller marker (batch 1)
+
+- [ ] Add a "Traveller marker" picker with these options:
+  - **Pin:** today's lime `maplibregl.Marker`, the default.
+  - **Pulsing dot:** a 14px lime dot with a soft ring that grows and fades every 2.4s.
+  - **Initial token:** a 28px circle in the traveller colour with the user's initial, or a compass glyph if there's no name.
+  - **Direction arrow:** points along the last leg's final bearing, or north before the first move.
+- [ ] Build every option as a custom HTML marker element sized from one CSS variable, so it scales evenly. Keep the existing arrival pulse (`pulseMarker`) and the travel-animation hide/reveal (`journey-marker-hidden`) working for every option.
+- [ ] Animate the pulsing ring with `transform: scale` and `opacity` only, as elsewhere in the app. With motion off, show the dot with a static ring.
+- [ ] Anchor the pin at its bottom and the other options at their centre, so the selected place doesn't appear to shift when switching options.
+- [ ] Give the marker an accessible label: "You are here: {place name}".
+- [ ] With 3D buildings on and the view tilted, markers must stay upright and must not sink behind extrusions. Check this in the 3D close-up screenshot.
+
+### 3.2 Companion marker and colour (batch 1)
+
+- [ ] Add a "Companion on the map" picker with these options:
+  - **Hidden:** the default, matching today's map.
+  - **Badge:** a 16px circle overlapping the traveller marker's top-right corner.
+  - **Walking beside:** a 26px token placed about 12px to the left of the traveller on screen. It follows the traveller during the travel animation, about 150ms behind.
+- [ ] Token artwork:
+  - Crop the token from the active persona's bundled sprite (`src/assets/sprites`, via `bundledPersonaSprites.ts`): a circular head-and-shoulders crop using `object-position`, with no new image files.
+  - If the persona has no sprite, use its initial on its colour.
+  - When the persona changes, cross-fade the token over 200ms (instant with motion off).
+- [ ] Add a "Companion colour" choice per persona, set in the persona editor rather than the map settings. Offer a palette of 8 colours, each checked for contrast against the default map and the green App colours palette. Store the colour on `PersonaProfile` (`color?: string`). Personas without one get a stable colour derived from their id, so existing personas don't all look the same.
+- [ ] Use the companion colour consistently:
+  - the token ring;
+  - the persona name in the chat (a small coloured dot before the name, never coloured text, to keep text contrast);
+  - companion-suggested highlights (the highlight outline takes the companion colour, with a note in the tooltip: "Suggested by {name}").
+- [ ] Clicking the companion token opens a small card with the persona name, a "Talk" button that focuses the input, and "Hide companion on map". The card closes on Escape or an outside click.
+- [ ] With the "Walking beside" option on, keep the token from covering place labels next to the traveller: if it would cover the selected place's label, move it to the right side instead.
+- [ ] Accessible name: "Companion: {name}". When the companion is hidden, nothing extra is announced.
+
+### 3.3 Route style (batch 1)
+
+- [ ] Add a "Route style" picker with these options:
+  - **Solid:** today's look, the default.
+  - **Footsteps:** round dots spaced along the line, using `line-dasharray` with round caps.
+  - **Inked:** a darker 1.5px outline under a lighter line, like pen on paper.
+  - **Glow:** a wide blurred line under a thin bright line.
+- [ ] Apply the style to the walking route and to the routed journey legs (`journey-legs-active`, `journey-legs-muted`). Keep `journey-legs-unrouted` visibly dashed and grey in every style, so a straight connector never looks like a walked route, as required in section 2.
+- [ ] Add a "Route colour" segmented control: "Theme" (lime, the default) or "Companion" (uses the companion colour from 3.2; disabled with the note "Pick a companion colour first" if the persona has none).
+- [ ] Muted earlier legs keep the chosen style at lower opacity, so the active leg always stands out.
+- [ ] Check that Flowing route lines (Map look) still draw on top of every style and that the travel animation's moving head still matches the chosen colour.
+- [ ] The previews in the picker show a short curved route on the default map swatch, drawn in the actual style.
+
+### 3.4 Walked roads (batch 1)
+
+- [ ] Add a "Walked roads" switch, off by default. When on, streets the user has already walked (the geometry of routed legs) get a soft wide underlay: lighter than the active route and wider than the road, so they read as worn paths rather than routes.
+- [ ] Route lines are drawn above the walked-road underlay, and labels stay above both.
+- [ ] Make the underlay fade in over 400ms when a new leg is added, or appear instantly with motion off.
+- [ ] Work with offline tiles and the local PMTiles archive, since it only uses the saved leg geometry. No notice is needed.
+- [ ] Add a "Road emphasis" segmented control:
+  - **Normal:** the default.
+  - **Footpaths:** footways, pedestrian streets and paths become brighter and slightly wider.
+  - **Focus route:** every road except the walked and active ones dims to 50%.
+  - Restore the original paint exactly when switching back, using the same approach as App colours (`palettePaint`).
+
+### 3.5 Themes (batch 2)
+
+- [ ] Add a "Theme" picker at the top of "Map style", above all other settings. Each tile shows a small static map preview with the theme's palette, marker and route style. Themes:
+
+  | Theme | Map look | Marker | Companion | Route | Visited | Labels | Sprite style |
+  |---|---|---|---|---|---|---|---|
+  | Field notes (default) | App colours, vignette, glow | Pin | Hidden | Solid | Dots | Local | Classic |
+  | Night city | App colours, glow, night tint forced | Pulsing dot | Badge | Glow | Numbered stops | Fewer | Anime |
+  | Storybook | App colours, vignette, no 3D | Initial token | Walking beside | Footsteps | Stamps | Local + English | Watercolour |
+  | Atlas | Standard colours, hill shading | Direction arrow | Hidden | Inked | Numbered stops | Landmarks only | Ink |
+  | Plain | Everything off | Pin | Hidden | Solid | Dots | Local | Classic |
+
+- [ ] Picking a theme fills in every Map look and Map style setting it defines. It does not change motion, the dialogue presentation mode or the map size.
+- [ ] Before applying a theme over custom choices, show an inline confirmation under the picker ("This replaces your custom map style." with "Apply" and "Cancel"). Don't use a modal.
+- [ ] After a theme is applied, changing any single setting keeps the theme selected but marks it "Customised". "Reset to {theme}" restores the theme's values.
+- [ ] Store the theme id plus explicit overrides, so an improved theme definition in a later release reaches users who haven't customised it.
+- [ ] Sprite style: if the theme names a sprite style the active persona doesn't have, keep the current sprite and say so in the tile's help text ("Aurelio has no noir portrait; keeping classic.").
+- [ ] Theme previews are static images or CSS drawings, never live map instances, so opening the picker stays fast on phones.
+
+### 3.6 Places and visited markers (batch 3)
+
+- [ ] Add a "Visited places" picker with these options:
+  - **Dots:** today's look, the default.
+  - **Numbered stops:** circles with the visit order, matching the Journal's "Journey so far" numbers.
+  - **Stamps:** a slightly rotated round outline with the place's first letter, like a passport stamp.
+  - **Photo thumbnails:** a 28px rounded square using the scene photo for that place when one exists, otherwise falling back to a numbered stop.
+- [ ] Visited markers must not collide with place icons: use symbol layers with collision on, falling back to the smaller dot at low zoom. Clicking one selects that place, like clicking a saved place does today.
+- [ ] Add a "Place icons" segmented control: "Standard" (default) or "Category dots", coloured dots using the colours of the highlight filters (Food, Cafés, Shopping and so on). A sketch-style icon set is out of scope until there is artwork for it.
+
+### 3.7 Labels (batch 3)
+
+- [ ] Add a "Label language" segmented control: "Local" (default), "English" or "Both". "Both" shows the local name with the English name underneath in smaller type, and only when they differ. Use the name fields already in the OpenMapTiles data (`name`, `name:en`, `name_int`); if `name:en` is missing, show the local name only.
+- [ ] Add a "Label density" segmented control: "All" (default), "Fewer" (hide minor street and point-of-interest labels below zoom 16) or "Landmarks only" (place names, major roads and sights).
+- [ ] Changing the language or density must never hide the selected place's name or the labels of highlighted places.
+- [ ] A serif or handwritten label font is out of scope: it needs self-hosted glyphs, and OpenFreeMap only serves its own fonts. Note this in `docs/DECISIONS.md`.
+
+### 3.8 Fog of war (batch 3)
+
+- [ ] Add a "Fog of war" switch, off by default. Areas the user hasn't visited are covered by a soft paper-coloured fog. Visited places and walked routes clear a 300 m radius that fades out at the edge.
+- [ ] Turning on Fog of war replaces Explored glow's dimming (the two must not stack). In the popover, Explored glow shows the note "Included in Fog of war."
+- [ ] Never fog the selected place, search results or highlighted places. Searching must still work everywhere.
+- [ ] Fade the fog in over 600ms when a place clears, or show it instantly with motion off.
+
+### 3.9 Documentation and review
+
+- [ ] Add Map style to `docs/PRODUCT.md` (the user-facing behaviour) and `docs/ARCHITECTURE.md` (the settings shape, marker elements, layer order). Record the theme storage decision in `docs/DECISIONS.md`.
+- [ ] For each batch, attach screenshots to the PR: desktop and phone, App colours on and off, night tint, 3D close-up, and motion off.
+- [ ] Before each batch is marked done, check it on one real phone and in Safari and Firefox.
