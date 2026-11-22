@@ -1,4 +1,5 @@
 import type { MapLookChoices } from '../providers/mapLook'
+import type { MapStyleChoices } from '../providers/mapStyle'
 
 export type Coordinates = [number, number]
 
@@ -67,6 +68,8 @@ export type UserSettings = {
   mapPanelWidth?: number
   /** Map effects the user switched on or off explicitly; the rest use their defaults (see providers/mapLook.ts). */
   mapLook?: MapLookChoices
+  /** Explicit map-style choices; unset values resolve to defaults and stay out of journey files. */
+  mapStyle?: MapStyleChoices
   personaProfiles?: PersonaProfile[]
   llmProvider: 'ollama' | 'openai' | 'lmstudio' | 'vllm' | 'custom'
   llmBaseUrl: string

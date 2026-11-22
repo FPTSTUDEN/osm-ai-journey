@@ -1,5 +1,6 @@
 import type { MapLookState } from '../hooks/useMapLook'
-import { MapLookControls } from './MapLookControls'
+import type { MapStyleState } from '../hooks/useMapStyle'
+import { MapLookControls, MapStyleControls } from './MapLookControls'
 import type { RefObject } from 'react'
 import type { PersonaProfile, UserSettings } from '../types/domain'
 import { DEFAULT_PERSONA_ID } from '../providers/config'
@@ -11,6 +12,8 @@ type JourneyItem = Record<MemoryKind, string>
 
 type SettingsDrawerProps = {
   mapLook: MapLookState
+  mapStyle: MapStyleState
+  motionEnabled: boolean
   settings: UserSettings
   onSettingsChange: (updates: Partial<UserSettings>) => void
   onProviderChange: (provider: UserSettings['llmProvider']) => void
@@ -74,6 +77,8 @@ export function SettingsDrawer({
   settings,
   onSettingsChange,
   mapLook,
+  mapStyle,
+  motionEnabled,
   onProviderChange,
   onClose,
   companionArtInputRef,
@@ -176,6 +181,11 @@ export function SettingsDrawer({
         <h3 id="map-look-title">Map look</h3>
         <p className="settings-note">Each effect is separate. The Layers button on the map has the same switches.</p>
         <MapLookControls mapLook={mapLook} />
+      </section>
+      <section className="map-style-settings" aria-labelledby="map-style-title">
+        <p className="memory-label">Map</p>
+        <h3 id="map-style-title">Map style</h3>
+        <MapStyleControls mapStyle={mapStyle} motionEnabled={motionEnabled} />
       </section>
       <section className="storage-overview" aria-labelledby="storage-overview-title">
         <div className="storage-overview-heading"><div><p className="storage-label">Browser storage</p><h3 id="storage-overview-title">Storage overview</h3></div><button type="button" onClick={onRefreshStorageOverview}>Refresh</button></div>

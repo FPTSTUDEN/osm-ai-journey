@@ -12,7 +12,9 @@ import { easeInOut, partialPath, travelKind, travelPath, travelTimeline } from '
 import type { JourneyLeg, MapViewport, Place, WalkingRoute } from '../types/domain'
 import type { MapBounds } from '../providers/placeFilters'
 import type { DayPhase, MapLook } from '../providers/mapLook'
+import { travellerMarkerBearing, type TravellerMarker } from '../providers/mapStyle'
 import { forgetStyleState, setBuildings3d, setExploredGlow, setFlowingRoutes, setGlobe, setHillshade, setPalette, setTimeTint, setVignette } from './mapLookEffects'
+import { createTravellerMarkerElement } from './travellerMarker'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl)
@@ -45,6 +47,7 @@ type MapCanvasProps = {
   onBoundsChange?: (bounds: MapBounds) => void
   /** Map look effects, each on or off (Settings → Map look). */
   look: MapLook
+  travellerMarker: TravellerMarker
   dayPhase: DayPhase
 }
 
@@ -155,10 +158,11 @@ function pulseMarker(element: HTMLElement | undefined, motionEnabled: boolean) {
   element.classList.add('marker-arrive')
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, dayPhase }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, dayPhase }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
+  const markerPlaceIdRef = useRef<string | null>(null)
   const flyTargetRef = useRef<{ center: [number, number]; zoom: number; pitch?: number } | null>(null)
   const zoneMarkersRef = useRef<Marker[]>([])
   const activeArchiveKeyRef = useRef<string | null>(null)
@@ -368,15 +372,24 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     if (!selectedPlace) {
       markerRef.current?.remove()
       markerRef.current = null
+      markerPlaceIdRef.current = null
       return
     }
 
     markerRef.current?.remove()
-    markerRef.current = new maplibregl.Marker({ color: '#d5ef9a' })
+    const placeChanged = markerPlaceIdRef.current !== selectedPlace.id
+    const element = createTravellerMarkerElement(travellerMarker, selectedPlace.name, motionEnabled, travellerMarkerBearing(legs))
+    if (travelRef.current.hiddenLegId) element.classList.add('journey-marker-hidden')
+    markerRef.current = new maplibregl.Marker({ element, anchor: travellerMarker === 'pin' ? 'bottom' : 'center' })
       .setLngLat(selectedPlace.coordinates)
       .addTo(map)
-    pulseMarker(markerRef.current.getElement(), motionEnabledRef.current)
+    markerPlaceIdRef.current = selectedPlace.id
+    if (placeChanged) pulseMarker(markerRef.current.getElement(), motionEnabled)
+  }, [legs, motionEnabled, selectedPlace, travellerMarker])
 
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !selectedPlace) return
     const pitch = arrivalPitch()
     const target = { center: selectedPlace.coordinates, zoom: Math.max(map.getZoom(), pitch === undefined ? 14 : 15.5), ...(pitch === undefined ? {} : { pitch }) }
     map.flyTo({ ...target, duration: motionEnabledRef.current ? 1000 : 0 })
@@ -402,7 +415,6 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const timers: number[] = []
     let frame = 0
     let finished = false
-    const markerElement = markerRef.current?.getElement()
     const travelData = (coordinates: [number, number][]) => ({
       type: 'FeatureCollection' as const,
       features: [
@@ -413,7 +425,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
 
     const restore = () => {
       travelRef.current = { hiddenLegId: null, cancel: null }
-      markerElement?.classList.remove('journey-marker-hidden')
+      markerRef.current?.getElement().classList.remove('journey-marker-hidden')
       if (mapRef.current !== map) return
       if (map.getLayer(headId)) map.removeLayer(headId)
       if (map.getLayer(lineId)) map.removeLayer(lineId)
@@ -426,7 +438,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       if (finished) return
       finished = true
       restore()
-      pulseMarker(markerElement, motionEnabledRef.current)
+      pulseMarker(markerRef.current?.getElement(), motionEnabledRef.current)
       if (mapRef.current !== map) return
       const pitch = arrivalPitch()
       const target = { center: leg.to.coordinates, zoom: Math.max(map.getZoom(), pitch === undefined ? 14 : 15.5), ...(pitch === undefined ? {} : { pitch }) }
@@ -449,7 +461,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       travelRef.current = { hiddenLegId: null, cancel: null }
       return
     }
-    markerElement?.classList.add('journey-marker-hidden')
+    markerRef.current?.getElement().classList.add('journey-marker-hidden')
     refreshLegsRef.current()
     if (map.getLayer('walking-route-line')) map.setPaintProperty('walking-route-line', 'line-opacity', 0)
     if (map.getLayer(FLOW_LAYER_ID)) map.setPaintProperty(FLOW_LAYER_ID, 'line-opacity', 0)

@@ -45,44 +45,44 @@ Batch 1 is the traveller and companion markers, companion colour, route style an
 
 ### 3.0 Shared UX rules (apply to every task below)
 
-- [ ] **Placement.** Add a "Map style" section in Settings directly under "Map look", and a "Style" tab in the existing Layers popover (`MapLayersButton`), with tabs "Look" and "Style". Both places show the same state; changing one updates the other immediately.
-- [ ] **Control type.**
-  - Use a visual picker (a row of small preview tiles, each showing the option drawn on a map-coloured swatch, with a text label underneath) for appearance choices such as marker, route style and visited markers.
+- [x] **Placement.** Add a "Map style" section in Settings directly under "Map look", and a "Style" tab in the existing Layers popover (`MapLayersButton`), with tabs "Look" and "Style". Both places show the same state; changing one updates the other immediately.
+- [~] **Control type.** (The traveller marker uses a map-swatch visual picker; segmented controls and switches will be added with their later settings.)
+  - [x] Use a visual picker (a row of small preview tiles, each showing the option drawn on a map-coloured swatch, with a text label underneath) for appearance choices such as marker, route style and visited markers.
   - Use a segmented control for 2–4 short text choices, such as label density.
   - Use the existing `role="switch"` toggle only for on/off settings.
   - Never use a bare `<select>` for something visual.
-- [ ] **Instant preview.** Every change applies to the live map within one frame, with no Save button. The map must not re-fly, re-fit or reload the style; only the changed layer or marker updates.
-- [ ] **Labels and help text.** Each setting gets a short name (2–3 words) and one plain sentence describing what changes on the map, in the same tone as the Map look descriptions. Notices (motion off, local archive, missing artwork) use the same amber notice style as Map look.
-- [ ] **Defaults.** Defaults reproduce today's map exactly (lime pin, solid lime route, dim visited dots, standard icons, local labels). Someone who never opens these settings sees no change after upgrading.
-- [ ] **Reset.** Each section has "Reset to defaults", shown only when something in that section differs from the defaults. A section with custom choices shows a small "Customised" tag next to its heading.
-- [ ] **Keyboard and screen readers.**
-  - Pickers are radio groups (`role="radiogroup"`). Arrow keys move between options and the selection follows focus.
+- [x] **Instant preview.** Every change applies to the live map within one frame, with no Save button. The map must not re-fly, re-fit or reload the style; only the changed layer or marker updates.
+- [x] **Labels and help text.** Each setting gets a short name (2–3 words) and one plain sentence describing what changes on the map, in the same tone as the Map look descriptions. Notices (motion off, local archive, missing artwork) use the same amber notice style as Map look.
+- [~] **Defaults.** Defaults reproduce today's map exactly (lime pin, solid lime route, dim visited dots, standard icons, local labels). Someone who never opens these settings sees no change after upgrading. (Unset marker choices resolve to the default pin; remaining defaults are exercised as those controls are added.)
+- [x] **Reset.** Each section has "Reset to defaults", shown only when something in that section differs from the defaults. A section with custom choices shows a small "Customised" tag next to its heading.
+- [x] **Keyboard and screen readers.**
+  - Use native radio inputs in a labelled fieldset so arrow keys move between options and the selection follows focus without custom keyboard handling.
   - Each tile has an accessible name (for example "Traveller marker: pulsing dot") and shows a visible focus ring matching the existing `:focus-visible` style.
   - The popover tabs use `role="tablist"`, and Escape keeps its current behaviour (closes the popover, not the map).
 - [ ] **Contrast.** Every marker and route option stays readable on the default map, with App colours on and off, at all four time-of-day tints and under the vignette. Aim for 3:1 non-text contrast against the surrounding map, and check it in screenshots for each combination.
-- [ ] **Touch and phone.**
+- [x] **Touch and phone.**
   - Picker tiles are at least 44×44 px.
   - On phones (≤520px) tiles wrap to two per row in Settings and scroll horizontally in the popover. The popover stays above the dialogue, as fixed in #14.
-- [ ] **Motion.** Animated options (pulse, walking token, fading trail) show a static version when motion is off, with the notice "Paused: motion is off." The static version must still be clear without the animation.
-- [ ] **Storage shape.**
+- [~] **Motion.** (The pulsing dot has a static ring and the required notice when motion is off; remaining animated options are not implemented yet.)
+- [x] **Storage shape.**
   - Add one `UserSettings.mapStyle?: MapStyleChoices` object holding only explicit choices.
   - Add `normalizeMapStyleChoices` to drop unknown keys and values, so older or newer settings files never break the map.
-- [ ] **Tests.**
+- [~] **Tests.** (Normalization/default-resolution unit coverage and the traveller-marker Playwright test are in place; screenshot review remains.)
   - Unit tests for normalisation and default resolution.
   - One Playwright test per batch that changes each setting and checks the map layer or marker state, plus screenshots for review.
 
 ### 3.1 Traveller marker (batch 1)
 
-- [ ] Add a "Traveller marker" picker with these options:
+- [x] Add a "Traveller marker" picker with these options:
   - **Pin:** today's lime `maplibregl.Marker`, the default.
   - **Pulsing dot:** a 14px lime dot with a soft ring that grows and fades every 2.4s.
   - **Initial token:** a 28px circle in the traveller colour with the user's initial, or a compass glyph if there's no name.
   - **Direction arrow:** points along the last leg's final bearing, or north before the first move.
-- [ ] Build every option as a custom HTML marker element sized from one CSS variable, so it scales evenly. Keep the existing arrival pulse (`pulseMarker`) and the travel-animation hide/reveal (`journey-marker-hidden`) working for every option.
-- [ ] Animate the pulsing ring with `transform: scale` and `opacity` only, as elsewhere in the app. With motion off, show the dot with a static ring.
-- [ ] Anchor the pin at its bottom and the other options at their centre, so the selected place doesn't appear to shift when switching options.
-- [ ] Give the marker an accessible label: "You are here: {place name}".
-- [ ] With 3D buildings on and the view tilted, markers must stay upright and must not sink behind extrusions. Check this in the 3D close-up screenshot.
+- [x] Build every option as a custom HTML marker element sized from one CSS variable, so it scales evenly. Keep the existing arrival pulse (`pulseMarker`) and the travel-animation hide/reveal (`journey-marker-hidden`) working for every option.
+- [x] Animate the pulsing ring with `transform: scale` and `opacity` only, as elsewhere in the app. With motion off, show the dot with a static ring.
+- [x] Anchor the pin at its bottom and the other options at their centre, so the selected place doesn't appear to shift when switching options.
+- [x] Give the marker an accessible label: "You are here: {place name}".
+- [~] With 3D buildings on and the view tilted, markers must stay upright and must not sink behind extrusions. Check this in the 3D close-up screenshot. (HTML marker remains upright; close-up screenshot review remains.)
 
 ### 3.2 Companion marker and colour (batch 1)
 

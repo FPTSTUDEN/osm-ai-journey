@@ -1,6 +1,7 @@
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID, DEFAULT_SETTINGS } from '../providers/config'
 import type { PersonaProfile, UserSettings } from '../types/domain'
 import { normalizeMapLookChoices } from '../providers/mapLook'
+import { normalizeMapStyleChoices } from '../providers/mapStyle'
 
 const SETTINGS_KEY = 'osm-ai-journey.settings.v1'
 
@@ -48,6 +49,7 @@ export function loadSettings(availableSpriteIds: readonly string[] = [DEFAULT_PE
       motionPreference: normalizeMotionPreference(saved.motionPreference),
       mapPanelWidth: normalizeMapPanelWidth(saved.mapPanelWidth),
       mapLook: normalizeMapLookChoices(saved.mapLook),
+      mapStyle: normalizeMapStyleChoices(saved.mapStyle),
       personaProfiles: normalizePersonaProfiles(saved.personaProfiles, saved, availableSpriteIds),
     }
   } catch {

@@ -15,6 +15,7 @@ import { journeyJson, parseJourneyJson } from '../src/storage/journeyTransfer'
 import { normalizeMessages } from '../src/storage/messages'
 import { normalizeMotionPreference, normalizePersonaProfiles, normalizeStoryPresentationMode } from '../src/storage/settings'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from '../src/providers/config'
+import { DEFAULT_MAP_STYLE, normalizeMapStyleChoices, resolveMapStyle, travellerMarkerBearing } from '../src/providers/mapStyle'
 import { parsePersonaSpriteFilename } from '../src/providers/personaSprites'
 import { defaultZoneFromViewport, followDefaultZone, isInZone, newZoneFromViewport, replaceOfflineZoneBounds, type OfflineZone } from '../src/storage/offlineZones'
 import { offlineIndexKey, searchOfflineIndex, writeOfflineIndex } from '../src/providers/offlineIndex'
@@ -117,6 +118,23 @@ test('initial map viewport restores free exploration and prioritizes a selected 
   assert.deepEqual(getInitialMapViewport(null, savedViewport), savedViewport)
   assert.deepEqual(getInitialMapViewport(null, null), DEFAULT_MAP_VIEWPORT)
   assert.deepEqual(getInitialMapViewport(place('destination', 'Destination'), savedViewport), { center: [2.35, 48.85], zoom: 14 })
+})
+
+test('map style choices normalize known values and drop unknown or malformed values', () => {
+  assert.deepEqual(normalizeMapStyleChoices({ travellerMarker: 'direction-arrow', walkedRoads: false, fogOfWar: true, futureChoice: 'unexpected', routeStyle: 'invalid' }), {
+    travellerMarker: 'direction-arrow',
+    walkedRoads: false,
+    fogOfWar: true,
+  })
+  assert.equal(normalizeMapStyleChoices({ travellerMarker: 'invalid', routeStyle: 3, extra: true }), undefined)
+  assert.equal(normalizeMapStyleChoices([]), undefined)
+})
+
+test('map style defaults preserve the current appearance and accept explicit choices', () => {
+  assert.equal(DEFAULT_MAP_STYLE.travellerMarker, 'pin')
+  assert.equal(resolveMapStyle(undefined).travellerMarker, 'pin')
+  assert.equal(resolveMapStyle({ travellerMarker: 'initial-token' }).travellerMarker, 'initial-token')
+  assert.equal(resolveMapStyle({}).routeStyle, 'solid')
 })
 
 test('weather codes map to readable condition labels', () => {
@@ -670,6 +688,17 @@ test('editing offline zone bounds invalidates its cache and rejects invalid coor
 
 const journeyPlace = (id: string, coordinates: [number, number]) => ({ id, name: id, coordinates, source: 'map' as const })
 const journeyLeg = (from: ReturnType<typeof journeyPlace> | null, to: ReturnType<typeof journeyPlace>, extra: Record<string, unknown> = {}) => ({ id: `${from?.id}-${to.id}`, from, to, routed: false, createdAt: '2026-01-01T00:00:00.000Z', ...extra })
+
+test('direction marker follows the last leg bearing and defaults to north', () => {
+  const origin = journeyPlace('Origin', [0, 0])
+  const north = journeyPlace('North', [0, 1])
+  const east = journeyPlace('East', [1, 0])
+  assert.equal(travellerMarkerBearing(undefined), 0)
+  assert.ok(Math.abs(travellerMarkerBearing([{ ...journeyLeg(origin, north) }]) - 0) < 1e-6)
+  assert.ok(Math.abs(travellerMarkerBearing([{ ...journeyLeg(origin, east) }]) - 90) < 1e-6)
+  const routedLeg = { ...journeyLeg(origin, east), routed: true, geometry: [[0, 0], [0, 1], [1, 1]] as [number, number][] }
+  assert.ok(Math.abs(travellerMarkerBearing([routedLeg]) - 90) < 0.02)
+})
 
 test('journey moves pick the animation that matches their data', () => {
   const pantheon = journeyPlace('Pantheon', [12.4768, 41.8986])

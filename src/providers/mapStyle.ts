@@ -1,0 +1,110 @@
+import type { JourneyLeg } from '../types/domain'
+
+export const TRAVELLER_MARKERS = ['pin', 'pulsing-dot', 'initial-token', 'direction-arrow'] as const
+export type TravellerMarker = (typeof TRAVELLER_MARKERS)[number]
+
+export const MAP_STYLE_THEMES = ['field-notes', 'night-city', 'storybook', 'atlas', 'plain'] as const
+export type MapStyleTheme = (typeof MAP_STYLE_THEMES)[number]
+
+export const COMPANION_MARKERS = ['hidden', 'badge', 'walking-beside'] as const
+export const ROUTE_STYLES = ['solid', 'footsteps', 'inked', 'glow'] as const
+export const ROUTE_COLORS = ['theme', 'companion'] as const
+export const ROAD_EMPHASIS = ['normal', 'footpaths', 'focus-route'] as const
+export const VISITED_MARKERS = ['dots', 'numbered-stops', 'stamps', 'photo-thumbnails'] as const
+export const PLACE_ICON_STYLES = ['standard', 'category-dots'] as const
+export const LABEL_LANGUAGES = ['local', 'english', 'both'] as const
+export const LABEL_DENSITIES = ['all', 'fewer', 'landmarks-only'] as const
+
+export type MapStyleChoices = Partial<{
+  theme: MapStyleTheme
+  travellerMarker: TravellerMarker
+  companionMarker: (typeof COMPANION_MARKERS)[number]
+  routeStyle: (typeof ROUTE_STYLES)[number]
+  routeColor: (typeof ROUTE_COLORS)[number]
+  walkedRoads: boolean
+  roadEmphasis: (typeof ROAD_EMPHASIS)[number]
+  visitedMarkers: (typeof VISITED_MARKERS)[number]
+  placeIcons: (typeof PLACE_ICON_STYLES)[number]
+  labelLanguage: (typeof LABEL_LANGUAGES)[number]
+  labelDensity: (typeof LABEL_DENSITIES)[number]
+  fogOfWar: boolean
+}>
+
+export type MapStyle = {
+  [Key in keyof MapStyleChoices]-?: NonNullable<MapStyleChoices[Key]>
+}
+
+export const DEFAULT_MAP_STYLE: MapStyle = {
+  theme: 'field-notes',
+  travellerMarker: 'pin',
+  companionMarker: 'hidden',
+  routeStyle: 'solid',
+  routeColor: 'theme',
+  walkedRoads: false,
+  roadEmphasis: 'normal',
+  visitedMarkers: 'dots',
+  placeIcons: 'standard',
+  labelLanguage: 'local',
+  labelDensity: 'all',
+  fogOfWar: false,
+}
+
+/** Resolve absent choices to today's map appearance and drop malformed or newer unsupported values on load. */
+export function normalizeMapStyleChoices(value: unknown): MapStyleChoices | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const saved = value as Record<string, unknown>
+  const choices: MapStyleChoices = {}
+  const enumChoice = <T extends string>(key: string, options: readonly T[]): T | undefined => {
+    const candidate = saved[key]
+    return typeof candidate === 'string' && options.includes(candidate as T) ? candidate as T : undefined
+  }
+
+  const theme = enumChoice('theme', MAP_STYLE_THEMES)
+  const travellerMarker = enumChoice('travellerMarker', TRAVELLER_MARKERS)
+  const companionMarker = enumChoice('companionMarker', COMPANION_MARKERS)
+  const routeStyle = enumChoice('routeStyle', ROUTE_STYLES)
+  const routeColor = enumChoice('routeColor', ROUTE_COLORS)
+  const roadEmphasis = enumChoice('roadEmphasis', ROAD_EMPHASIS)
+  const visitedMarkers = enumChoice('visitedMarkers', VISITED_MARKERS)
+  const placeIcons = enumChoice('placeIcons', PLACE_ICON_STYLES)
+  const labelLanguage = enumChoice('labelLanguage', LABEL_LANGUAGES)
+  const labelDensity = enumChoice('labelDensity', LABEL_DENSITIES)
+
+  if (theme) choices.theme = theme
+  if (travellerMarker) choices.travellerMarker = travellerMarker
+  if (companionMarker) choices.companionMarker = companionMarker
+  if (routeStyle) choices.routeStyle = routeStyle
+  if (routeColor) choices.routeColor = routeColor
+  if (typeof saved.walkedRoads === 'boolean') choices.walkedRoads = saved.walkedRoads
+  if (roadEmphasis) choices.roadEmphasis = roadEmphasis
+  if (visitedMarkers) choices.visitedMarkers = visitedMarkers
+  if (placeIcons) choices.placeIcons = placeIcons
+  if (labelLanguage) choices.labelLanguage = labelLanguage
+  if (labelDensity) choices.labelDensity = labelDensity
+  if (typeof saved.fogOfWar === 'boolean') choices.fogOfWar = saved.fogOfWar
+
+  return Object.keys(choices).length ? choices : undefined
+}
+
+export function resolveMapStyle(choices: MapStyleChoices | undefined): MapStyle {
+  return { ...DEFAULT_MAP_STYLE, ...(choices ?? {}) }
+}
+
+/** Return the final direction of the latest leg, or north before the first move. */
+export function travellerMarkerBearing(legs: readonly JourneyLeg[] | undefined): number {
+  const leg = legs?.at(-1)
+  if (!leg) return 0
+  const points = leg.geometry && leg.geometry.length > 1
+    ? leg.geometry
+    : leg.from ? [leg.from.coordinates, leg.to.coordinates] : []
+  if (points.length < 2) return 0
+
+  const [fromLng, fromLat] = points[points.length - 2]
+  const [toLng, toLat] = points[points.length - 1]
+  const fromLatitude = fromLat * Math.PI / 180
+  const toLatitude = toLat * Math.PI / 180
+  const longitudeDelta = (toLng - fromLng) * Math.PI / 180
+  const y = Math.sin(longitudeDelta) * Math.cos(toLatitude)
+  const x = Math.cos(fromLatitude) * Math.sin(toLatitude) - Math.sin(fromLatitude) * Math.cos(toLatitude) * Math.cos(longitudeDelta)
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360
+}

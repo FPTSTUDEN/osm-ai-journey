@@ -566,6 +566,42 @@ test('map panel is larger and offline-zone tools stay collapsed until opened', a
   await expect(zoneControls.locator('.zone-controls-content')).toBeVisible()
 })
 
+test('traveller marker choices stay in sync between Settings and the map Style tab', async ({ page }) => {
+  await mockSearch(page)
+  await resetBrowser(page)
+  await chooseOnlinePlace(page)
+
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  const popoverPicker = page.locator('.map-layers-popover .map-style-picker')
+  await popoverPicker.locator('.map-style-choice').filter({ hasText: 'Pulsing dot' }).click()
+  const pulsingOption = page.getByRole('radio', { name: 'Traveller marker: Pulsing dot' })
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('radio', { name: 'Traveller marker: Initial token' })).toBeChecked()
+  await page.keyboard.press('ArrowLeft')
+  await expect(pulsingOption).toBeChecked()
+  const marker = page.locator('.map-canvas .maplibregl-marker')
+  await expect(marker).toHaveClass(/traveller-map-marker--pulsing-dot/)
+  await expect(marker).toHaveAttribute('aria-label', 'You are here: Test Destination')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(page.getByText('Paused: motion is off.')).toBeVisible()
+  await expect(marker).toHaveAttribute('data-motion-enabled', 'false')
+  expect(await marker.evaluate((element) => getComputedStyle(element.querySelector('.traveller-marker-dot'), '::before').animationName)).toBe('none')
+
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  const settingsStyle = page.locator('.map-style-settings')
+  await expect(settingsStyle.getByRole('radio', { name: 'Traveller marker: Pulsing dot' })).toBeChecked()
+  await settingsStyle.locator('.map-style-choice').filter({ hasText: 'Direction arrow' }).click()
+  await expect(marker).toHaveClass(/traveller-map-marker--direction-arrow/)
+
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('osm-ai-journey.settings.v1') || '{}'))
+  expect(saved.mapStyle).toEqual({ travellerMarker: 'direction-arrow' })
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  await expect(page.getByRole('radio', { name: 'Traveller marker: Direction arrow' })).toBeChecked()
+})
+
 test('completes and restores an online destination journey', async ({ page }) => {
   test.setTimeout(60000)
   await mockSearch(page)

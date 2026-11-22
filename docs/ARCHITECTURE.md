@@ -10,3 +10,9 @@
 - Search reads the index generation associated with the selected bounds and max zoom, then filters results to those bounds. An incomplete zone may still have a usable index, but map tiles must be recached before the zone can be ready again.
 
 The index contains named point and classified polygon features supplied by the fetched vector tiles. Raster tiles are not searchable, and browser storage quotas or eviction can remove cached data.
+
+## Map style settings
+
+- `mapStyle` is an optional field in the browser's `UserSettings` record. It stores only explicit supported choices; `normalizeMapStyleChoices` drops unknown keys and invalid values, and `resolveMapStyle` supplies defaults. Journey timelines and exports do not contain these device preferences.
+- `useMapStyle` shares the resolved choices between the Settings controls and the map Layers popover's Style tab. Updating the traveller marker only replaces its MapLibre HTML marker; camera movement and map-style reloads remain tied to their existing effects.
+- `MapCanvas` builds the selected marker from a shared CSS size variable, anchors the pin at its tip and other markers at their centers, and keeps the place name as its accessible label. Direction-arrow rotation comes from the final segment of the latest journey leg. Motion state controls the pulsing ring without changing the marker choice.

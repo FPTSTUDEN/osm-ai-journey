@@ -16,6 +16,7 @@ import { useChat } from './hooks/useChat'
 import { useEntrySpeakers } from './hooks/useEntrySpeakers'
 import { usePlaceHighlight } from './hooks/usePlaceHighlight'
 import { useMapLook } from './hooks/useMapLook'
+import { useMapStyle } from './hooks/useMapStyle'
 import { placeFilterById } from './providers/placeFilters'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from './providers/config'
 import { PERSONA_SPRITES } from './providers/bundledPersonaSprites'
@@ -95,6 +96,7 @@ function App() {
   const storyOpening = storyMode && !selectedPlace && !messages.some((entry) => entry.role === 'user')
   const localPmtiles = useLocalPmtiles()
   const mapLook = useMapLook(settings, setSettings, motionEnabled, Boolean(localPmtiles.archive))
+  const mapStyle = useMapStyle(settings, setSettings)
   const [arrivalCard, setArrivalCard] = useState<ArrivalCardState | null>(null)
   // The scene label at the top waits while a move is animating and while the chapter card is up.
   const [sceneLabelHeld, setSceneLabelHeld] = useState(false)
@@ -374,6 +376,7 @@ function App() {
           savedPlaces={savedPlaces}
           onToggleSavedPlace={toggleSavedPlace}
           mapLook={mapLook}
+          mapStyle={mapStyle}
           onMapWidthChange={(mapPanelWidth) => setSettings((current) => ({ ...current, mapPanelWidth }))}
           localArchive={localPmtiles.archive}
         />
@@ -412,6 +415,8 @@ function App() {
         onClose={() => setShowSettings(false)}
         appSettings={appSettings}
         mapLook={mapLook}
+        mapStyle={mapStyle}
+        motionEnabled={motionEnabled}
         journeyActions={journeyActions}
         importInputRef={importInputRef}
         companionArtInputRef={companionArtInputRef}
