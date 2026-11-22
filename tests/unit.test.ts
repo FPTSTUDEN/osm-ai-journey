@@ -16,6 +16,7 @@ import { normalizeMessages } from '../src/storage/messages'
 import { normalizeMotionPreference, normalizePersonaProfiles, normalizeStoryPresentationMode } from '../src/storage/settings'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from '../src/providers/config'
 import { DEFAULT_MAP_STYLE, normalizeMapStyleChoices, resolveMapStyle, travellerMarkerBearing } from '../src/providers/mapStyle'
+import { PERSONA_COLOR_OPTIONS, resolvePersonaColor } from '../src/providers/personaColors'
 import { parsePersonaSpriteFilename } from '../src/providers/personaSprites'
 import { defaultZoneFromViewport, followDefaultZone, isInZone, newZoneFromViewport, replaceOfflineZoneBounds, type OfflineZone } from '../src/storage/offlineZones'
 import { offlineIndexKey, searchOfflineIndex, writeOfflineIndex } from '../src/providers/offlineIndex'
@@ -424,13 +425,24 @@ test('persona profiles migrate legacy settings and normalize built-in sprite cho
   assert.equal(migrated[0].id, DEFAULT_PERSONA_ID)
 
   const normalized = normalizePersonaProfiles([
-    { id: 'wayfinder', name: 'Wayfinder', instructions: 'Default', spriteId: 'aurelio' },
+    { id: 'wayfinder', name: 'Wayfinder', instructions: 'Default', spriteId: 'aurelio', color: PERSONA_COLOR_OPTIONS[1].color },
     { id: 'historian', name: 'Historian', instructions: 'Research carefully.', spriteId: 'historian-painterly' },
-    { id: 'custom', name: 'Custom', instructions: 'Custom prompt', spriteId: 'not-a-sprite' },
+    { id: 'custom', name: 'Custom', instructions: 'Custom prompt', spriteId: 'not-a-sprite', color: '#not-a-color' },
   ], undefined, ['aurelio', 'historian-painterly'])
   assert.equal(normalized[1].spriteId, 'historian-painterly')
   assert.equal(normalized[2].spriteId, DEFAULT_PERSONA.spriteId)
+  assert.equal(normalized[0].color, PERSONA_COLOR_OPTIONS[1].color)
+  assert.equal(normalized[2].color, undefined)
   assert.equal(normalizePersonaProfiles([]).length, 1)
+})
+
+test('persona colors are stable by id unless a supported color is explicitly chosen', () => {
+  assert.equal(PERSONA_COLOR_OPTIONS.length, 8)
+  assert.equal(new Set(PERSONA_COLOR_OPTIONS.map((option) => option.color)).size, 8)
+  assert.equal(resolvePersonaColor('persona-1'), resolvePersonaColor('persona-1'))
+  assert.notEqual(resolvePersonaColor(DEFAULT_PERSONA_ID), resolvePersonaColor('historian'))
+  assert.ok(PERSONA_COLOR_OPTIONS.some((option) => option.color === resolvePersonaColor('persona-1')))
+  assert.equal(resolvePersonaColor('persona-1', PERSONA_COLOR_OPTIONS[2].color), PERSONA_COLOR_OPTIONS[2].color)
 })
 
 test('story presentation settings accept supported modes and default invalid values to novel', () => {

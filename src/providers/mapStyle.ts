@@ -7,6 +7,7 @@ export const MAP_STYLE_THEMES = ['field-notes', 'night-city', 'storybook', 'atla
 export type MapStyleTheme = (typeof MAP_STYLE_THEMES)[number]
 
 export const COMPANION_MARKERS = ['hidden', 'badge', 'walking-beside'] as const
+export type CompanionMarker = (typeof COMPANION_MARKERS)[number]
 export const ROUTE_STYLES = ['solid', 'footsteps', 'inked', 'glow'] as const
 export const ROUTE_COLORS = ['theme', 'companion'] as const
 export const ROAD_EMPHASIS = ['normal', 'footpaths', 'focus-route'] as const
@@ -18,7 +19,7 @@ export const LABEL_DENSITIES = ['all', 'fewer', 'landmarks-only'] as const
 export type MapStyleChoices = Partial<{
   theme: MapStyleTheme
   travellerMarker: TravellerMarker
-  companionMarker: (typeof COMPANION_MARKERS)[number]
+  companionMarker: CompanionMarker
   routeStyle: (typeof ROUTE_STYLES)[number]
   routeColor: (typeof ROUTE_COLORS)[number]
   walkedRoads: boolean

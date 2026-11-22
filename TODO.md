@@ -63,7 +63,7 @@ Batch 1 is the traveller and companion markers, companion colour, route style an
 - [x] **Touch and phone.**
   - Picker tiles are at least 44×44 px.
   - On phones (≤520px) tiles wrap to two per row in Settings and scroll horizontally in the popover. The popover stays above the dialogue, as fixed in #14.
-- [~] **Motion.** (The pulsing dot has a static ring and the required notice when motion is off; remaining animated options are not implemented yet.)
+- [~] **Motion.** (The pulsing dot and walking-beside token show static versions with the required notice when motion is off; later animated options are not implemented yet.)
 - [x] **Storage shape.**
   - Add one `UserSettings.mapStyle?: MapStyleChoices` object holding only explicit choices.
   - Add `normalizeMapStyleChoices` to drop unknown keys and values, so older or newer settings files never break the map.
@@ -86,22 +86,23 @@ Batch 1 is the traveller and companion markers, companion colour, route style an
 
 ### 3.2 Companion marker and colour (batch 1)
 
-- [ ] Add a "Companion on the map" picker with these options:
+- [x] Add a "Companion on the map" picker with these options:
   - **Hidden:** the default, matching today's map.
   - **Badge:** a 16px circle overlapping the traveller marker's top-right corner.
   - **Walking beside:** a 26px token placed about 12px to the left of the traveller on screen. It follows the traveller during the travel animation, about 150ms behind.
-- [ ] Token artwork:
+- [x] Token artwork:
   - Crop the token from the active persona's bundled sprite (`src/assets/sprites`, via `bundledPersonaSprites.ts`): a circular head-and-shoulders crop using `object-position`, with no new image files.
   - If the persona has no sprite, use its initial on its colour.
   - When the persona changes, cross-fade the token over 200ms (instant with motion off).
-- [ ] Add a "Companion colour" choice per persona, set in the persona editor rather than the map settings. Offer a palette of 8 colours, each checked for contrast against the default map and the green App colours palette. Store the colour on `PersonaProfile` (`color?: string`). Personas without one get a stable colour derived from their id, so existing personas don't all look the same.
-- [ ] Use the companion colour consistently:
+- [x] Add a "Companion colour" choice per persona in the persona editor. Store the optional colour on `PersonaProfile`; personas without one get a stable colour derived from their id, so existing personas don't all look the same.
+- [~] Check the eight-colour palette against the default map and the green App colours palette in review screenshots. The token and chat dot use contrasting light/dark outlines; full screenshot review remains with the batch checklist.
+- [x] Use the companion colour consistently:
   - the token ring;
   - the persona name in the chat (a small coloured dot before the name, never coloured text, to keep text contrast);
   - companion-suggested highlights (the highlight outline takes the companion colour, with a note in the tooltip: "Suggested by {name}").
-- [ ] Clicking the companion token opens a small card with the persona name, a "Talk" button that focuses the input, and "Hide companion on map". The card closes on Escape or an outside click.
-- [ ] With the "Walking beside" option on, keep the token from covering place labels next to the traveller: if it would cover the selected place's label, move it to the right side instead.
-- [ ] Accessible name: "Companion: {name}". When the companion is hidden, nothing extra is announced.
+- [x] Clicking the companion token opens a small card with the persona name, a "Talk" button that focuses the input, and "Hide companion on map". The card closes on Escape or an outside click.
+- [x] With the "Walking beside" option on, keep the token from covering place labels next to the traveller: if it would cover the selected place's label, move it to the right side instead.
+- [x] Accessible name: "Companion: {name}". When the companion is hidden, nothing extra is announced.
 
 ### 3.3 Route style (batch 1)
 

@@ -2,7 +2,9 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { MAP_LOOK_EFFECTS, MAP_LOOK_INFO, mapLookNotice } from '../providers/mapLook'
 import type { MapLookState } from '../hooks/useMapLook'
 import type { MapStyleState } from '../hooks/useMapStyle'
-import { TRAVELLER_MARKERS, type TravellerMarker } from '../providers/mapStyle'
+import { COMPANION_MARKERS, TRAVELLER_MARKERS, type CompanionMarker, type TravellerMarker } from '../providers/mapStyle'
+import { resolvePersonaColor } from '../providers/personaColors'
+import type { PersonaProfile } from '../types/domain'
 import { travellerMarkerMarkup } from './travellerMarker'
 import { Icon } from './Icon'
 
@@ -41,9 +43,17 @@ const TRAVELLER_MARKER_LABELS: Record<TravellerMarker, string> = {
   'direction-arrow': 'Direction arrow',
 }
 
-export function MapStyleControls({ mapStyle, motionEnabled, compact = false }: { mapStyle: MapStyleState; motionEnabled: boolean; compact?: boolean }) {
+const COMPANION_MARKER_LABELS: Record<CompanionMarker, string> = {
+  hidden: 'Hidden',
+  badge: 'Badge',
+  'walking-beside': 'Walking beside',
+}
+
+export function MapStyleControls({ mapStyle, motionEnabled, activePersona, companionSpriteUrl, compact = false }: { mapStyle: MapStyleState; motionEnabled: boolean; activePersona: PersonaProfile; companionSpriteUrl: string | null; compact?: boolean }) {
   const idPrefix = useId()
-  const paused = mapStyle.style.travellerMarker === 'pulsing-dot' && !motionEnabled
+  const travellerPaused = mapStyle.style.travellerMarker === 'pulsing-dot' && !motionEnabled
+  const companionPaused = mapStyle.style.companionMarker === 'walking-beside' && !motionEnabled
+  const companionColor = resolvePersonaColor(activePersona.id, activePersona.color)
 
   return <div className={`map-style-controls ${compact ? 'map-style-controls-compact' : ''}`}>
     <div className="map-style-group-heading">
@@ -72,12 +82,44 @@ export function MapStyleControls({ mapStyle, motionEnabled, compact = false }: {
         </span>
       </label>)}
     </fieldset>
-    {paused && <p className="map-style-notice" role="status">Paused: motion is off.</p>}
+    {travellerPaused && <p className="map-style-notice" role="status">Paused: motion is off.</p>}
+    <div className="map-style-choice-group">
+      <div className="map-style-group-heading">
+        <div><h4>Companion on map</h4>{mapStyle.companionMarkerCustomised && <span className="map-style-customised">Customised</span>}</div>
+        {mapStyle.companionMarkerCustomised && <button type="button" className="map-look-reset" onClick={mapStyle.resetCompanionMarker}>Reset to defaults</button>}
+      </div>
+      <p className="map-style-description">Shows your companion beside your position on the map.</p>
+      <fieldset className="map-style-picker">
+        <legend className="sr-only">Companion on map</legend>
+        {COMPANION_MARKERS.map((marker) => <label key={marker} className={`map-style-choice ${mapStyle.style.companionMarker === marker ? 'selected' : ''}`}>
+          <input
+            className="map-style-choice-input"
+            type="radio"
+            name={`${idPrefix}-companion-marker`}
+            value={marker}
+            checked={mapStyle.style.companionMarker === marker}
+            aria-label={`Companion on map: ${COMPANION_MARKER_LABELS[marker]}`}
+            onChange={() => mapStyle.setCompanionMarker(marker)}
+          />
+          <span className="map-style-choice-content">
+            <span className="map-style-picker-swatch" aria-hidden="true">
+              <span className="map-style-picker-road" />
+              <span className={`map-style-picker-marker traveller-map-marker--${mapStyle.style.travellerMarker}`} dangerouslySetInnerHTML={{ __html: travellerMarkerMarkup(mapStyle.style.travellerMarker) }} />
+              {marker !== 'hidden' && <span className={`companion-picker-token companion-picker-token--${marker}`} style={{ backgroundColor: companionColor, borderColor: companionColor }}>
+                {companionSpriteUrl ? <img src={companionSpriteUrl} alt="" /> : <span>{activePersona.name.trim().charAt(0).toLocaleUpperCase() || '✦'}</span>}
+              </span>}
+            </span>
+            <span className="map-style-choice-label" aria-hidden="true">{COMPANION_MARKER_LABELS[marker]}</span>
+          </span>
+        </label>)}
+      </fieldset>
+      {companionPaused && <p className="map-style-notice" role="status">Paused: motion is off.</p>}
+    </div>
   </div>
 }
 
 /** The Layers button in the map header and its popover. Escape or a click outside closes it. */
-export function MapLayersButton({ mapLook, mapStyle, motionEnabled }: { mapLook: MapLookState; mapStyle: MapStyleState; motionEnabled: boolean }) {
+export function MapLayersButton({ mapLook, mapStyle, motionEnabled, activePersona, companionSpriteUrl }: { mapLook: MapLookState; mapStyle: MapStyleState; motionEnabled: boolean; activePersona: PersonaProfile; companionSpriteUrl: string | null }) {
   const [open, setOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'look' | 'style'>('look')
   const rootRef = useRef<HTMLDivElement>(null)
@@ -123,7 +165,7 @@ export function MapLayersButton({ mapLook, mapStyle, motionEnabled }: { mapLook:
         }}>Style</button>
       </div>
       <div id={panelId} role="tabpanel" aria-labelledby={activeTab === 'look' ? lookTabId : styleTabId}>
-        {activeTab === 'look' ? <><p className="eyebrow">Map look</p><MapLookControls mapLook={mapLook} compact /></> : <><p className="eyebrow">Map style</p><MapStyleControls mapStyle={mapStyle} motionEnabled={motionEnabled} compact /></>}
+        {activeTab === 'look' ? <><p className="eyebrow">Map look</p><MapLookControls mapLook={mapLook} compact /></> : <><p className="eyebrow">Map style</p><MapStyleControls mapStyle={mapStyle} motionEnabled={motionEnabled} activePersona={activePersona} companionSpriteUrl={companionSpriteUrl} compact /></>}
       </div>
     </div>}
   </div>

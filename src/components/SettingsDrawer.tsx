@@ -5,6 +5,7 @@ import type { RefObject } from 'react'
 import type { PersonaProfile, UserSettings } from '../types/domain'
 import { DEFAULT_PERSONA_ID } from '../providers/config'
 import { PERSONA_SPRITES } from '../providers/bundledPersonaSprites'
+import { PERSONA_COLOR_OPTIONS, resolvePersonaColor } from '../providers/personaColors'
 import type { StorageOverview } from '../storage/storageOverview'
 
 type MemoryKind = 'people' | 'entities' | 'facts'
@@ -154,6 +155,18 @@ export function SettingsDrawer({
         <div className="persona-profile-actions"><span>{activePersona.id === DEFAULT_PERSONA_ID ? 'Default persona' : 'Custom persona'}</span>{activePersona.id !== DEFAULT_PERSONA_ID && <button type="button" onClick={onPersonaDelete}>Delete persona</button>}</div>
         <label>Persona name<input value={activePersona.name} onChange={(event) => onPersonaUpdate({ name: event.target.value })} /></label>
         <label>Persona instructions<textarea className="persona-input" value={activePersona.instructions} onChange={(event) => onPersonaUpdate({ instructions: event.target.value })} rows={3} /></label>
+        <fieldset className="persona-color-setting">
+          <legend>Companion colour</legend>
+          <div className="persona-color-options">
+            {PERSONA_COLOR_OPTIONS.map((option) => <label key={option.id} className={resolvePersonaColor(activePersona.id, activePersona.color) === option.color ? 'selected' : ''}>
+              <input type="radio" name={`persona-color-${activePersona.id}`} value={option.color} checked={resolvePersonaColor(activePersona.id, activePersona.color) === option.color} aria-label={`Companion colour: ${option.label}`} onChange={() => onPersonaUpdate({ color: option.color })} />
+              <span className="persona-color-chip" style={{ backgroundColor: option.color }} aria-hidden="true" />
+              <span>{option.label}</span>
+            </label>)}
+          </div>
+          {activePersona.color && <button type="button" className="persona-color-reset" onClick={() => onPersonaUpdate({ color: undefined })}>Use automatic colour</button>}
+          <p className="settings-note">A stable accent for the map token, chat name, and suggested places.</p>
+        </fieldset>
         <label>Built-in sprite<select value={activePersona.spriteId} onChange={(event) => onPersonaUpdate({ spriteId: event.target.value as PersonaProfile['spriteId'] })}>{Object.entries(PERSONA_SPRITES).map(([id, sprite]) => <option key={id} value={id} title={sprite.description}>{sprite.label}</option>)}</select></label>
                 <div className="persona-art-preview"><img src={personaArtUrl} alt={`${activePersona.name || 'Persona'} portrait`} /><p>{hasCustomPersonaArt ? 'Custom portrait' : `${activeSprite?.description ?? 'Built-in portrait'} · used in Visual novel and Chat modes`}</p></div>
         <div className="companion-art-setting"><label>Use a custom portrait<input ref={companionArtInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { onUploadCompanionArt(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>{hasCustomPersonaArt && <button type="button" onClick={onRemoveCompanionArt}>Restore built-in sprite</button>}{companionArtError && <p className="connection-error" role="alert">{companionArtError}</p>}</div>
@@ -185,7 +198,7 @@ export function SettingsDrawer({
       <section className="map-style-settings" aria-labelledby="map-style-title">
         <p className="memory-label">Map</p>
         <h3 id="map-style-title">Map style</h3>
-        <MapStyleControls mapStyle={mapStyle} motionEnabled={motionEnabled} />
+        <MapStyleControls mapStyle={mapStyle} motionEnabled={motionEnabled} activePersona={activePersona} companionSpriteUrl={activeSprite?.src ?? null} />
       </section>
       <section className="storage-overview" aria-labelledby="storage-overview-title">
         <div className="storage-overview-heading"><div><p className="storage-label">Browser storage</p><h3 id="storage-overview-title">Storage overview</h3></div><button type="button" onClick={onRefreshStorageOverview}>Refresh</button></div>

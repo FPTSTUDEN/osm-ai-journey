@@ -56,10 +56,11 @@ function ChatEntryView({ entry, props }: { entry: ChatEntry; props: Props }) {
       </div>
       const author = props.speakerFor(entry)
       const speaker = block.type === 'dialogue' ? block.speaker : author.name
-      const imageUrl = isAuthor(speaker, entry, author.name) ? author.imageUrl : null
+      const isCompanion = isAuthor(speaker, entry, author.name)
+      const imageUrl = isCompanion ? author.imageUrl : null
       return <article className={`chat-line ${entry.id === props.animatedEntryId && block.id === finalDialogueId ? 'speaker-focus' : ''}`} key={block.id}>
         <CharacterAvatar name={speaker} imageUrl={imageUrl} />
-        <div className="chat-bubble"><span className="chat-speaker">{speaker}</span><p>{block.text}</p></div>
+        <div className="chat-bubble"><span className="chat-speaker">{isCompanion && <i className="persona-color-dot" style={{ backgroundColor: author.color }} aria-hidden="true" />}{speaker}</span><p>{block.text}</p></div>
       </article>
     })}
   </div>
@@ -81,9 +82,11 @@ function VisualNovelEntry({ entry, props }: { entry: ChatEntry; props: Props }) 
       const isActiveBlock = block.id === activeBlockId
       if (block.type === 'scene') return <div className={`vn-event ${entry.id === props.animatedEntryId ? 'scene-transition' : ''} ${isActiveBlock ? 'story-block-arrive' : ''}`} key={block.id}><span>Scene</span><p>{block.text}</p></div>
       if (block.type === 'narration') return <p className={`vn-narration ${isActiveBlock ? 'story-block-arrive' : ''}`} key={block.id}>{block.text}</p>
-      const speaker = block.type === 'dialogue' ? block.speaker : props.speakerFor(entry).name
+      const author = props.speakerFor(entry)
+      const speaker = block.type === 'dialogue' ? block.speaker : author.name
+      const isCompanion = isAuthor(speaker, entry, author.name)
       return <div className={`vn-dialogue ${entry.id === props.animatedEntryId && block.id === finalDialogueId ? 'speaker-focus' : ''} ${isActiveBlock ? 'story-block-arrive' : ''}`} key={block.id}>
-        <span className="vn-nameplate">{speaker}</span>
+        <span className="vn-nameplate">{isCompanion && <i className="persona-color-dot" style={{ backgroundColor: author.color }} aria-hidden="true" />}{speaker}</span>
         <p>{block.text}</p>
       </div>
     })}
@@ -96,7 +99,7 @@ export function StoryMessageList(props: Props) {
   const conversationDepth = props.expanded || props.mode === 'chat' ? 'conversation-expanded' : 'conversation-latest'
   return <div className={`conversation ${conversationDepth} story-conversation story-conversation-${props.mode}`} role="log" aria-live="polite" aria-label="Journey story">
     {props.mode === 'visual-novel' && <div className="vn-character-stage" aria-label="Story character">
-      <div className="vn-character vn-character-left"><CharacterAvatar name={stageSpeaker.name} imageUrl={stageSpeaker.imageUrl} side="left" /><span>{stageSpeaker.name}</span></div>
+      <div className="vn-character vn-character-left"><CharacterAvatar name={stageSpeaker.name} imageUrl={stageSpeaker.imageUrl} side="left" /><span><i className="persona-color-dot" style={{ backgroundColor: stageSpeaker.color }} aria-hidden="true" />{stageSpeaker.name}</span></div>
     </div>}
     <div className={`story-entry-list ${props.mode === 'visual-novel' ? 'story-entry-list-vn' : ''}`}>
       {props.entries.map((entry) => props.mode === 'chat'

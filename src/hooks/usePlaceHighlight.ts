@@ -29,16 +29,18 @@ export function usePlaceHighlight({ loadedPlaces, origin, settings }: Options) {
   const [filter, setFilter] = useState<PlaceFilter | null>(null)
   /** Persona name when the companion suggested this highlight. */
   const [suggestedBy, setSuggestedBy] = useState<string | null>(null)
+  const [suggestedColor, setSuggestedColor] = useState<string | null>(null)
   const [bounds, setBounds] = useState<MapBounds | null>(null)
   const [focusId, setFocusId] = useState<string | null>(null)
   const [area, setArea] = useState<AreaState>({ state: 'idle' })
   const abort = useRef<AbortController | null>(null)
 
-  const select = useCallback((next: PlaceFilter | null, by: string | null = null) => {
+  const select = useCallback((next: PlaceFilter | null, by: string | null = null, color: string | null = null) => {
     abort.current?.abort()
     abort.current = null
     setFilter(next)
     setSuggestedBy(next ? by : null)
+    setSuggestedColor(next ? color : null)
     setFocusId(null)
     setArea((current) => next && 'filterId' in current && current.filterId === next.id && current.state !== 'loading' ? current : { state: 'idle' })
   }, [])
@@ -79,7 +81,7 @@ export function usePlaceHighlight({ loadedPlaces, origin, settings }: Options) {
       .sort((a, b) => a.meters - b.meters || a.place.name.localeCompare(b.place.name))
   }, [allMatches, bounds, origin])
 
-  return { filter, suggestedBy, select, clear, bounds, setBounds, focusId, setFocusId, area, searchArea, allMatches, inView, usedAreaSearch: areaPlaces.length > 0 }
+  return { filter, suggestedBy, suggestedColor, select, clear, bounds, setBounds, focusId, setFocusId, area, searchArea, allMatches, inView, usedAreaSearch: areaPlaces.length > 0 }
 }
 
 export type PlaceHighlight = ReturnType<typeof usePlaceHighlight>

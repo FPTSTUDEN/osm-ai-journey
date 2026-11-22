@@ -602,6 +602,58 @@ test('traveller marker choices stay in sync between Settings and the map Style t
   await expect(page.getByRole('radio', { name: 'Traveller marker: Direction arrow' })).toBeChecked()
 })
 
+test('companion marker uses the persona colour, follows the traveller, and exposes its card actions', async ({ page }) => {
+  await mockSearch(page)
+  await resetBrowser(page)
+
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Journey settings' })
+  await settings.getByRole('radio', { name: 'Companion colour: Ember' }).check()
+  await expect(page.locator('.dialogue-nameplate .persona-color-dot')).toHaveCSS('background-color', 'rgb(255, 114, 94)')
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('osm-ai-journey.settings.v1') || '{}'))
+  expect(saved.personaProfiles.find((profile) => profile.id === 'wayfinder').color).toBe('#ff725e')
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+
+  await chooseOnlinePlace(page)
+  await expect(page.locator('.map-canvas .companion-map-token')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  const picker = page.locator('.map-layers-popover .map-style-picker').nth(1)
+  await picker.locator('.map-style-choice').filter({ hasText: 'Badge' }).click()
+  const companion = page.locator('.map-canvas .companion-map-token')
+  await expect(companion).toHaveAttribute('aria-label', 'Companion: The Wayfinder')
+  await expect(companion.locator('img')).toHaveAttribute('src', /aurelio-sprite-classic/)
+  await expect(companion.evaluate((element) => getComputedStyle(element).getPropertyValue('--companion-color').trim())).resolves.toBe('#ff725e')
+  await page.getByRole('button', { name: 'Map style' }).click()
+
+  await companion.click()
+  const card = page.getByRole('dialog', { name: 'Companion card for The Wayfinder' })
+  await expect(card).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(card).toBeHidden()
+
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  await page.locator('.map-layers-popover .map-style-picker').nth(1).locator('.map-style-choice').filter({ hasText: 'Walking beside' }).click()
+  const walkingMarker = page.locator('.map-canvas .companion-marker-anchor')
+  await expect(walkingMarker).toHaveClass(/companion-marker-anchor--walking-beside/)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(page.getByText('Paused: motion is off.')).toBeVisible()
+  await expect(walkingMarker).toHaveAttribute('data-motion-enabled', 'false')
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await companion.click()
+  await card.getByRole('button', { name: 'Talk' }).click()
+  await expect(page.locator('.composer textarea')).toBeFocused()
+
+  await companion.click()
+  await page.locator('.map-header-title').click()
+  await expect(card).toBeHidden()
+  await companion.click()
+  await card.getByRole('button', { name: 'Hide companion on map' }).click()
+  await expect(companion).toHaveCount(0)
+})
+
 test('completes and restores an online destination journey', async ({ page }) => {
   test.setTimeout(60000)
   await mockSearch(page)

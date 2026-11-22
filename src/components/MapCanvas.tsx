@@ -12,9 +12,10 @@ import { easeInOut, partialPath, travelKind, travelPath, travelTimeline } from '
 import type { JourneyLeg, MapViewport, Place, WalkingRoute } from '../types/domain'
 import type { MapBounds } from '../providers/placeFilters'
 import type { DayPhase, MapLook } from '../providers/mapLook'
-import { travellerMarkerBearing, type TravellerMarker } from '../providers/mapStyle'
+import { travellerMarkerBearing, type CompanionMarker, type TravellerMarker } from '../providers/mapStyle'
 import { forgetStyleState, setBuildings3d, setExploredGlow, setFlowingRoutes, setGlobe, setHillshade, setPalette, setTimeTint, setVignette } from './mapLookEffects'
 import { createTravellerMarkerElement } from './travellerMarker'
+import { closeCompanionCard, createCompanionMarkerElement, updateCompanionMarkerElement } from './companionMarker'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl)
@@ -48,6 +49,15 @@ type MapCanvasProps = {
   /** Map look effects, each on or off (Settings → Map look). */
   look: MapLook
   travellerMarker: TravellerMarker
+  companionMarker: CompanionMarker
+  companionPersonaId: string
+  companionName: string
+  companionColor: string
+  companionSpriteUrl: string | null
+  onCompanionTalk: () => void
+  onHideCompanion: () => void
+  highlightSuggestedBy: string | null
+  highlightColor: string
   dayPhase: DayPhase
 }
 
@@ -158,10 +168,29 @@ function pulseMarker(element: HTMLElement | undefined, motionEnabled: boolean) {
   element.classList.add('marker-arrive')
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, dayPhase }: MapCanvasProps) {
+function companionOffset(mode: CompanionMarker, marker: TravellerMarker): [number, number] {
+  if (mode === 'badge') return marker === 'pin' ? [0, -18] : [0, 0]
+  return marker === 'pin' ? [-25, -18] : [-25, 0]
+}
+
+function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [number, number], styleReady: boolean): boolean {
+  if (!styleReady) return false
+  const symbolLayers = map.getStyle().layers.filter((layer) => layer.type === 'symbol').map((layer) => layer.id)
+  if (!symbolLayers.length) return false
+  const point = map.project(place.coordinates)
+  const half = 13
+  const bounds: [[number, number], [number, number]] = [
+    [point.x + offset[0] - half, point.y + offset[1] - half],
+    [point.x + offset[0] + half, point.y + offset[1] + half],
+  ]
+  return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
+}
+
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor, dayPhase }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
+  const companionMarkerRef = useRef<Marker | null>(null)
   const markerPlaceIdRef = useRef<string | null>(null)
   const flyTargetRef = useRef<{ center: [number, number]; zoom: number; pitch?: number } | null>(null)
   const zoneMarkersRef = useRef<Marker[]>([])
@@ -172,6 +201,9 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const onViewportChangeRef = useRef(onViewportChange)
   const onZoneBoundsChangeRef = useRef(onZoneBoundsChange)
   const motionEnabledRef = useRef(motionEnabled)
+  const companionMarkerModeRef = useRef(companionMarker)
+  const onCompanionTalkRef = useRef(onCompanionTalk)
+  const onHideCompanionRef = useRef(onHideCompanion)
   // Legs restored with the journey are drawn as they are; only a leg added while the map is open is animated.
   const lastLegIdRef = useRef<string | undefined>(legs?.at(-1)?.id)
   const travelRef = useRef<{ hiddenLegId: string | null; cancel: (() => void) | null }>({ hiddenLegId: null, cancel: null })
@@ -180,6 +212,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const onHighlightHoverRef = useRef(onHighlightHover)
   const onBoundsChangeRef = useRef(onBoundsChange)
   const highlightFocusRef = useRef(highlightFocusId)
+  const highlightSuggestedByRef = useRef(highlightSuggestedBy)
   const lookRef = useRef(look)
   // Bumped on every style load (first load and offline archive switches): look effects re-apply to the new style.
   const [styleGeneration, setStyleGeneration] = useState(0)
@@ -191,9 +224,13 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   onViewportChangeRef.current = onViewportChange
   onZoneBoundsChangeRef.current = onZoneBoundsChange
   motionEnabledRef.current = motionEnabled
+  companionMarkerModeRef.current = companionMarker
+  onCompanionTalkRef.current = onCompanionTalk
+  onHideCompanionRef.current = onHideCompanion
   onHighlightHoverRef.current = onHighlightHover
   onBoundsChangeRef.current = onBoundsChange
   highlightFocusRef.current = highlightFocusId
+  highlightSuggestedByRef.current = highlightSuggestedBy
   lookRef.current = look
 
   /** Tilt for arrival fly-ins: only with 3D buildings, motion on, and the online style (archives have no heights). */
@@ -315,7 +352,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
           const name = document.createElement('strong')
           name.textContent = place.name
           const meta = document.createElement('span')
-          meta.textContent = `${hit.overlay === 'saved' ? 'Want to go · ' : ''}${(place.subcategory ?? place.category ?? 'place').replace(/_/g, ' ')} · OpenStreetMap`
+          const suggestedBy = hit.overlay === 'highlight' && highlightSuggestedByRef.current ? `Suggested by ${highlightSuggestedByRef.current} · ` : ''
+          meta.textContent = `${suggestedBy}${hit.overlay === 'saved' ? 'Want to go · ' : ''}${(place.subcategory ?? place.category ?? 'place').replace(/_/g, ' ')} · OpenStreetMap`
           card.append(name, meta)
           hoverPopup.setLngLat(place.coordinates).setDOMContent(card).addTo(map)
         }, 150)
@@ -358,6 +396,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       window.clearTimeout(hoverTimer)
       hoverPopup.remove()
       markerRef.current?.remove()
+      companionMarkerRef.current?.remove()
+      companionMarkerRef.current = null
       map.remove()
       mapRef.current = null
       if (activeArchiveKeyRef.current) pmtilesProtocol.tiles.delete(activeArchiveKeyRef.current)
@@ -386,6 +426,87 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     markerPlaceIdRef.current = selectedPlace.id
     if (placeChanged) pulseMarker(markerRef.current.getElement(), motionEnabled)
   }, [legs, motionEnabled, selectedPlace, travellerMarker])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !selectedPlace || companionMarker === 'hidden') {
+      companionMarkerRef.current?.remove()
+      companionMarkerRef.current = null
+      return
+    }
+
+    const options = { personaId: companionPersonaId, name: companionName, color: companionColor, spriteUrl: companionSpriteUrl, marker: companionMarker, motionEnabled }
+    let marker = companionMarkerRef.current
+    if (!marker) {
+      const element = createCompanionMarkerElement(options)
+      marker = new maplibregl.Marker({ element, anchor: 'center', offset: companionOffset(companionMarker, travellerMarker) })
+        .setLngLat(selectedPlace.coordinates)
+        .addTo(map)
+      companionMarkerRef.current = marker
+    } else {
+      updateCompanionMarkerElement(marker.getElement(), options)
+      marker.setOffset(companionOffset(companionMarker, travellerMarker))
+      marker.setLngLat(selectedPlace.coordinates)
+    }
+
+    const element = marker.getElement()
+    const tokenButton = element.querySelector<HTMLButtonElement>('.companion-map-token')
+    const card = element.querySelector<HTMLElement>('.companion-map-card')
+    const talkButton = element.querySelector<HTMLButtonElement>('.companion-map-card-talk')
+    const hideButton = element.querySelector<HTMLButtonElement>('.companion-map-card-hide')
+    if (!tokenButton || !card || !talkButton || !hideButton) return
+
+    const toggleCard = (event: MouseEvent) => {
+      event.stopPropagation()
+      card.hidden = !card.hidden
+      tokenButton.setAttribute('aria-expanded', String(!card.hidden))
+    }
+    const talk = (event: MouseEvent) => {
+      event.stopPropagation()
+      closeCompanionCard(element)
+      onCompanionTalkRef.current()
+    }
+    const hide = (event: MouseEvent) => {
+      event.stopPropagation()
+      closeCompanionCard(element)
+      onHideCompanionRef.current()
+    }
+    const closeOutside = (event: PointerEvent) => {
+      if (!element.contains(event.target as Node)) closeCompanionCard(element)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || card.hidden) return
+      event.preventDefault()
+      event.stopPropagation()
+      closeCompanionCard(element)
+      tokenButton.focus()
+    }
+    const syncOffset = () => {
+      let offset = companionOffset(companionMarker, travellerMarker)
+      if (companionMarker === 'walking-beside' && selectedPlaceLabelOverlaps(map, selectedPlace, offset, styleReadyRef.current)) offset = [-offset[0], offset[1]]
+      companionMarkerRef.current?.setOffset(offset)
+    }
+    const syncWhileMapMoves = () => {
+      if (companionMarker === 'walking-beside') syncOffset()
+    }
+
+    tokenButton.addEventListener('click', toggleCard)
+    talkButton.addEventListener('click', talk)
+    hideButton.addEventListener('click', hide)
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', closeOnEscape)
+    map.on('moveend', syncWhileMapMoves)
+    syncOffset()
+
+    return () => {
+      tokenButton.removeEventListener('click', toggleCard)
+      talkButton.removeEventListener('click', talk)
+      hideButton.removeEventListener('click', hide)
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', closeOnEscape)
+      map.off('moveend', syncWhileMapMoves)
+    }
+  }, [companionColor, companionMarker, companionName, companionPersonaId, companionSpriteUrl, motionEnabled, selectedPlace, styleGeneration, travellerMarker])
 
   useEffect(() => {
     const map = mapRef.current
@@ -437,6 +558,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const finish = () => {
       if (finished) return
       finished = true
+      companionMarkerRef.current?.setLngLat(leg.to.coordinates)
       restore()
       pulseMarker(markerRef.current?.getElement(), motionEnabledRef.current)
       if (mapRef.current !== map) return
@@ -462,6 +584,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       return
     }
     markerRef.current?.getElement().classList.add('journey-marker-hidden')
+    if (companionMarkerModeRef.current === 'walking-beside') companionMarkerRef.current?.setLngLat(path[0])
     refreshLegsRef.current()
     if (map.getLayer('walking-route-line')) map.setPaintProperty('walking-route-line', 'line-opacity', 0)
     if (map.getLayer(FLOW_LAYER_ID)) map.setPaintProperty(FLOW_LAYER_ID, 'line-opacity', 0)
@@ -479,9 +602,16 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       const start = performance.now()
       const step = (now: number) => {
         if (mapRef.current !== map) return
-        const t = Math.min(1, (now - start) / drawMs)
+        const elapsed = now - start
+        const t = Math.min(1, elapsed / drawMs)
         ;(map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined)?.setData(travelData(partialPath(path, easeInOut(t))))
-        if (t < 1) frame = requestAnimationFrame(step)
+        const companionFollowing = companionMarkerModeRef.current === 'walking-beside'
+        if (companionFollowing) {
+          const companionProgress = Math.max(0, Math.min(1, (elapsed - 150) / drawMs))
+          const companionPosition = partialPath(path, easeInOut(companionProgress)).at(-1)
+          if (companionPosition) companionMarkerRef.current?.setLngLat(companionPosition)
+        }
+        if (t < 1 || (companionFollowing && elapsed < drawMs + 150)) frame = requestAnimationFrame(step)
         else finish()
       }
       frame = requestAnimationFrame(step)
@@ -696,8 +826,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       const font = styleFont(map)
       const focus: ExpressionSpecification = ['==', ['get', 'focus'], true]
       const layers: Array<Parameters<MapLibreMap['addLayer']>[0] & { id: string }> = [
-        { id: 'place-highlights-halo', type: 'circle', source: HIGHLIGHT_SOURCE, paint: { 'circle-radius': ['case', focus, 16, 10], 'circle-color': '#d5ef9a', 'circle-opacity': ['case', focus, 0.32, 0.16], 'circle-stroke-color': '#d5ef9a', 'circle-stroke-width': 1.5, 'circle-stroke-opacity': 0.75 } },
-        { id: 'place-highlights-dot', type: 'circle', source: HIGHLIGHT_SOURCE, paint: { 'circle-radius': ['case', focus, 6, 4.5], 'circle-color': '#d5ef9a', 'circle-stroke-color': '#12201c', 'circle-stroke-width': 2 } },
+        { id: 'place-highlights-halo', type: 'circle', source: HIGHLIGHT_SOURCE, paint: { 'circle-radius': ['case', focus, 16, 10], 'circle-color': highlightColor, 'circle-opacity': ['case', focus, 0.32, 0.16], 'circle-stroke-color': '#12201c', 'circle-stroke-width': 2.5, 'circle-stroke-opacity': 0.9 } },
+        { id: 'place-highlights-dot', type: 'circle', source: HIGHLIGHT_SOURCE, paint: { 'circle-radius': ['case', focus, 6, 4.5], 'circle-color': highlightColor, 'circle-stroke-color': '#f4f1df', 'circle-stroke-width': 1.5 } },
       ]
       if (font) layers.push({ id: 'place-highlights-label', type: 'symbol', source: HIGHLIGHT_SOURCE, minzoom: 13, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': ['case', focus, 12.5, 11], 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 9 }, paint: { 'text-color': '#eef4e6', 'text-halo-color': '#12201c', 'text-halo-width': 1.4 } } as Parameters<MapLibreMap['addLayer']>[0] & { id: string })
       for (const layer of layers) if (!map.getLayer(layer.id)) map.addLayer(layer)
@@ -719,7 +849,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         map.setPaintProperty(id, 'text-opacity', original.text ?? 1)
       }
     }
-  }, [highlights, localArchive, styleGeneration])
+  }, [highlightColor, highlights, localArchive, styleGeneration])
 
   // Focus (hovered list item) only changes feature properties, so redraw the data without touching the layers.
   useEffect(() => {

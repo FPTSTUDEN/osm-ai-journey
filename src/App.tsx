@@ -33,6 +33,7 @@ function App() {
   const storyPanelState = useStoryPanels()
   const { storyMode, storyPanels, settingsOpen: showSettings, setSettingsOpen: setShowSettings, toggleStoryPanel, closeAllPanels, toggleMode, settingsButton } = storyPanelState
   const companionArtInputRef = useRef<HTMLInputElement>(null)
+  const composerInputRef = useRef<HTMLTextAreaElement>(null)
   const {
     selectedPlace, setSelectedPlace, personaId, setPersonaId, mapViewport, setMapViewport, messages, setMessages,
     destinationHistory, setDestinationHistory, currentScene, setCurrentScene, narrativeEvents,
@@ -122,10 +123,10 @@ function App() {
     onQueryChanged: () => setPendingDestination(null),
   })
   const placeHighlight = usePlaceHighlight({ loadedPlaces: mapSearch.places, origin: selectedPlace?.coordinates ?? mapViewport?.center ?? null, settings })
-  function showSuggestedPlaces(filterId: string, suggestedBy: string) {
+  function showSuggestedPlaces(filterId: string, suggestedBy: string, suggestedColor: string) {
     const filter = placeFilterById(filterId)
     if (!filter) return
-    placeHighlight.select(filter, suggestedBy)
+    placeHighlight.select(filter, suggestedBy, suggestedColor)
     if (storyMode && !storyPanels.includes('map')) toggleStoryPanel('map')
   }
   // The reply just generated in this session (not restored or switched-to history) highlights its suggested kind
@@ -137,7 +138,10 @@ function App() {
     handledSuggestionId.current = latestEntry.id
     const filterId = latestEntry.role === 'assistant' ? latestEntry.storyTurn?.highlight : undefined
     const filter = filterId ? placeFilterById(filterId) : null
-    if (filter && storyPanels.includes('map')) placeHighlight.select(filter, speakerFor(latestEntry).name)
+    if (filter && storyPanels.includes('map')) {
+      const speaker = speakerFor(latestEntry)
+      placeHighlight.select(filter, speaker.name, speaker.color)
+    }
   }, [chat.animatedEntryId, chat.llmState, latestEntry, placeHighlight, speakerFor, storyPanels])
   const journeyActions = useJourneyManagement({
     resetChat: chat.reset,
@@ -377,12 +381,15 @@ function App() {
           onToggleSavedPlace={toggleSavedPlace}
           mapLook={mapLook}
           mapStyle={mapStyle}
+          activePersona={activePersona}
+          onFocusComposer={() => composerInputRef.current?.focus()}
           onMapWidthChange={(mapPanelWidth) => setSettings((current) => ({ ...current, mapPanelWidth }))}
           localArchive={localPmtiles.archive}
         />
         <DialogueBox
           entries={messages}
           speakerFor={speakerFor}
+          composerInputRef={composerInputRef}
           onShowSuggestedPlaces={showSuggestedPlaces}
           message={message}
           onMessageChange={setMessage}

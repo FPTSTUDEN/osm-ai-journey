@@ -59,6 +59,7 @@ export type PersonaProfile = {
   name: string
   instructions: string
   spriteId: PersonaSpriteId
+  color?: string
 }
 
 export type UserSettings = {
