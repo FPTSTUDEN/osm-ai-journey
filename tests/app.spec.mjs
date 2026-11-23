@@ -602,6 +602,33 @@ test('traveller marker choices stay in sync between Settings and the map Style t
   await expect(page.getByRole('radio', { name: 'Traveller marker: Direction arrow' })).toBeChecked()
 })
 
+test('route style and colour stay in sync between Settings and the map Style tab', async ({ page }) => {
+  await mockSearch(page)
+  await resetBrowser(page)
+  await chooseOnlinePlace(page)
+
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  const popover = page.locator('.map-layers-popover')
+  await popover.locator('.map-route-style-picker .map-style-choice').filter({ hasText: 'Glow' }).click()
+  await popover.locator('.map-style-segmented label').filter({ hasText: 'Companion' }).click()
+  await expect(popover.getByRole('radio', { name: 'Route style: Glow' })).toBeChecked()
+  await expect(popover.getByRole('radio', { name: 'Route colour: Companion' })).toBeChecked()
+
+  let saved = await page.evaluate(() => JSON.parse(localStorage.getItem('osm-ai-journey.settings.v1') || '{}'))
+  expect(saved.mapStyle).toMatchObject({ routeStyle: 'glow', routeColor: 'companion' })
+
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  const settingsStyle = page.locator('.map-style-settings')
+  await expect(settingsStyle.getByRole('radio', { name: 'Route style: Glow' })).toBeChecked()
+  await expect(settingsStyle.getByRole('radio', { name: 'Route colour: Companion' })).toBeChecked()
+  await settingsStyle.getByRole('button', { name: 'Reset to defaults' }).last().click()
+
+  saved = await page.evaluate(() => JSON.parse(localStorage.getItem('osm-ai-journey.settings.v1') || '{}'))
+  expect(saved.mapStyle).toBeUndefined()
+})
+
 test('companion marker uses the persona colour, follows the traveller, and exposes its card actions', async ({ page }) => {
   await mockSearch(page)
   await resetBrowser(page)

@@ -15,7 +15,7 @@ import { journeyJson, parseJourneyJson } from '../src/storage/journeyTransfer'
 import { normalizeMessages } from '../src/storage/messages'
 import { normalizeMotionPreference, normalizePersonaProfiles, normalizeStoryPresentationMode } from '../src/storage/settings'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from '../src/providers/config'
-import { DEFAULT_MAP_STYLE, normalizeMapStyleChoices, resolveMapStyle, travellerMarkerBearing } from '../src/providers/mapStyle'
+import { DEFAULT_MAP_STYLE, normalizeMapStyleChoices, resolveMapStyle, routeLineAppearance, travellerMarkerBearing } from '../src/providers/mapStyle'
 import { PERSONA_COLOR_OPTIONS, resolvePersonaColor } from '../src/providers/personaColors'
 import { parsePersonaSpriteFilename } from '../src/providers/personaSprites'
 import { defaultZoneFromViewport, followDefaultZone, isInZone, newZoneFromViewport, replaceOfflineZoneBounds, type OfflineZone } from '../src/storage/offlineZones'
@@ -122,12 +122,14 @@ test('initial map viewport restores free exploration and prioritizes a selected 
 })
 
 test('map style choices normalize known values and drop unknown or malformed values', () => {
-  assert.deepEqual(normalizeMapStyleChoices({ travellerMarker: 'direction-arrow', walkedRoads: false, fogOfWar: true, futureChoice: 'unexpected', routeStyle: 'invalid' }), {
+  assert.deepEqual(normalizeMapStyleChoices({ travellerMarker: 'direction-arrow', walkedRoads: false, fogOfWar: true, routeStyle: 'glow', routeColor: 'companion', futureChoice: 'unexpected' }), {
     travellerMarker: 'direction-arrow',
     walkedRoads: false,
     fogOfWar: true,
+    routeStyle: 'glow',
+    routeColor: 'companion',
   })
-  assert.equal(normalizeMapStyleChoices({ travellerMarker: 'invalid', routeStyle: 3, extra: true }), undefined)
+  assert.equal(normalizeMapStyleChoices({ travellerMarker: 'invalid', routeStyle: 3, routeColor: 'blue', extra: true }), undefined)
   assert.equal(normalizeMapStyleChoices([]), undefined)
 })
 
@@ -136,6 +138,20 @@ test('map style defaults preserve the current appearance and accept explicit cho
   assert.equal(resolveMapStyle(undefined).travellerMarker, 'pin')
   assert.equal(resolveMapStyle({ travellerMarker: 'initial-token' }).travellerMarker, 'initial-token')
   assert.equal(resolveMapStyle({}).routeStyle, 'solid')
+})
+
+test('route styles produce distinct paint while retaining the chosen route colour', () => {
+  const footsteps = routeLineAppearance('footsteps', '#ff725e', 4, 0.9)
+  assert.equal(footsteps.color, '#ff725e')
+  assert.deepEqual(footsteps.dasharray, [0.15, 2.1])
+
+  const inked = routeLineAppearance('inked', '#ff725e', 4, 0.9)
+  assert.deepEqual(inked.underlay, { color: '#172521', width: 7, opacity: 0.9 })
+
+  const glow = routeLineAppearance('glow', '#ff725e', 4, 0.9)
+  assert.equal(glow.color, '#ff725e')
+  assert.equal(glow.width, 3)
+  assert.deepEqual(glow.underlay, { color: '#ff725e', width: 10, opacity: 0.9 * 0.38, blur: 4 })
 })
 
 test('weather codes map to readable condition labels', () => {

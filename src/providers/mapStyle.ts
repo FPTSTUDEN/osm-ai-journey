@@ -9,7 +9,9 @@ export type MapStyleTheme = (typeof MAP_STYLE_THEMES)[number]
 export const COMPANION_MARKERS = ['hidden', 'badge', 'walking-beside'] as const
 export type CompanionMarker = (typeof COMPANION_MARKERS)[number]
 export const ROUTE_STYLES = ['solid', 'footsteps', 'inked', 'glow'] as const
+export type RouteStyle = (typeof ROUTE_STYLES)[number]
 export const ROUTE_COLORS = ['theme', 'companion'] as const
+export type RouteColor = (typeof ROUTE_COLORS)[number]
 export const ROAD_EMPHASIS = ['normal', 'footpaths', 'focus-route'] as const
 export const VISITED_MARKERS = ['dots', 'numbered-stops', 'stamps', 'photo-thumbnails'] as const
 export const PLACE_ICON_STYLES = ['standard', 'category-dots'] as const
@@ -20,8 +22,8 @@ export type MapStyleChoices = Partial<{
   theme: MapStyleTheme
   travellerMarker: TravellerMarker
   companionMarker: CompanionMarker
-  routeStyle: (typeof ROUTE_STYLES)[number]
-  routeColor: (typeof ROUTE_COLORS)[number]
+  routeStyle: RouteStyle
+  routeColor: RouteColor
   walkedRoads: boolean
   roadEmphasis: (typeof ROAD_EMPHASIS)[number]
   visitedMarkers: (typeof VISITED_MARKERS)[number]
@@ -33,6 +35,26 @@ export type MapStyleChoices = Partial<{
 
 export type MapStyle = {
   [Key in keyof MapStyleChoices]-?: NonNullable<MapStyleChoices[Key]>
+}
+
+export type RouteLineAppearance = {
+  color: string
+  width: number
+  opacity: number
+  dasharray?: number[]
+  blur?: number
+  underlay?: { color: string; width: number; opacity: number; blur?: number }
+}
+
+export function routeLineAppearance(style: RouteStyle, color: string, width: number, opacity: number): RouteLineAppearance {
+  const line: RouteLineAppearance = { color, width, opacity }
+  if (style === 'footsteps') line.dasharray = [0.15, 2.1]
+  if (style === 'inked') line.underlay = { color: '#172521', width: width + 3, opacity }
+  if (style === 'glow') {
+    line.width = Math.max(2, width - 1)
+    line.underlay = { color, width: width + 6, opacity: opacity * 0.38, blur: 4 }
+  }
+  return line
 }
 
 export const DEFAULT_MAP_STYLE: MapStyle = {

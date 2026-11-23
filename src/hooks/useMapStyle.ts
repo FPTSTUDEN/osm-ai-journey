@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import { DEFAULT_MAP_STYLE, resolveMapStyle, type CompanionMarker, type TravellerMarker } from '../providers/mapStyle'
+import { DEFAULT_MAP_STYLE, resolveMapStyle, type CompanionMarker, type RouteColor, type RouteStyle, type TravellerMarker } from '../providers/mapStyle'
 import type { UserSettings } from '../types/domain'
 
 /** Shared map-style choices for Settings and the map's Style tab. */
@@ -11,6 +11,12 @@ export function useMapStyle(settings: UserSettings, setSettings: Dispatch<SetSta
   }, [setSettings])
   const setCompanionMarker = useCallback((companionMarker: CompanionMarker) => {
     setSettings((current) => ({ ...current, mapStyle: { ...current.mapStyle, companionMarker } }))
+  }, [setSettings])
+  const setRouteStyle = useCallback((routeStyle: RouteStyle) => {
+    setSettings((current) => ({ ...current, mapStyle: { ...current.mapStyle, routeStyle } }))
+  }, [setSettings])
+  const setRouteColor = useCallback((routeColor: RouteColor) => {
+    setSettings((current) => ({ ...current, mapStyle: { ...current.mapStyle, routeColor } }))
   }, [setSettings])
   const resetTravellerMarker = useCallback(() => {
     setSettings((current) => {
@@ -26,10 +32,18 @@ export function useMapStyle(settings: UserSettings, setSettings: Dispatch<SetSta
       return { ...current, mapStyle: Object.keys(remaining).length ? remaining : undefined }
     })
   }, [setSettings])
+  const resetRouteStyle = useCallback(() => {
+    setSettings((current) => {
+      if (!current.mapStyle) return current
+      const { routeStyle: _routeStyle, routeColor: _routeColor, ...remaining } = current.mapStyle
+      return { ...current, mapStyle: Object.keys(remaining).length ? remaining : undefined }
+    })
+  }, [setSettings])
   const travellerMarkerCustomised = style.travellerMarker !== DEFAULT_MAP_STYLE.travellerMarker
   const companionMarkerCustomised = style.companionMarker !== DEFAULT_MAP_STYLE.companionMarker
+  const routeStyleCustomised = style.routeStyle !== DEFAULT_MAP_STYLE.routeStyle || style.routeColor !== DEFAULT_MAP_STYLE.routeColor
 
-  return { style, setTravellerMarker, resetTravellerMarker, travellerMarkerCustomised, setCompanionMarker, resetCompanionMarker, companionMarkerCustomised }
+  return { style, setTravellerMarker, resetTravellerMarker, travellerMarkerCustomised, setCompanionMarker, resetCompanionMarker, companionMarkerCustomised, setRouteStyle, setRouteColor, resetRouteStyle, routeStyleCustomised }
 }
 
 export type MapStyleState = ReturnType<typeof useMapStyle>

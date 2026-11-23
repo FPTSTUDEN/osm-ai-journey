@@ -12,7 +12,7 @@ import { easeInOut, partialPath, travelKind, travelPath, travelTimeline } from '
 import type { JourneyLeg, MapViewport, Place, WalkingRoute } from '../types/domain'
 import type { MapBounds } from '../providers/placeFilters'
 import type { DayPhase, MapLook } from '../providers/mapLook'
-import { travellerMarkerBearing, type CompanionMarker, type TravellerMarker } from '../providers/mapStyle'
+import { routeLineAppearance, travellerMarkerBearing, type CompanionMarker, type RouteColor, type RouteStyle, type TravellerMarker } from '../providers/mapStyle'
 import { forgetStyleState, setBuildings3d, setExploredGlow, setFlowingRoutes, setGlobe, setHillshade, setPalette, setTimeTint, setVignette } from './mapLookEffects'
 import { createTravellerMarkerElement } from './travellerMarker'
 import { closeCompanionCard, createCompanionMarkerElement, updateCompanionMarkerElement } from './companionMarker'
@@ -50,6 +50,8 @@ type MapCanvasProps = {
   look: MapLook
   travellerMarker: TravellerMarker
   companionMarker: CompanionMarker
+  routeStyle: RouteStyle
+  routeColor: RouteColor
   companionPersonaId: string
   companionName: string
   companionColor: string
@@ -64,6 +66,22 @@ type MapCanvasProps = {
 /** Camera tilt on arrival when 3D buildings are on. */
 const ARRIVAL_PITCH = 50
 const FLOW_LAYER_ID = 'look-flow-line'
+
+function applyRouteLinePaint(map: MapLibreMap, lineId: string, underlayId: string, appearance: ReturnType<typeof routeLineAppearance>) {
+  if (map.getLayer(lineId)) {
+    map.setPaintProperty(lineId, 'line-color', appearance.color)
+    map.setPaintProperty(lineId, 'line-width', appearance.width)
+    map.setPaintProperty(lineId, 'line-opacity', appearance.opacity)
+    map.setPaintProperty(lineId, 'line-blur', appearance.blur ?? 0)
+    map.setPaintProperty(lineId, 'line-dasharray', appearance.dasharray)
+  }
+  if (map.getLayer(underlayId)) {
+    map.setPaintProperty(underlayId, 'line-color', appearance.underlay?.color ?? appearance.color)
+    map.setPaintProperty(underlayId, 'line-width', appearance.underlay?.width ?? 0)
+    map.setPaintProperty(underlayId, 'line-opacity', appearance.underlay?.opacity ?? 0)
+    map.setPaintProperty(underlayId, 'line-blur', appearance.underlay?.blur ?? 0)
+  }
+}
 
 /** Overlay layers whose features stand for a known `Place` (looked up by the feature's `placeId`), not raw map data. */
 type OverlayKind = 'highlight' | 'saved'
@@ -186,7 +204,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor, dayPhase }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor, dayPhase }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -206,7 +224,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const onHideCompanionRef = useRef(onHideCompanion)
   // Legs restored with the journey are drawn as they are; only a leg added while the map is open is animated.
   const lastLegIdRef = useRef<string | undefined>(legs?.at(-1)?.id)
-  const travelRef = useRef<{ hiddenLegId: string | null; cancel: (() => void) | null }>({ hiddenLegId: null, cancel: null })
+  const travelRef = useRef<{ hiddenLegId: string | null; kind: 'routed' | 'unrouted' | 'far' | null; cancel: (() => void) | null }>({ hiddenLegId: null, kind: null, cancel: null })
   const refreshLegsRef = useRef<() => void>(() => {})
   const overlayPlacesRef = useRef<Record<OverlayKind, Map<string, Place>>>({ highlight: new Map(), saved: new Map() })
   const onHighlightHoverRef = useRef(onHighlightHover)
@@ -214,6 +232,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const highlightFocusRef = useRef(highlightFocusId)
   const highlightSuggestedByRef = useRef(highlightSuggestedBy)
   const lookRef = useRef(look)
+  const routePresentationRef = useRef({ routeStyle, routeColor, companionColor })
+  routePresentationRef.current = { routeStyle, routeColor, companionColor }
   // Bumped on every style load (first load and offline archive switches): look effects re-apply to the new style.
   const [styleGeneration, setStyleGeneration] = useState(0)
   const styleReadyRef = useRef(false)
@@ -532,6 +552,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const path = travelPath(leg)
     const sourceId = 'journey-travel'
     const lineId = 'journey-travel-line'
+    const underlayId = 'journey-travel-underlay'
     const headId = 'journey-travel-head'
     const timers: number[] = []
     let frame = 0
@@ -545,13 +566,16 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     })
 
     const restore = () => {
-      travelRef.current = { hiddenLegId: null, cancel: null }
+      travelRef.current = { hiddenLegId: null, kind: null, cancel: null }
       markerRef.current?.getElement().classList.remove('journey-marker-hidden')
       if (mapRef.current !== map) return
       if (map.getLayer(headId)) map.removeLayer(headId)
       if (map.getLayer(lineId)) map.removeLayer(lineId)
+      if (map.getLayer(underlayId)) map.removeLayer(underlayId)
       if (map.getSource(sourceId)) map.removeSource(sourceId)
-      if (map.getLayer('walking-route-line')) map.setPaintProperty('walking-route-line', 'line-opacity', 0.9)
+      const presentation = routePresentationRef.current
+      const color = presentation.routeColor === 'companion' ? presentation.companionColor : '#d5ef9a'
+      applyRouteLinePaint(map, 'walking-route-line', 'walking-route-underlay', routeLineAppearance(presentation.routeStyle, color, 4, 0.9))
       if (map.getLayer(FLOW_LAYER_ID)) map.setPaintProperty(FLOW_LAYER_ID, 'line-opacity', 0.85)
       refreshLegsRef.current()
     }
@@ -570,6 +594,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
 
     travelRef.current = {
       hiddenLegId: leg.id,
+      kind,
       cancel: () => {
         cancelAnimationFrame(frame)
         timers.forEach((timer) => window.clearTimeout(timer))
@@ -580,7 +605,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       // Throws if the style itself is not loaded yet (isStyleLoaded() is also false while tiles load, so not used).
       map.addSource(sourceId, { type: 'geojson', data: travelData([path[0]]) })
     } catch {
-      travelRef.current = { hiddenLegId: null, cancel: null }
+      travelRef.current = { hiddenLegId: null, kind: null, cancel: null }
       return
     }
     markerRef.current?.getElement().classList.add('journey-marker-hidden')
@@ -588,8 +613,14 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     refreshLegsRef.current()
     if (map.getLayer('walking-route-line')) map.setPaintProperty('walking-route-line', 'line-opacity', 0)
     if (map.getLayer(FLOW_LAYER_ID)) map.setPaintProperty(FLOW_LAYER_ID, 'line-opacity', 0)
-    map.addLayer({ id: lineId, type: 'line', source: sourceId, filter: ['==', ['get', 'part'], 'line'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#d5ef9a', 'line-width': kind === 'routed' ? 4.5 : 3, 'line-opacity': 0.95, ...(kind === 'routed' ? {} : { 'line-dasharray': [1.2, 1.6] }) } })
-    map.addLayer({ id: headId, type: 'circle', source: sourceId, filter: ['==', ['get', 'part'], 'head'], paint: { 'circle-radius': 6, 'circle-color': '#d5ef9a', 'circle-stroke-color': '#12201c', 'circle-stroke-width': 2 } })
+    const presentation = routePresentationRef.current
+    const routeLineColor = presentation.routeColor === 'companion' ? presentation.companionColor : '#d5ef9a'
+    const isRouted = kind === 'routed'
+    const appearance = routeLineAppearance(isRouted ? presentation.routeStyle : 'solid', isRouted ? routeLineColor : '#a5b6aa', isRouted ? 4.5 : 3, 0.95)
+    if (!isRouted) appearance.dasharray = [1.2, 1.6]
+    map.addLayer({ id: underlayId, type: 'line', source: sourceId, filter: ['==', ['get', 'part'], 'line'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': appearance.underlay?.color ?? appearance.color, 'line-width': appearance.underlay?.width ?? 0, 'line-opacity': appearance.underlay?.opacity ?? 0, 'line-blur': appearance.underlay?.blur ?? 0 } })
+    map.addLayer({ id: lineId, type: 'line', source: sourceId, filter: ['==', ['get', 'part'], 'line'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': appearance.color, 'line-width': appearance.width, 'line-opacity': appearance.opacity, 'line-blur': appearance.blur ?? 0, ...(appearance.dasharray ? { 'line-dasharray': appearance.dasharray } : {}) } })
+    map.addLayer({ id: headId, type: 'circle', source: sourceId, filter: ['==', ['get', 'part'], 'head'], paint: { 'circle-radius': 6, 'circle-color': appearance.color, 'circle-stroke-color': '#12201c', 'circle-stroke-width': 2 } })
 
     map.stop()
     flyTargetRef.current = null
@@ -732,8 +763,10 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     if (!map || !route) return
     const sourceId = 'walking-route'
     const layerId = 'walking-route-line'
+    const underlayId = 'walking-route-underlay'
     const removeRoute = () => {
       if (map.getLayer(layerId)) map.removeLayer(layerId)
+      if (map.getLayer(underlayId)) map.removeLayer(underlayId)
       if (map.getSource(sourceId)) map.removeSource(sourceId)
     }
     const drawRoute = () => {
@@ -743,7 +776,10 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: route.coordinates } },
       })
       const animating = travelRef.current.hiddenLegId !== null
-      map.addLayer({ id: layerId, type: 'line', source: sourceId, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#d5ef9a', 'line-width': 4, 'line-opacity': animating ? 0 : 0.9 } })
+      const color = routeColor === 'companion' ? companionColor : '#d5ef9a'
+      const appearance = routeLineAppearance(routeStyle, color, 4, animating ? 0 : 0.9)
+      map.addLayer({ id: underlayId, type: 'line', source: sourceId, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': appearance.underlay?.color ?? appearance.color, 'line-width': appearance.underlay?.width ?? 0, 'line-opacity': appearance.underlay?.opacity ?? 0, 'line-blur': appearance.underlay?.blur ?? 0 } })
+      map.addLayer({ id: layerId, type: 'line', source: sourceId, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': appearance.color, 'line-width': appearance.width, 'line-opacity': appearance.opacity, 'line-blur': appearance.blur ?? 0, ...(appearance.dasharray ? { 'line-dasharray': appearance.dasharray } : {}) } })
       // While a move is animating, the travel effect owns the camera and reveals this line at the end.
       if (route.coordinates.length > 1 && !animating) {
         const bounds = route.coordinates.reduce((result, coordinate) => result.extend(coordinate), new maplibregl.LngLatBounds(route.coordinates[0], route.coordinates[0]))
@@ -754,7 +790,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     return removeRoute
   }, [route, localArchive, styleGeneration])
 
-  // Journey legs overlay: one source, three layers (solid muted, solid active, dashed unrouted).
+  // Journey legs overlay: earlier and active routed legs share the selected style; unrouted legs stay dashed grey.
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
@@ -765,8 +801,10 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       if (existing) existing.setData(data)
       else map.addSource(sourceId, { type: 'geojson', data })
       const layers: Array<Parameters<MapLibreMap['addLayer']>[0] & { id: string }> = [
-        { id: 'journey-legs-muted', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], false]], paint: { 'line-color': '#88a37b', 'line-width': 2.5, 'line-opacity': 0.55 } },
-        { id: 'journey-legs-active', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], true]], paint: { 'line-color': '#d5ef9a', 'line-width': 4.5, 'line-opacity': 0.95 } },
+        { id: 'journey-legs-muted-underlay', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], false]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#172521', 'line-width': 0, 'line-opacity': 0 } },
+        { id: 'journey-legs-muted', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], false]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#88a37b', 'line-width': 2.5, 'line-opacity': 0.55 } },
+        { id: 'journey-legs-active-underlay', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], true]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#172521', 'line-width': 0, 'line-opacity': 0 } },
+        { id: 'journey-legs-active', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], true]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#d5ef9a', 'line-width': 4.5, 'line-opacity': 0.95 } },
         { id: 'journey-legs-unrouted', type: 'line', source: sourceId, filter: ['==', ['get', 'kind'], 'unrouted'], paint: { 'line-color': '#a5b6aa', 'line-width': 2, 'line-opacity': 0.6, 'line-dasharray': [1, 2] } },
         { id: 'journey-legs-visited', type: 'circle', source: sourceId, filter: ['==', ['get', 'kind'], 'visited'], paint: { 'circle-radius': 4, 'circle-color': '#88a37b', 'circle-opacity': 0.85, 'circle-stroke-color': '#12201c', 'circle-stroke-width': 1.5 } },
       ] as const
@@ -778,10 +816,29 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     }
     if (styleReadyRef.current) apply()
     return () => {
-      for (const id of ['journey-legs-muted', 'journey-legs-active', 'journey-legs-unrouted', 'journey-legs-visited']) if (map.getLayer(id)) map.removeLayer(id)
+      for (const id of ['journey-legs-muted-underlay', 'journey-legs-muted', 'journey-legs-active-underlay', 'journey-legs-active', 'journey-legs-unrouted', 'journey-legs-visited']) if (map.getLayer(id)) map.removeLayer(id)
       if (map.getSource(sourceId)) map.removeSource(sourceId)
     }
   }, [legs, localArchive, styleGeneration])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleReadyRef.current) return
+    const color = routeColor === 'companion' ? companionColor : '#d5ef9a'
+    const mutedColor = routeStyle === 'solid' && routeColor === 'theme' ? '#88a37b' : color
+    const animating = travelRef.current.hiddenLegId !== null
+    applyRouteLinePaint(map, 'walking-route-line', 'walking-route-underlay', routeLineAppearance(routeStyle, color, 4, animating ? 0 : 0.9))
+    applyRouteLinePaint(map, 'journey-legs-muted', 'journey-legs-muted-underlay', routeLineAppearance(routeStyle, mutedColor, 2.5, 0.55))
+    applyRouteLinePaint(map, 'journey-legs-active', 'journey-legs-active-underlay', routeLineAppearance(routeStyle, color, 4.5, 0.95))
+    if (travelRef.current.hiddenLegId && map.getLayer('journey-travel-line')) {
+      const movingKind = travelRef.current.kind
+      const routed = movingKind === 'routed'
+      const appearance = routeLineAppearance(routed ? routeStyle : 'solid', routed ? color : '#a5b6aa', routed ? 4.5 : 3, 0.95)
+      if (!routed) appearance.dasharray = [1.2, 1.6]
+      applyRouteLinePaint(map, 'journey-travel-line', 'journey-travel-underlay', appearance)
+      if (map.getLayer('journey-travel-head')) map.setPaintProperty('journey-travel-head', 'circle-color', appearance.color)
+    }
+  }, [routeStyle, routeColor, companionColor, styleGeneration])
 
   // "Want to go" places: amber ring with a dot, and the name from zoom 13.
   useEffect(() => {

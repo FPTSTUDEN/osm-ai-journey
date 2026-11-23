@@ -1016,6 +1016,20 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 .map-style-choice-input:focus-visible + .map-style-choice-content { outline: 2px solid #c5e3a4; outline-offset: 2px; }
 .map-style-picker-swatch { position: relative; display: grid; place-items: center; width: 100%; min-height: 44px; overflow: hidden; border-radius: 5px; background-color: #263a31; background-image: linear-gradient(32deg, transparent 46%, #63766a 47% 50%, transparent 51%), linear-gradient(145deg, transparent 42%, #40584b 43% 48%, transparent 49%), linear-gradient(90deg, #20352c 1px, transparent 1px), linear-gradient(#20352c 1px, transparent 1px); background-size: 100% 100%, 100% 100%, 11px 11px, 11px 11px; }
 .map-style-picker-road { position: absolute; z-index: 0; width: 75%; height: 2px; border-radius: 9px; background: #d5ef9a; box-shadow: 0 0 5px #d5ef9a88; transform: rotate(-30deg); }
+.map-route-picker-swatch svg { position: relative; z-index: 1; display: block; width: 100%; height: 44px; overflow: visible; }
+.route-preview-line, .route-preview-underlay { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.route-preview-line { stroke-width: 3.5; }
+.route-preview-underlay--inked { stroke: #172521; stroke-width: 7; }
+.route-preview-line--footsteps { stroke-dasharray: .2 5; stroke-width: 4; }
+.route-preview-underlay--glow { opacity: .45; stroke-width: 10; filter: blur(2px); }
+.route-preview-line--glow { stroke-width: 2.5; }
+.map-style-segmented { display: flex; gap: 6px; margin: 12px 0 0; padding: 0; border: 0; }
+.map-style-segmented legend { margin-bottom: 6px; color: #e6efe1; font-size: 10px; }
+.map-style-segmented label { position: relative; display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 5px 8px; border: 1px solid #365244; border-radius: 7px; background: #12201c; color: #b7c9bc; font-size: 10px; cursor: pointer; }
+.map-style-segmented label.selected { border-color: #9cbd83; color: #edf5e7; }
+.map-style-segmented input { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); }
+.map-style-segmented input:focus-visible + .route-color-dot { outline: 2px solid #c5e3a4; outline-offset: 3px; }
+.route-color-dot { width: 10px; height: 10px; border: 1px solid #f4f1df; border-radius: 50%; box-shadow: 0 0 0 1px #12201c; }
 .map-style-picker-marker { position: relative; z-index: 1; display: grid; place-items: center; width: 20px; height: 24px; --traveller-marker-size: 18px; }
 .map-style-picker-marker.traveller-map-marker--pulsing-dot { width: 20px; height: 20px; --traveller-marker-size: 12px; }
 .map-style-picker-marker.traveller-map-marker--initial-token, .map-style-picker-marker.traveller-map-marker--direction-arrow { --traveller-marker-size: 18px; }

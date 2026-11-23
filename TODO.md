@@ -106,16 +106,16 @@ Batch 1 is the traveller and companion markers, companion colour, route style an
 
 ### 3.3 Route style (batch 1)
 
-- [ ] Add a "Route style" picker with these options:
+- [x] Add a "Route style" picker with these options:
   - **Solid:** today's look, the default.
   - **Footsteps:** round dots spaced along the line, using `line-dasharray` with round caps.
   - **Inked:** a darker 1.5px outline under a lighter line, like pen on paper.
   - **Glow:** a wide blurred line under a thin bright line.
-- [ ] Apply the style to the walking route and to the routed journey legs (`journey-legs-active`, `journey-legs-muted`). Keep `journey-legs-unrouted` visibly dashed and grey in every style, so a straight connector never looks like a walked route, as required in section 2.
-- [ ] Add a "Route colour" segmented control: "Theme" (lime, the default) or "Companion" (uses the companion colour from 3.2; disabled with the note "Pick a companion colour first" if the persona has none).
-- [ ] Muted earlier legs keep the chosen style at lower opacity, so the active leg always stands out.
-- [ ] Check that Flowing route lines (Map look) still draw on top of every style and that the travel animation's moving head still matches the chosen colour.
-- [ ] The previews in the picker show a short curved route on the default map swatch, drawn in the actual style.
+- [x] Apply the style to the walking route and to the routed journey legs (`journey-legs-active`, `journey-legs-muted`). Keep `journey-legs-unrouted` visibly dashed and grey in every style, so a straight connector never looks like a walked route, as required in section 2.
+- [x] Add a "Route colour" segmented control: "Theme" (lime, the default) or "Companion" (uses the stable companion colour from 3.2, including its per-persona fallback).
+- [x] Muted earlier legs keep the chosen style at lower opacity, so the active leg always stands out.
+- [x] Keep Flowing route lines (Map look) above the route styles and make the travel animation's moving head match the chosen colour.
+- [x] The previews in the picker show a short curved route on the default map swatch, drawn in the actual style.
 
 ### 3.4 Walked roads (batch 1)
 

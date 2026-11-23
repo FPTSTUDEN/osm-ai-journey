@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { MAP_LOOK_EFFECTS, MAP_LOOK_INFO, mapLookNotice } from '../providers/mapLook'
 import type { MapLookState } from '../hooks/useMapLook'
 import type { MapStyleState } from '../hooks/useMapStyle'
-import { COMPANION_MARKERS, TRAVELLER_MARKERS, type CompanionMarker, type TravellerMarker } from '../providers/mapStyle'
+import { COMPANION_MARKERS, ROUTE_COLORS, ROUTE_STYLES, TRAVELLER_MARKERS, type CompanionMarker, type RouteColor, type RouteStyle, type TravellerMarker } from '../providers/mapStyle'
 import { resolvePersonaColor } from '../providers/personaColors'
 import type { PersonaProfile } from '../types/domain'
 import { travellerMarkerMarkup } from './travellerMarker'
@@ -49,11 +49,24 @@ const COMPANION_MARKER_LABELS: Record<CompanionMarker, string> = {
   'walking-beside': 'Walking beside',
 }
 
+const ROUTE_STYLE_LABELS: Record<RouteStyle, string> = {
+  solid: 'Solid',
+  footsteps: 'Footsteps',
+  inked: 'Inked',
+  glow: 'Glow',
+}
+
+const ROUTE_COLOR_LABELS: Record<RouteColor, string> = {
+  theme: 'Theme',
+  companion: 'Companion',
+}
+
 export function MapStyleControls({ mapStyle, motionEnabled, activePersona, companionSpriteUrl, compact = false }: { mapStyle: MapStyleState; motionEnabled: boolean; activePersona: PersonaProfile; companionSpriteUrl: string | null; compact?: boolean }) {
   const idPrefix = useId()
   const travellerPaused = mapStyle.style.travellerMarker === 'pulsing-dot' && !motionEnabled
   const companionPaused = mapStyle.style.companionMarker === 'walking-beside' && !motionEnabled
   const companionColor = resolvePersonaColor(activePersona.id, activePersona.color)
+  const routeColor = mapStyle.style.routeColor === 'companion' ? companionColor : '#d5ef9a'
 
   return <div className={`map-style-controls ${compact ? 'map-style-controls-compact' : ''}`}>
     <div className="map-style-group-heading">
@@ -114,6 +127,52 @@ export function MapStyleControls({ mapStyle, motionEnabled, activePersona, compa
         </label>)}
       </fieldset>
       {companionPaused && <p className="map-style-notice" role="status">Paused: motion is off.</p>}
+    </div>
+    <div className="map-style-choice-group">
+      <div className="map-style-group-heading">
+        <div><h4>Route style</h4>{mapStyle.routeStyleCustomised && <span className="map-style-customised">Customised</span>}</div>
+        {mapStyle.routeStyleCustomised && <button type="button" className="map-look-reset" onClick={mapStyle.resetRouteStyle}>Reset to defaults</button>}
+      </div>
+      <p className="map-style-description">Changes how walking routes appear on the map.</p>
+      <fieldset className="map-style-picker map-route-style-picker">
+        <legend className="sr-only">Route style</legend>
+        {ROUTE_STYLES.map((style) => <label key={style} className={`map-style-choice ${mapStyle.style.routeStyle === style ? 'selected' : ''}`}>
+          <input
+            className="map-style-choice-input"
+            type="radio"
+            name={`${idPrefix}-route-style`}
+            value={style}
+            checked={mapStyle.style.routeStyle === style}
+            aria-label={`Route style: ${ROUTE_STYLE_LABELS[style]}`}
+            onChange={() => mapStyle.setRouteStyle(style)}
+          />
+          <span className="map-style-choice-content">
+            <span className="map-style-picker-swatch map-route-picker-swatch" aria-hidden="true">
+              <svg viewBox="0 0 68 44" focusable="false">
+                {(style === 'inked' || style === 'glow') && <path className={`route-preview-underlay route-preview-underlay--${style}`} d="M7 34 C19 8 40 42 61 11" />}
+                <path className={`route-preview-line route-preview-line--${style}`} d="M7 34 C19 8 40 42 61 11" style={{ stroke: routeColor }} />
+              </svg>
+            </span>
+            <span className="map-style-choice-label" aria-hidden="true">{ROUTE_STYLE_LABELS[style]}</span>
+          </span>
+        </label>)}
+      </fieldset>
+      <fieldset className="map-style-segmented">
+        <legend>Route colour</legend>
+        {ROUTE_COLORS.map((color) => <label key={color} className={mapStyle.style.routeColor === color ? 'selected' : ''}>
+          <input
+            type="radio"
+            name={`${idPrefix}-route-color`}
+            value={color}
+            checked={mapStyle.style.routeColor === color}
+            aria-label={`Route colour: ${ROUTE_COLOR_LABELS[color]}`}
+            onChange={() => mapStyle.setRouteColor(color)}
+          />
+          <span className="route-color-dot" style={{ backgroundColor: color === 'companion' ? companionColor : '#d5ef9a' }} aria-hidden="true" />
+          <span>{ROUTE_COLOR_LABELS[color]}</span>
+        </label>)}
+      </fieldset>
+      <p className="map-style-description">Theme uses lime; Companion uses {activePersona.name.trim() || 'your companion'}'s colour.</p>
     </div>
   </div>
 }
