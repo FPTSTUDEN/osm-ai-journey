@@ -16,6 +16,8 @@ import { normalizeMessages } from '../src/storage/messages'
 import { normalizeMotionPreference, normalizePersonaProfiles, normalizeStoryPresentationMode } from '../src/storage/settings'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from '../src/providers/config'
 import { DEFAULT_MAP_STYLE, normalizeMapStyleChoices, resolveMapStyle, routeLineAppearance, travellerMarkerBearing } from '../src/providers/mapStyle'
+import { roadEmphasisPaint, setRoadEmphasis } from '../src/components/mapLookEffects'
+import type { Map as MapLibreMap } from 'maplibre-gl'
 import { PERSONA_COLOR_OPTIONS, resolvePersonaColor } from '../src/providers/personaColors'
 import { parsePersonaSpriteFilename } from '../src/providers/personaSprites'
 import { defaultZoneFromViewport, followDefaultZone, isInZone, newZoneFromViewport, replaceOfflineZoneBounds, type OfflineZone } from '../src/storage/offlineZones'
@@ -122,9 +124,10 @@ test('initial map viewport restores free exploration and prioritizes a selected 
 })
 
 test('map style choices normalize known values and drop unknown or malformed values', () => {
-  assert.deepEqual(normalizeMapStyleChoices({ travellerMarker: 'direction-arrow', walkedRoads: false, fogOfWar: true, routeStyle: 'glow', routeColor: 'companion', futureChoice: 'unexpected' }), {
+  assert.deepEqual(normalizeMapStyleChoices({ travellerMarker: 'direction-arrow', walkedRoads: false, roadEmphasis: 'focus-route', fogOfWar: true, routeStyle: 'glow', routeColor: 'companion', futureChoice: 'unexpected' }), {
     travellerMarker: 'direction-arrow',
     walkedRoads: false,
+    roadEmphasis: 'focus-route',
     fogOfWar: true,
     routeStyle: 'glow',
     routeColor: 'companion',
@@ -152,6 +155,41 @@ test('route styles produce distinct paint while retaining the chosen route colou
   assert.equal(glow.color, '#ff725e')
   assert.equal(glow.width, 3)
   assert.deepEqual(glow.underlay, { color: '#ff725e', width: 10, opacity: 0.9 * 0.38, blur: 4 })
+})
+
+test('road emphasis targets transportation lines and restores style-specific path widths', () => {
+  const baseRoad = { id: 'highway-path', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation' } as const
+  const roadPaint = { 'line-color': '#cba', 'line-width': 3, 'line-opacity': 0.8 }
+  assert.deepEqual(roadEmphasisPaint(baseRoad, 'footpaths', roadPaint), { 'line-color': '#91ad70', 'line-width': 3.75 })
+  assert.deepEqual(roadEmphasisPaint(baseRoad, 'focus-route', roadPaint), { 'line-opacity': 0.5 })
+  assert.equal(roadEmphasisPaint({ ...baseRoad, id: 'waterway-river', 'source-layer': 'waterway' }, 'focus-route', roadPaint), null)
+  assert.deepEqual(roadEmphasisPaint({ id: 'highway-area', type: 'fill', source: 'openmaptiles', 'source-layer': 'transportation' }, 'focus-route'), { 'fill-opacity': 0.5 })
+
+  const genericArchiveRoad = { id: 'offline-line-transportation', type: 'line', source: 'offline', 'source-layer': 'transportation' } as const
+  const paint = roadEmphasisPaint(genericArchiveRoad, 'footpaths', roadPaint)
+  assert.ok(Array.isArray(paint?.['line-width']))
+  assert.ok(Array.isArray(paint?.['line-color']))
+})
+
+test('road emphasis restores the exact original paint when reset', () => {
+  const layer = { id: 'highway-path', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation' }
+  const original = { 'line-color': '#cba', 'line-width': 3, 'line-opacity': 0.8 }
+  const paint: Record<string, unknown> = { ...original }
+  const map = {
+    getStyle: () => ({ layers: [layer] }),
+    getLayer: (id: string) => id === layer.id ? layer : undefined,
+    getPaintProperty: (_id: string, property: string) => paint[property],
+    setPaintProperty: (_id: string, property: string, value: unknown) => { paint[property] = value },
+  }
+
+  setRoadEmphasis(map as unknown as MapLibreMap, 'footpaths')
+  assert.equal(paint['line-width'], 3.75)
+  assert.equal(paint['line-color'], '#91ad70')
+  setRoadEmphasis(map as unknown as MapLibreMap, 'focus-route')
+  assert.equal(paint['line-opacity'], 0.5)
+  assert.equal(paint['line-width'], original['line-width'])
+  setRoadEmphasis(map as unknown as MapLibreMap, 'normal')
+  assert.deepEqual(paint, original)
 })
 
 test('weather codes map to readable condition labels', () => {

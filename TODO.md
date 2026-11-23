@@ -119,11 +119,11 @@ Batch 1 is the traveller and companion markers, companion colour, route style an
 
 ### 3.4 Walked roads (batch 1)
 
-- [ ] Add a "Walked roads" switch, off by default. When on, streets the user has already walked (the geometry of routed legs) get a soft wide underlay: lighter than the active route and wider than the road, so they read as worn paths rather than routes.
-- [ ] Route lines are drawn above the walked-road underlay, and labels stay above both.
-- [ ] Make the underlay fade in over 400ms when a new leg is added, or appear instantly with motion off.
-- [ ] Work with offline tiles and the local PMTiles archive, since it only uses the saved leg geometry. No notice is needed.
-- [ ] Add a "Road emphasis" segmented control:
+- [x] Add a "Walked roads" switch, off by default. When on, streets the user has already walked (the geometry of routed legs) get a soft wide underlay: lighter than the active route and wider than the road, so they read as worn paths rather than routes.
+- [x] Route lines are drawn above the walked-road underlay, and labels stay above both.
+- [x] Make the underlay fade in over 400ms when a new leg is added, or appear instantly with motion off.
+- [x] Work with offline tiles and the local PMTiles archive, since it only uses the saved leg geometry. No notice is needed.
+- [x] Add a "Road emphasis" segmented control:
   - **Normal:** the default.
   - **Footpaths:** footways, pedestrian streets and paths become brighter and slightly wider.
   - **Focus route:** every road except the walked and active ones dims to 50%.

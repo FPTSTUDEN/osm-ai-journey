@@ -1030,6 +1030,14 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 .map-style-segmented input { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); }
 .map-style-segmented input:focus-visible + .route-color-dot { outline: 2px solid #c5e3a4; outline-offset: 3px; }
 .route-color-dot { width: 10px; height: 10px; border: 1px solid #f4f1df; border-radius: 50%; box-shadow: 0 0 0 1px #12201c; }
+.map-style-switch-row { display: grid; grid-template-columns: 30px 1fr; column-gap: 10px; align-items: center; margin-top: 12px; }
+.map-style-switch-row label { color: #e6efe1; font-size: 11px; cursor: pointer; }
+.map-style-switch-row p { grid-column: 2; margin: 3px 0 0; color: #8fa99a; font-size: 10px; line-height: 1.4; }
+.map-style-switch-row input[type='checkbox'][role='switch'] { appearance: none; position: relative; grid-row: span 2; width: 30px; height: 17px; margin: 0; border: 1px solid #496b5a; border-radius: 999px; background: #12201c; cursor: pointer; transition: background-color 160ms ease, border-color 160ms ease; }
+.map-style-switch-row input[type='checkbox'][role='switch']::after { position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: #7e9e8d; content: ''; transition: transform 160ms ease, background-color 160ms ease; }
+.map-style-switch-row input[type='checkbox'][role='switch']:checked { border-color: #9cbd83; background: #2d4638; }
+.map-style-switch-row input[type='checkbox'][role='switch']:checked::after { background: #d5ef9a; transform: translateX(13px); }
+.map-style-switch-row input[type='checkbox'][role='switch']:focus-visible { outline: 2px solid #c5e3a4; outline-offset: 2px; }
 .map-style-picker-marker { position: relative; z-index: 1; display: grid; place-items: center; width: 20px; height: 24px; --traveller-marker-size: 18px; }
 .map-style-picker-marker.traveller-map-marker--pulsing-dot { width: 20px; height: 20px; --traveller-marker-size: 12px; }
 .map-style-picker-marker.traveller-map-marker--initial-token, .map-style-picker-marker.traveller-map-marker--direction-arrow { --traveller-marker-size: 18px; }

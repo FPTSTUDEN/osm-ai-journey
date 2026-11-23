@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { MAP_LOOK_EFFECTS, MAP_LOOK_INFO, mapLookNotice } from '../providers/mapLook'
 import type { MapLookState } from '../hooks/useMapLook'
 import type { MapStyleState } from '../hooks/useMapStyle'
-import { COMPANION_MARKERS, ROUTE_COLORS, ROUTE_STYLES, TRAVELLER_MARKERS, type CompanionMarker, type RouteColor, type RouteStyle, type TravellerMarker } from '../providers/mapStyle'
+import { COMPANION_MARKERS, ROAD_EMPHASIS, ROUTE_COLORS, ROUTE_STYLES, TRAVELLER_MARKERS, type CompanionMarker, type RoadEmphasis, type RouteColor, type RouteStyle, type TravellerMarker } from '../providers/mapStyle'
 import { resolvePersonaColor } from '../providers/personaColors'
 import type { PersonaProfile } from '../types/domain'
 import { travellerMarkerMarkup } from './travellerMarker'
@@ -59,6 +59,12 @@ const ROUTE_STYLE_LABELS: Record<RouteStyle, string> = {
 const ROUTE_COLOR_LABELS: Record<RouteColor, string> = {
   theme: 'Theme',
   companion: 'Companion',
+}
+
+const ROAD_EMPHASIS_LABELS: Record<RoadEmphasis, string> = {
+  normal: 'Normal',
+  footpaths: 'Footpaths',
+  'focus-route': 'Focus route',
 }
 
 export function MapStyleControls({ mapStyle, motionEnabled, activePersona, companionSpriteUrl, compact = false }: { mapStyle: MapStyleState; motionEnabled: boolean; activePersona: PersonaProfile; companionSpriteUrl: string | null; compact?: boolean }) {
@@ -173,6 +179,38 @@ export function MapStyleControls({ mapStyle, motionEnabled, activePersona, compa
         </label>)}
       </fieldset>
       <p className="map-style-description">Theme uses lime; Companion uses {activePersona.name.trim() || 'your companion'}'s colour.</p>
+    </div>
+    <div className="map-style-choice-group">
+      <div className="map-style-group-heading">
+        <div><h4>Walked roads</h4>{mapStyle.roadStyleCustomised && <span className="map-style-customised">Customised</span>}</div>
+        {mapStyle.roadStyleCustomised && <button type="button" className="map-look-reset" onClick={mapStyle.resetRoadStyle}>Reset to defaults</button>}
+      </div>
+      <div className="map-style-switch-row">
+        <input
+          id={`${idPrefix}-walked-roads`}
+          type="checkbox"
+          role="switch"
+          checked={mapStyle.style.walkedRoads}
+          aria-describedby={`${idPrefix}-walked-roads-description`}
+          onChange={(event) => mapStyle.setWalkedRoads(event.target.checked)}
+        />
+        <label htmlFor={`${idPrefix}-walked-roads`}>Walked roads</label>
+        <p id={`${idPrefix}-walked-roads-description`}>Adds a soft underlay to streets you've walked.</p>
+      </div>
+      <fieldset className="map-style-segmented map-road-emphasis">
+        <legend>Road emphasis</legend>
+        {ROAD_EMPHASIS.map((emphasis) => <label key={emphasis} className={mapStyle.style.roadEmphasis === emphasis ? 'selected' : ''}>
+          <input
+            type="radio"
+            name={`${idPrefix}-road-emphasis`}
+            value={emphasis}
+            checked={mapStyle.style.roadEmphasis === emphasis}
+            aria-label={`Road emphasis: ${ROAD_EMPHASIS_LABELS[emphasis]}`}
+            onChange={() => mapStyle.setRoadEmphasis(emphasis)}
+          />
+          <span>{ROAD_EMPHASIS_LABELS[emphasis]}</span>
+        </label>)}
+      </fieldset>
     </div>
   </div>
 }

@@ -13,6 +13,7 @@ export type RouteStyle = (typeof ROUTE_STYLES)[number]
 export const ROUTE_COLORS = ['theme', 'companion'] as const
 export type RouteColor = (typeof ROUTE_COLORS)[number]
 export const ROAD_EMPHASIS = ['normal', 'footpaths', 'focus-route'] as const
+export type RoadEmphasis = (typeof ROAD_EMPHASIS)[number]
 export const VISITED_MARKERS = ['dots', 'numbered-stops', 'stamps', 'photo-thumbnails'] as const
 export const PLACE_ICON_STYLES = ['standard', 'category-dots'] as const
 export const LABEL_LANGUAGES = ['local', 'english', 'both'] as const
@@ -25,7 +26,7 @@ export type MapStyleChoices = Partial<{
   routeStyle: RouteStyle
   routeColor: RouteColor
   walkedRoads: boolean
-  roadEmphasis: (typeof ROAD_EMPHASIS)[number]
+  roadEmphasis: RoadEmphasis
   visitedMarkers: (typeof VISITED_MARKERS)[number]
   placeIcons: (typeof PLACE_ICON_STYLES)[number]
   labelLanguage: (typeof LABEL_LANGUAGES)[number]
