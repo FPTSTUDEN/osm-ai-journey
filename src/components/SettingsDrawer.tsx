@@ -193,12 +193,12 @@ export function SettingsDrawer({
         <p className="memory-label">Map</p>
         <h3 id="map-look-title">Map look</h3>
         <p className="settings-note">Each effect is separate. The Layers button on the map has the same switches.</p>
-        <MapLookControls mapLook={mapLook} />
+        <MapLookControls mapLook={mapLook} mapStyle={mapStyle} />
       </section>
       <section className="map-style-settings" aria-labelledby="map-style-title">
         <p className="memory-label">Map</p>
         <h3 id="map-style-title">Map style</h3>
-        <MapStyleControls mapStyle={mapStyle} motionEnabled={motionEnabled} activePersona={activePersona} companionSpriteUrl={activeSprite?.src ?? null} />
+        <MapStyleControls mapLook={mapLook} mapStyle={mapStyle} motionEnabled={motionEnabled} activePersona={activePersona} companionSpriteUrl={activeSprite?.src ?? null} />
       </section>
       <section className="storage-overview" aria-labelledby="storage-overview-title">
         <div className="storage-overview-heading"><div><p className="storage-label">Browser storage</p><h3 id="storage-overview-title">Storage overview</h3></div><button type="button" onClick={onRefreshStorageOverview}>Refresh</button></div>

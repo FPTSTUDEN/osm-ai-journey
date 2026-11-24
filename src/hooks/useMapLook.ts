@@ -21,14 +21,18 @@ function useDayPhase(enabled: boolean): DayPhase {
 export function useMapLook(settings: UserSettings, setSettings: Dispatch<SetStateAction<UserSettings>>, motionEnabled: boolean, localArchive: boolean) {
   // Decided once per session: the default for 3D buildings should not flip while a window is resized.
   const [isPhone] = useState(() => window.matchMedia(PHONE_QUERY).matches)
-  const look = useMemo(() => resolveMapLook(settings.mapLook, isPhone), [isPhone, settings.mapLook])
-  const phase = useDayPhase(look.timeTint)
+  const theme = settings.mapStyle?.theme ?? 'field-notes'
+  const look = useMemo(() => resolveMapLook(settings.mapLook, isPhone, theme), [isPhone, settings.mapLook, theme])
+  const currentPhase = useDayPhase(look.timeTint)
+  const phase = theme === 'night-city' && look.timeTint ? 'night' : currentPhase
   const context = useMemo(() => ({ motionEnabled, localArchive }), [localArchive, motionEnabled])
   const set = useCallback((effect: MapLookEffect, on: boolean) => {
     setSettings((current) => ({ ...current, mapLook: { ...current.mapLook, [effect]: on } }))
   }, [setSettings])
   const reset = useCallback(() => setSettings((current) => ({ ...current, mapLook: undefined })), [setSettings])
-  return { look, phase, context, set, reset, customised: Boolean(settings.mapLook && Object.keys(settings.mapLook).length) }
+  const themeDefaults = resolveMapLook(undefined, isPhone, theme)
+  const customised = Boolean(settings.mapLook && Object.entries(settings.mapLook).some(([key, value]) => themeDefaults[key as MapLookEffect] !== value))
+  return { look, phase, context, set, reset, customised }
 }
 
 export type MapLookState = ReturnType<typeof useMapLook>

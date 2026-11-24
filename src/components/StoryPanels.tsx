@@ -24,7 +24,7 @@ import type { MapStyleState } from '../hooks/useMapStyle'
 import { MapLayersButton } from './MapLookControls'
 import { SheetHandle } from './SheetHandle'
 import type { ArrivalCardState } from './ArrivalCard'
-import { PERSONA_SPRITES } from '../providers/bundledPersonaSprites'
+import { PERSONA_SPRITES, personaSpriteForTheme } from '../providers/bundledPersonaSprites'
 import { resolvePersonaColor } from '../providers/personaColors'
 
 const MapCanvas = lazy(() => import('./MapCanvas').then((module) => ({ default: module.MapCanvas })))
@@ -135,11 +135,24 @@ export function StoryPanels({
   const mapOpen = storyPanels.includes('map')
   // A search like "restaurants" or "mall" can also highlight every match on the map.
   const keywordFilter = useMemo(() => filterForQuery(search.query, search.places), [search.places, search.query])
+  const mapSearchResults = useMemo(() => [...search.localResults, ...search.offlineResults, ...search.onlineResults], [search.localResults, search.offlineResults, search.onlineResults])
   const noLocalMatches = search.localResults.length === 0 && !keywordFilter
   const savedIds = useMemo(() => new Set(savedPlaces.map((place) => place.id)), [savedPlaces])
   const visitedIds = useMemo(() => new Set(destinationHistory.map((place) => place.id)), [destinationHistory])
+  const [visitedPhotoUrls, setVisitedPhotoUrls] = useState<Record<string, string>>({})
+  useEffect(() => {
+    let cancelled = false
+    const visitedPlaces = new Map<string, Place>()
+    for (const place of destinationHistory) visitedPlaces.set(place.id, place)
+    for (const leg of legs) for (const place of [leg.from, leg.to]) if (place) visitedPlaces.set(place.id, place)
+    void import('../providers/photos').then(async ({ readCachedPlacePhoto }) => {
+      const entries = await Promise.all([...visitedPlaces.values()].map(async (place) => [place.id, await readCachedPlacePhoto(place)] as const))
+      if (!cancelled) setVisitedPhotoUrls(Object.fromEntries(entries.filter((entry): entry is readonly [string, string] => Boolean(entry[1]))))
+    })
+    return () => { cancelled = true }
+  }, [destinationHistory, legs])
   const selectedSaved = Boolean(selectedPlace && savedIds.has(selectedPlace.id))
-  const companionSpriteUrl = PERSONA_SPRITES[activePersona.spriteId]?.src ?? null
+  const companionSpriteUrl = personaSpriteForTheme(activePersona.spriteId, mapStyle.style.theme)?.src ?? PERSONA_SPRITES[activePersona.spriteId]?.src ?? null
   const companionName = activePersona.name || 'Companion'
   const companionColor = resolvePersonaColor(activePersona.id, activePersona.color)
   // Travelling may ask "Walk there?", and that prompt lives in the map panel, so open the map first.
@@ -276,7 +289,7 @@ export function StoryPanels({
             {search.query && search.onlineQuery === search.query.trim() && search.onlineState === 'ready' && search.onlineResults.length === 0 && <div className="online-search">No online places matched. <button onClick={() => void search.searchOnline()}>Try another search</button></div>}
             {search.query && search.mapStatus === 'unavailable' && <div className="search-state">Loaded map data is unavailable. <button onClick={() => void search.searchOnline()}>Search online</button></div>}
             {journeyReady
-              ? <Suspense fallback={<div className="map-loading">Loading map…</div>}><MapCanvas motionEnabled={motionEnabled} selectedPlace={mapPlace} initialViewport={mapViewport} onViewportChange={setMapViewport} route={route} localArchive={localArchive} legs={legs} flyToLegsSignal={flyToLegsSignal} offlineZone={offlineZone.zone} zoneEditing={offlineZone.editing} onZoneBoundsChange={(bounds) => { if (offlineZone.zone) void offlineZone.replaceZone({ ...offlineZone.zone, bounds }) }} onPlaceSelected={onChoosePlace} onPlacesLoaded={search.setPlaces} onMapStatusChange={search.setMapStatus} savedPlaces={savedPlaces} highlights={highlight.filter ? highlight.allMatches : undefined} highlightFocusId={highlight.focusId} onHighlightHover={highlight.setFocusId} onBoundsChange={highlight.setBounds} look={mapLook.look} travellerMarker={mapStyle.style.travellerMarker} companionMarker={mapStyle.style.companionMarker} routeStyle={mapStyle.style.routeStyle} routeColor={mapStyle.style.routeColor} walkedRoads={mapStyle.style.walkedRoads} roadEmphasis={mapStyle.style.roadEmphasis} companionPersonaId={activePersona.id} companionName={companionName} companionColor={companionColor} companionSpriteUrl={companionSpriteUrl} onCompanionTalk={onFocusComposer} onHideCompanion={() => mapStyle.setCompanionMarker('hidden')} highlightSuggestedBy={highlight.suggestedBy} highlightColor={highlight.suggestedColor ?? '#d5ef9a'} dayPhase={mapLook.phase} /></Suspense>
+              ? <Suspense fallback={<div className="map-loading">Loading map…</div>}><MapCanvas motionEnabled={motionEnabled} selectedPlace={mapPlace} initialViewport={mapViewport} onViewportChange={setMapViewport} route={route} localArchive={localArchive} legs={legs} flyToLegsSignal={flyToLegsSignal} offlineZone={offlineZone.zone} zoneEditing={offlineZone.editing} onZoneBoundsChange={(bounds) => { if (offlineZone.zone) void offlineZone.replaceZone({ ...offlineZone.zone, bounds }) }} onPlaceSelected={onChoosePlace} onPlacesLoaded={search.setPlaces} onMapStatusChange={search.setMapStatus} savedPlaces={savedPlaces} highlights={highlight.filter ? highlight.allMatches : undefined} searchResults={mapSearchResults} visitedPhotoUrls={visitedPhotoUrls} highlightFocusId={highlight.focusId} onHighlightHover={highlight.setFocusId} onBoundsChange={highlight.setBounds} look={mapLook.look} travellerMarker={mapStyle.style.travellerMarker} companionMarker={mapStyle.style.companionMarker} routeStyle={mapStyle.style.routeStyle} routeColor={mapStyle.style.routeColor} visitedMarkers={mapStyle.style.visitedMarkers} placeIcons={mapStyle.style.placeIcons} labelLanguage={mapStyle.style.labelLanguage} labelDensity={mapStyle.style.labelDensity} fogOfWar={mapStyle.style.fogOfWar} walkedRoads={mapStyle.style.walkedRoads} roadEmphasis={mapStyle.style.roadEmphasis} companionPersonaId={activePersona.id} companionName={companionName} companionColor={companionColor} companionSpriteUrl={companionSpriteUrl} onCompanionTalk={onFocusComposer} onHideCompanion={() => mapStyle.setCompanionMarker('hidden')} highlightSuggestedBy={highlight.suggestedBy} highlightColor={highlight.suggestedColor ?? '#d5ef9a'} dayPhase={mapLook.phase} /></Suspense>
               : <div className="map-loading">Restoring journey…</div>}
             {journeyReady && search.mapStatus === 'ready' && !search.query && <PlaceHighlightPanel highlight={highlight} savedIds={savedIds} onToggleSaved={onToggleSavedPlace} originName={selectedPlace?.name ?? null} liveDataEnabled={settings.liveDataEnabled} onChoosePlace={onChoosePlace} />}
             <ZoneControls zone={offlineZone.zone} progress={offlineZone.progress} editing={offlineZone.editing} cachePrompt={offlineZone.cachePrompt} onCache={() => void cacheZone()} onCancel={offlineZone.cancelCache} onToggleEditing={offlineZone.setEditing} onMaxZoomChange={(maxZoom) => { if (offlineZone.zone) void offlineZone.replaceZone({ ...offlineZone.zone, maxZoom }) }} onBoundsChange={(bounds) => { if (offlineZone.zone) void offlineZone.replaceZone({ ...offlineZone.zone, bounds }) }} />

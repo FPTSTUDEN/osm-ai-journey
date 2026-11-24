@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { MAP_LOOK_EFFECTS, MAP_LOOK_INFO, mapLookNotice } from '../providers/mapLook'
 import type { MapLookState } from '../hooks/useMapLook'
 import type { MapStyleState } from '../hooks/useMapStyle'
-import { COMPANION_MARKERS, ROAD_EMPHASIS, ROUTE_COLORS, ROUTE_STYLES, TRAVELLER_MARKERS, type CompanionMarker, type RoadEmphasis, type RouteColor, type RouteStyle, type TravellerMarker } from '../providers/mapStyle'
+import { COMPANION_MARKERS, LABEL_DENSITIES, LABEL_LANGUAGES, MAP_STYLE_THEME_DEFINITIONS, MAP_STYLE_THEMES, PLACE_ICON_STYLES, ROAD_EMPHASIS, ROUTE_COLORS, ROUTE_STYLES, TRAVELLER_MARKERS, VISITED_MARKERS, type CompanionMarker, type LabelDensity, type LabelLanguage, type MapStyleTheme, type PlaceIconStyle, type RoadEmphasis, type RouteColor, type RouteStyle, type TravellerMarker, type VisitedMarkers } from '../providers/mapStyle'
+import { PERSONA_SPRITES, personaSpriteForTheme } from '../providers/bundledPersonaSprites'
 import { resolvePersonaColor } from '../providers/personaColors'
 import type { PersonaProfile } from '../types/domain'
 import { travellerMarkerMarkup } from './travellerMarker'
@@ -11,7 +12,7 @@ import { Icon } from './Icon'
 const PHASE_LABEL = { dawn: 'dawn', day: 'daytime', dusk: 'dusk', night: 'night' } as const
 
 /** One switch per map effect, each with its description and, when relevant, why it is not fully showing. */
-export function MapLookControls({ mapLook, compact = false }: { mapLook: MapLookState; compact?: boolean }) {
+export function MapLookControls({ mapLook, mapStyle, compact = false }: { mapLook: MapLookState; mapStyle: MapStyleState; compact?: boolean }) {
   const idPrefix = useId()
   return <div className={`map-look-controls ${compact ? 'map-look-controls-compact' : ''}`}>
     <ul>
@@ -27,6 +28,7 @@ export function MapLookControls({ mapLook, compact = false }: { mapLook: MapLook
             {info.description}
             {info.online && <> <span className="map-look-online">{info.online}</span></>}
             {effect === 'timeTint' && on && <> <span className="map-look-status">Now: {PHASE_LABEL[mapLook.phase]}.</span></>}
+            {effect === 'exploredGlow' && mapStyle.style.fogOfWar && <> <span className="map-look-status">Included in Fog of war.</span></>}
             {notice && <> <span className="map-look-status">{notice}</span></>}
           </p>
         </li>
@@ -67,14 +69,74 @@ const ROAD_EMPHASIS_LABELS: Record<RoadEmphasis, string> = {
   'focus-route': 'Focus route',
 }
 
-export function MapStyleControls({ mapStyle, motionEnabled, activePersona, companionSpriteUrl, compact = false }: { mapStyle: MapStyleState; motionEnabled: boolean; activePersona: PersonaProfile; companionSpriteUrl: string | null; compact?: boolean }) {
+const VISITED_MARKER_LABELS: Record<VisitedMarkers, string> = {
+  dots: 'Dots',
+  'numbered-stops': 'Numbered stops',
+  stamps: 'Stamps',
+  'photo-thumbnails': 'Photo thumbnails',
+}
+const PLACE_ICON_LABELS: Record<PlaceIconStyle, string> = { standard: 'Standard', 'category-dots': 'Category dots' }
+const LABEL_LANGUAGE_LABELS: Record<LabelLanguage, string> = { local: 'Local', english: 'English', both: 'Both' }
+const LABEL_DENSITY_LABELS: Record<LabelDensity, string> = { all: 'All', fewer: 'Fewer', 'landmarks-only': 'Landmarks only' }
+
+export function MapStyleControls({ mapLook, mapStyle, motionEnabled, activePersona, companionSpriteUrl, compact = false }: { mapLook: MapLookState; mapStyle: MapStyleState; motionEnabled: boolean; activePersona: PersonaProfile; companionSpriteUrl: string | null; compact?: boolean }) {
   const idPrefix = useId()
+  const [pendingTheme, setPendingTheme] = useState<MapStyleTheme | null>(null)
   const travellerPaused = mapStyle.style.travellerMarker === 'pulsing-dot' && !motionEnabled
   const companionPaused = mapStyle.style.companionMarker === 'walking-beside' && !motionEnabled
   const companionColor = resolvePersonaColor(activePersona.id, activePersona.color)
   const routeColor = mapStyle.style.routeColor === 'companion' ? companionColor : '#d5ef9a'
+  const themeCustomised = mapStyle.themeCustomised || mapLook.customised
+  const currentSprite = PERSONA_SPRITES[activePersona.spriteId]
+  const themedSprite = personaSpriteForTheme(activePersona.spriteId, mapStyle.style.theme)
+
+  function chooseTheme(theme: MapStyleTheme) {
+    setPendingTheme(null)
+    if (theme === mapStyle.style.theme) return
+    if (themeCustomised) setPendingTheme(theme)
+    else mapStyle.applyTheme(theme)
+  }
 
   return <div className={`map-style-controls ${compact ? 'map-style-controls-compact' : ''}`}>
+    <div className="map-style-theme-group">
+      <div className="map-style-group-heading">
+        <div><h4>Theme</h4>{themeCustomised && <span className="map-style-customised">Customised</span>}</div>
+        {themeCustomised && <button type="button" className="map-look-reset" onClick={mapStyle.resetTheme}>Reset to {MAP_STYLE_THEME_DEFINITIONS[mapStyle.style.theme].label}</button>}
+      </div>
+      <p className="map-style-description">Sets a coordinated map look, markers, route, labels and portrait style.</p>
+      <fieldset className="map-style-picker map-style-theme-picker">
+        <legend className="sr-only">Theme</legend>
+        {MAP_STYLE_THEMES.map((theme) => {
+          const definition = MAP_STYLE_THEME_DEFINITIONS[theme]
+          const themeStyle = definition.mapStyle
+          const routeStyle = themeStyle.routeStyle ?? 'solid'
+          const sprite = personaSpriteForTheme(activePersona.spriteId, theme)
+          const spriteStyleLabel = definition.spriteStyle === 'watercolor' ? 'watercolour' : definition.spriteStyle
+          const spriteNote = sprite
+            ? `${spriteStyleLabel} portrait`
+            : `${currentSprite?.personaName ?? activePersona.name} has no ${spriteStyleLabel} portrait; keeping ${currentSprite?.styleName.toLocaleLowerCase() ?? 'the current one'}.`
+          return <label key={theme} className={`map-style-choice map-style-theme-choice ${mapStyle.style.theme === theme ? 'selected' : ''}`}>
+            <input className="map-style-choice-input" type="radio" name={`${idPrefix}-theme`} value={theme} checked={mapStyle.style.theme === theme} aria-label={`Theme: ${definition.label}`} aria-describedby={`${idPrefix}-theme-${theme}-note`} onChange={() => chooseTheme(theme)} />
+            <span className="map-style-choice-content">
+              <span className="map-theme-preview" data-theme={theme} aria-hidden="true">
+                <svg viewBox="0 0 72 44" focusable="false">
+                  {(routeStyle === 'inked' || routeStyle === 'glow') && <path className={`map-theme-route-underlay map-theme-route-underlay--${routeStyle}`} d="M5 34 C19 7 41 42 67 10" />}
+                  <path className={`map-theme-route map-theme-route--${routeStyle}`} d="M5 34 C19 7 41 42 67 10" />
+                </svg>
+                <span className={`map-theme-marker map-theme-marker--${themeStyle.travellerMarker ?? 'pin'}`} aria-hidden="true">{theme === 'storybook' ? 'A' : ''}</span>
+              </span>
+              <span className="map-style-choice-label">{definition.label}</span>
+              <span id={`${idPrefix}-theme-${theme}-note`} className="map-style-theme-note">{spriteNote}</span>
+            </span>
+          </label>
+        })}
+      </fieldset>
+      {pendingTheme && <div className="map-style-theme-confirmation" role="group" aria-label="Confirm theme change">
+        <p>This replaces your custom map style.</p>
+        <button type="button" onClick={() => { mapStyle.applyTheme(pendingTheme); setPendingTheme(null) }}>Apply</button>
+        <button type="button" onClick={() => setPendingTheme(null)}>Cancel</button>
+      </div>}
+    </div>
     <div className="map-style-group-heading">
       <div><h4>Traveller marker</h4>{mapStyle.travellerMarkerCustomised && <span className="map-style-customised">Customised</span>}</div>
       {mapStyle.travellerMarkerCustomised && <button type="button" className="map-look-reset" onClick={mapStyle.resetTravellerMarker}>Reset to defaults</button>}
@@ -125,7 +187,7 @@ export function MapStyleControls({ mapStyle, motionEnabled, activePersona, compa
               <span className="map-style-picker-road" />
               <span className={`map-style-picker-marker traveller-map-marker--${mapStyle.style.travellerMarker}`} dangerouslySetInnerHTML={{ __html: travellerMarkerMarkup(mapStyle.style.travellerMarker) }} />
               {marker !== 'hidden' && <span className={`companion-picker-token companion-picker-token--${marker}`} style={{ backgroundColor: companionColor, borderColor: companionColor }}>
-                {companionSpriteUrl ? <img src={companionSpriteUrl} alt="" /> : <span>{activePersona.name.trim().charAt(0).toLocaleUpperCase() || '✦'}</span>}
+                {(themedSprite?.src ?? companionSpriteUrl) ? <img src={themedSprite?.src ?? companionSpriteUrl ?? ''} alt="" /> : <span>{activePersona.name.trim().charAt(0).toLocaleUpperCase() || '✦'}</span>}
               </span>}
             </span>
             <span className="map-style-choice-label" aria-hidden="true">{COMPANION_MARKER_LABELS[marker]}</span>
@@ -212,6 +274,69 @@ export function MapStyleControls({ mapStyle, motionEnabled, activePersona, compa
         </label>)}
       </fieldset>
     </div>
+    <div className="map-style-choice-group">
+      <div className="map-style-group-heading">
+        <div><h4>Visited places</h4>{mapStyle.visitedMarkersCustomised && <span className="map-style-customised">Customised</span>}</div>
+        {mapStyle.visitedMarkersCustomised && <button type="button" className="map-look-reset" onClick={mapStyle.resetVisitedMarkers}>Reset to defaults</button>}
+      </div>
+      <p className="map-style-description">Changes how places you've visited appear on the map.</p>
+      <fieldset className="map-style-picker map-visited-picker">
+        <legend className="sr-only">Visited places</legend>
+        {VISITED_MARKERS.map((marker) => <label key={marker} className={`map-style-choice ${mapStyle.style.visitedMarkers === marker ? 'selected' : ''}`}>
+          <input className="map-style-choice-input" type="radio" name={`${idPrefix}-visited-markers`} value={marker} checked={mapStyle.style.visitedMarkers === marker} aria-label={`Visited places: ${VISITED_MARKER_LABELS[marker]}`} onChange={() => mapStyle.setVisitedMarkers(marker)} />
+          <span className="map-style-choice-content">
+            <span className={`map-style-picker-swatch visited-marker-preview visited-marker-preview--${marker}`} aria-hidden="true"><span>{marker === 'numbered-stops' ? '2' : marker === 'stamps' ? 'M' : marker === 'photo-thumbnails' ? '▧' : ''}</span></span>
+            <span className="map-style-choice-label" aria-hidden="true">{VISITED_MARKER_LABELS[marker]}</span>
+          </span>
+        </label>)}
+      </fieldset>
+    </div>
+    <div className="map-style-choice-group">
+      <div className="map-style-group-heading">
+        <div><h4>Place icons</h4>{mapStyle.placeIconsCustomised && <span className="map-style-customised">Customised</span>}</div>
+        {mapStyle.placeIconsCustomised && <button type="button" className="map-look-reset" onClick={mapStyle.resetPlaceIcons}>Reset to defaults</button>}
+      </div>
+      <p className="map-style-description">Standard keeps map symbols; category dots colour places by type.</p>
+      <fieldset className="map-style-segmented">
+        <legend>Place icons</legend>
+        {PLACE_ICON_STYLES.map((style) => <label key={style} className={mapStyle.style.placeIcons === style ? 'selected' : ''}>
+          <input type="radio" name={`${idPrefix}-place-icons`} value={style} checked={mapStyle.style.placeIcons === style} aria-label={`Place icons: ${PLACE_ICON_LABELS[style]}`} onChange={() => mapStyle.setPlaceIcons(style)} />
+          <span>{PLACE_ICON_LABELS[style]}</span>
+        </label>)}
+      </fieldset>
+    </div>
+    <div className="map-style-choice-group">
+      <div className="map-style-group-heading">
+        <div><h4>Map labels</h4>{mapStyle.labelsCustomised && <span className="map-style-customised">Customised</span>}</div>
+        {mapStyle.labelsCustomised && <button type="button" className="map-look-reset" onClick={mapStyle.resetLabels}>Reset to defaults</button>}
+      </div>
+      <p className="map-style-description">Choose the language and amount of map text.</p>
+      <fieldset className="map-style-segmented">
+        <legend>Label language</legend>
+        {LABEL_LANGUAGES.map((language) => <label key={language} className={mapStyle.style.labelLanguage === language ? 'selected' : ''}>
+          <input type="radio" name={`${idPrefix}-label-language`} value={language} checked={mapStyle.style.labelLanguage === language} aria-label={`Label language: ${LABEL_LANGUAGE_LABELS[language]}`} onChange={() => mapStyle.setLabelLanguage(language)} />
+          <span>{LABEL_LANGUAGE_LABELS[language]}</span>
+        </label>)}
+      </fieldset>
+      <fieldset className="map-style-segmented">
+        <legend>Label density</legend>
+        {LABEL_DENSITIES.map((density) => <label key={density} className={mapStyle.style.labelDensity === density ? 'selected' : ''}>
+          <input type="radio" name={`${idPrefix}-label-density`} value={density} checked={mapStyle.style.labelDensity === density} aria-label={`Label density: ${LABEL_DENSITY_LABELS[density]}`} onChange={() => mapStyle.setLabelDensity(density)} />
+          <span>{LABEL_DENSITY_LABELS[density]}</span>
+        </label>)}
+      </fieldset>
+    </div>
+    <div className="map-style-choice-group">
+      <div className="map-style-group-heading">
+        <div><h4>Fog of war</h4>{mapStyle.fogOfWarCustomised && <span className="map-style-customised">Customised</span>}</div>
+        {mapStyle.fogOfWarCustomised && <button type="button" className="map-look-reset" onClick={mapStyle.resetFogOfWar}>Reset to defaults</button>}
+      </div>
+      <div className="map-style-switch-row">
+        <input id={`${idPrefix}-fog-of-war`} type="checkbox" role="switch" checked={mapStyle.style.fogOfWar} aria-describedby={`${idPrefix}-fog-of-war-description`} onChange={(event) => mapStyle.setFogOfWar(event.target.checked)} />
+        <label htmlFor={`${idPrefix}-fog-of-war`}>Fog of war</label>
+        <p id={`${idPrefix}-fog-of-war-description`}>Covers unexplored areas with soft paper-coloured fog.</p>
+      </div>
+    </div>
   </div>
 }
 
@@ -262,7 +387,7 @@ export function MapLayersButton({ mapLook, mapStyle, motionEnabled, activePerson
         }}>Style</button>
       </div>
       <div id={panelId} role="tabpanel" aria-labelledby={activeTab === 'look' ? lookTabId : styleTabId}>
-        {activeTab === 'look' ? <><p className="eyebrow">Map look</p><MapLookControls mapLook={mapLook} compact /></> : <><p className="eyebrow">Map style</p><MapStyleControls mapStyle={mapStyle} motionEnabled={motionEnabled} activePersona={activePersona} companionSpriteUrl={companionSpriteUrl} compact /></>}
+        {activeTab === 'look' ? <><p className="eyebrow">Map look</p><MapLookControls mapLook={mapLook} mapStyle={mapStyle} compact /></> : <><p className="eyebrow">Map style</p><MapStyleControls mapLook={mapLook} mapStyle={mapStyle} motionEnabled={motionEnabled} activePersona={activePersona} companionSpriteUrl={companionSpriteUrl} compact /></>}
       </div>
     </div>}
   </div>

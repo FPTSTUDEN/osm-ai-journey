@@ -18,6 +18,9 @@ export type WalkingRoute = {
 export type Place = {
   id: string
   name: string
+  /** OpenMapTiles `name:en` and `name_int`, retained for map label controls. */
+  englishName?: string
+  internationalName?: string
   category?: string
   /** OSM tag value when `category` is a broader class, e.g. category `shop`, subcategory `mall` (OpenMapTiles `subclass`). */
   subcategory?: string

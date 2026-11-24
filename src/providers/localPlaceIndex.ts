@@ -36,6 +36,8 @@ export function placeFromFeature(feature: { id?: string | number; properties?: R
   return {
     id: `${normalized(name)}:${coordinates[0].toFixed(5)}:${coordinates[1].toFixed(5)}`,
     name,
+    englishName: firstText(properties, ['name:en', 'name_en']) || undefined,
+    internationalName: firstText(properties, ['name_int']) || undefined,
     category: category || undefined,
     ...(subcategory ? { subcategory } : {}),
     osmType,

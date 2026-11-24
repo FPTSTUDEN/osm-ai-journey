@@ -16,7 +16,10 @@ import { normalizeMessages } from '../src/storage/messages'
 import { normalizeMotionPreference, normalizePersonaProfiles, normalizeStoryPresentationMode } from '../src/storage/settings'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from '../src/providers/config'
 import { DEFAULT_MAP_STYLE, normalizeMapStyleChoices, resolveMapStyle, routeLineAppearance, travellerMarkerBearing } from '../src/providers/mapStyle'
+import { MAP_STYLE_THEMES } from '../src/providers/mapStyleThemes'
+import { MAP_LOOK_EFFECTS, resolveMapLook } from '../src/providers/mapLook'
 import { roadEmphasisPaint, setRoadEmphasis } from '../src/components/mapLookEffects'
+import { labelTextFieldExpression, metersPerMapPixel, placeIconColorExpression, setMapLabelStyle } from '../src/components/mapStyleEffects'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { PERSONA_COLOR_OPTIONS, resolvePersonaColor } from '../src/providers/personaColors'
 import { parsePersonaSpriteFilename } from '../src/providers/personaSprites'
@@ -101,6 +104,16 @@ test('places use localized English names when a vector feature has no default na
   assert.equal(mapped?.name, 'Central Library')
 })
 
+test('places retain local, English, and international map label names', () => {
+  const mapped = placeFromFeature({
+    geometry: { type: 'Point', coordinates: [2.35, 48.85] },
+    properties: { name: 'Bibliothèque', 'name:en': 'Library', name_int: 'Bibliotheque' },
+  })
+  assert.equal(mapped?.name, 'Bibliothèque')
+  assert.equal(mapped?.englishName, 'Library')
+  assert.equal(mapped?.internationalName, 'Bibliotheque')
+})
+
 test('Overpass queries escape place names and return nearby named transit stops in distance order', () => {
   const destination = { ...place('destination', 'Museum "Central"'), openingHours: undefined }
   const query = createOverpassQuery(destination)
@@ -123,16 +136,20 @@ test('initial map viewport restores free exploration and prioritizes a selected 
   assert.deepEqual(getInitialMapViewport(place('destination', 'Destination'), savedViewport), { center: [2.35, 48.85], zoom: 14 })
 })
 
-test('map style choices normalize known values and drop unknown or malformed values', () => {
-  assert.deepEqual(normalizeMapStyleChoices({ travellerMarker: 'direction-arrow', walkedRoads: false, roadEmphasis: 'focus-route', fogOfWar: true, routeStyle: 'glow', routeColor: 'companion', futureChoice: 'unexpected' }), {
+test('map style choices normalize Batch 3 values and drop unknown or malformed values', () => {
+  assert.deepEqual(normalizeMapStyleChoices({ travellerMarker: 'direction-arrow', walkedRoads: false, roadEmphasis: 'focus-route', fogOfWar: true, routeStyle: 'glow', routeColor: 'companion', visitedMarkers: 'stamps', placeIcons: 'category-dots', labelLanguage: 'both', labelDensity: 'landmarks-only', futureChoice: 'unexpected' }), {
     travellerMarker: 'direction-arrow',
     walkedRoads: false,
     roadEmphasis: 'focus-route',
     fogOfWar: true,
     routeStyle: 'glow',
     routeColor: 'companion',
+    visitedMarkers: 'stamps',
+    placeIcons: 'category-dots',
+    labelLanguage: 'both',
+    labelDensity: 'landmarks-only',
   })
-  assert.equal(normalizeMapStyleChoices({ travellerMarker: 'invalid', routeStyle: 3, routeColor: 'blue', extra: true }), undefined)
+  assert.equal(normalizeMapStyleChoices({ travellerMarker: 'invalid', routeStyle: 3, routeColor: 'blue', visitedMarkers: 'badge', placeIcons: 4, labelLanguage: 'automatic', labelDensity: 'many', extra: true }), undefined)
   assert.equal(normalizeMapStyleChoices([]), undefined)
 })
 
@@ -141,6 +158,68 @@ test('map style defaults preserve the current appearance and accept explicit cho
   assert.equal(resolveMapStyle(undefined).travellerMarker, 'pin')
   assert.equal(resolveMapStyle({ travellerMarker: 'initial-token' }).travellerMarker, 'initial-token')
   assert.equal(resolveMapStyle({}).routeStyle, 'solid')
+  assert.deepEqual([DEFAULT_MAP_STYLE.visitedMarkers, DEFAULT_MAP_STYLE.placeIcons, DEFAULT_MAP_STYLE.labelLanguage, DEFAULT_MAP_STYLE.labelDensity, DEFAULT_MAP_STYLE.fogOfWar], ['dots', 'standard', 'local', 'all', false])
+})
+
+test('map themes resolve coordinated defaults while retaining explicit overrides', () => {
+  assert.deepEqual(MAP_STYLE_THEMES, ['field-notes', 'night-city', 'storybook', 'atlas', 'plain'])
+  assert.deepEqual(normalizeMapStyleChoices({ theme: 'night-city' }), { theme: 'night-city' })
+  assert.equal(normalizeMapStyleChoices({ theme: 'unknown' }), undefined)
+  const nightStyle = resolveMapStyle({ theme: 'night-city' })
+  assert.deepEqual([nightStyle.travellerMarker, nightStyle.companionMarker, nightStyle.routeStyle, nightStyle.visitedMarkers, nightStyle.labelDensity], ['pulsing-dot', 'badge', 'glow', 'numbered-stops', 'fewer'])
+  assert.equal(resolveMapStyle({ theme: 'night-city', travellerMarker: 'pin' }).travellerMarker, 'pin')
+  const nightLook = resolveMapLook(undefined, false, 'night-city')
+  assert.deepEqual([nightLook.palette, nightLook.exploredGlow, nightLook.timeTint], [true, true, true])
+  const plainLook = resolveMapLook(undefined, false, 'plain')
+  assert.ok(MAP_LOOK_EFFECTS.every((effect) => !plainLook[effect]))
+})
+
+test('map labels use local, English, and two-line expressions and category dots use filter colors', () => {
+  assert.deepEqual(labelTextFieldExpression('local'), ['get', 'name'])
+  assert.deepEqual(labelTextFieldExpression('english'), ['coalesce', ['get', 'name:en'], ['get', 'name']])
+  assert.ok(JSON.stringify(labelTextFieldExpression('both')).includes('font-scale'))
+  const colors = JSON.stringify(placeIconColorExpression())
+  assert.match(colors, /#f27c65/)
+  assert.match(colors, /#cf9be8/)
+  assert.match(colors, /#77c7cf/)
+})
+
+test('label density and language update base symbols and restore original style values', () => {
+  const layers = [
+    { id: 'poi-label', type: 'symbol', source: 'openmaptiles', 'source-layer': 'poi', minzoom: 10, maxzoom: 24, filter: ['==', ['get', 'class'], 'tourism'], layout: { 'text-field': ['get', 'name'] } },
+    { id: 'highway-name-minor', type: 'symbol', source: 'openmaptiles', 'source-layer': 'transportation_name', minzoom: 8, maxzoom: 24, layout: { 'text-field': ['get', 'name'] } },
+    { id: 'highway-name-major', type: 'symbol', source: 'openmaptiles', 'source-layer': 'transportation_name', minzoom: 8, maxzoom: 24, layout: { 'text-field': ['get', 'name'] } },
+    { id: 'place-label', type: 'symbol', source: 'openmaptiles', 'source-layer': 'place', minzoom: 3, maxzoom: 24, layout: { 'text-field': ['get', 'name'] } },
+  ]
+  const map = {
+    getStyle: () => ({ layers }),
+    getLayer: (id: string) => layers.find((layer) => layer.id === id),
+    getLayoutProperty: (id: string, property: string) => layers.find((layer) => layer.id === id)?.layout[property],
+    setLayoutProperty: (id: string, property: string, value: unknown) => { const layer = layers.find((item) => item.id === id)!; layer.layout[property] = value },
+    setLayerZoomRange: (id: string, minzoom: number, maxzoom: number) => { const layer = layers.find((item) => item.id === id)!; layer.minzoom = minzoom; layer.maxzoom = maxzoom },
+    setFilter: (id: string, filter: unknown) => { layers.find((item) => item.id === id)!.filter = filter },
+  }
+  setMapLabelStyle(map as unknown as MapLibreMap, 'english', 'fewer')
+  assert.deepEqual(layers[0].layout['text-field'], labelTextFieldExpression('english'))
+  assert.equal(layers[0].minzoom, 16)
+  assert.equal(layers[1].minzoom, 16)
+  assert.equal(layers[2].minzoom, 8)
+  setMapLabelStyle(map as unknown as MapLibreMap, 'local', 'landmarks-only')
+  assert.notDeepEqual(layers[0].filter, ['==', ['get', 'class'], 'tourism'])
+  assert.ok(Array.isArray(layers[1].filter))
+  assert.ok(Array.isArray(layers[2].filter))
+  setMapLabelStyle(map as unknown as MapLibreMap, 'local', 'all')
+  assert.deepEqual(layers[0].filter, ['==', ['get', 'class'], 'tourism'])
+  assert.deepEqual(layers[0].layout['text-field'], ['get', 'name'])
+  assert.equal(layers[0].minzoom, 10)
+  assert.equal(layers[1].minzoom, 8)
+})
+
+test('fog radius conversion respects zoom and latitude', () => {
+  const equator = metersPerMapPixel(0, 12)
+  assert.ok(equator > 19 && equator < 20)
+  assert.ok(Math.abs(metersPerMapPixel(60, 12) / equator - 0.5) < 0.01)
+  assert.ok(metersPerMapPixel(0, 13) < equator)
 })
 
 test('route styles produce distinct paint while retaining the chosen route colour', () => {

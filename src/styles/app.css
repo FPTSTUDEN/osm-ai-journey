@@ -1003,6 +1003,34 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 .map-look-controls-compact p { font-size: 10px; }
 
 .map-style-controls { margin-top: 12px; }
+.map-style-theme-group { margin-bottom: 16px; padding-bottom: 13px; border-bottom: 1px solid #294139; }
+.map-style-theme-picker { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.map-style-theme-choice { min-height: 94px; }
+.map-theme-preview { position: relative; display: block; width: 100%; height: 48px; overflow: hidden; border-radius: 5px; background-color: #263a31; background-image: linear-gradient(32deg, transparent 46%, #63766a 47% 50%, transparent 51%), linear-gradient(145deg, transparent 42%, #40584b 43% 48%, transparent 49%); }
+.map-theme-preview[data-theme='night-city'] { background-color: #202a4d; background-image: linear-gradient(32deg, transparent 46%, #7773a3 47% 50%, transparent 51%), linear-gradient(145deg, transparent 42%, #3f4773 43% 48%, transparent 49%); }
+.map-theme-preview[data-theme='storybook'] { background-color: #e1d9b9; background-image: linear-gradient(32deg, transparent 46%, #95876b 47% 50%, transparent 51%), linear-gradient(145deg, transparent 42%, #a7aa80 43% 48%, transparent 49%); }
+.map-theme-preview[data-theme='atlas'] { background-color: #c9c0a4; background-image: linear-gradient(32deg, transparent 46%, #716d5d 47% 50%, transparent 51%), linear-gradient(145deg, transparent 42%, #969079 43% 48%, transparent 49%); }
+.map-theme-preview[data-theme='plain'] { background-color: #d4d5d1; background-image: linear-gradient(32deg, transparent 46%, #777a77 47% 50%, transparent 51%), linear-gradient(145deg, transparent 42%, #a5a7a4 43% 48%, transparent 49%); }
+.map-theme-preview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.map-theme-route { fill: none; stroke: #d5ef9a; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.map-theme-route-underlay { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.map-theme-route-underlay--inked { stroke: #403d34; stroke-width: 6; }
+.map-theme-route-underlay--glow { stroke: #d5ef9a; stroke-width: 9; opacity: .42; filter: blur(2px); }
+.map-theme-route--footsteps { stroke-dasharray: .2 5; stroke-width: 4; }
+.map-theme-route--inked { stroke: #d5ef9a; }
+.map-theme-route--glow { filter: drop-shadow(0 0 3px #d5ef9a); }
+.map-theme-preview[data-theme='storybook'] .map-theme-route { stroke: #f2e2b4; }
+.map-theme-preview[data-theme='atlas'] .map-theme-route, .map-theme-preview[data-theme='plain'] .map-theme-route { stroke: #464640; }
+.map-theme-marker { position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: 12px; height: 12px; border: 2px solid #172521; border-radius: 50%; background: #d5ef9a; box-shadow: 0 0 0 1px #f4f1df; transform: translate(-50%, -50%); }
+.map-theme-marker--pin { width: 10px; height: 13px; border-radius: 8px 8px 8px 0; transform: translate(-50%, -65%) rotate(-45deg); }
+.map-theme-marker--pulsing-dot { box-shadow: 0 0 0 3px #d5ef9a66, 0 0 0 1px #f4f1df; }
+.map-theme-marker--initial-token { color: #172521; font: 700 8px/1 ui-monospace, monospace; }
+.map-theme-marker--direction-arrow { width: 0; height: 0; border: 6px solid transparent; border-bottom: 12px solid #d5ef9a; border-radius: 0; background: transparent; box-shadow: none; transform: translate(-50%, -58%); }
+.map-style-theme-note { display: block; min-height: 22px; color: #8fa99a; font-size: 8px; line-height: 1.25; text-align: center; }
+.map-style-theme-confirmation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding: 9px; border: 1px solid #8d7749; border-radius: 8px; background: #342f20; }
+.map-style-theme-confirmation p { flex: 1 0 100%; margin: 0; color: #f0d9a6; font-size: 10px; }
+.map-style-theme-confirmation button { min-height: 32px; padding: 5px 10px; border: 1px solid #806e49; border-radius: 6px; background: #263a31; color: #edf5e7; font-size: 10px; cursor: pointer; }
+.map-style-theme-confirmation button:first-of-type { border-color: #a1bd80; background: #c5e3a4; color: #132119; font-weight: 700; }
 .map-style-group-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .map-style-group-heading > div { display: flex; align-items: center; gap: 8px; }
 .map-style-group-heading h4 { margin: 0; color: #e6efe1; font-size: 12px; font-weight: 600; }
@@ -1100,7 +1128,15 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 @media (max-width: 520px) { .map-layers-popover { position: fixed; top: 120px; right: 14px; left: 14px; width: auto; max-height: calc(100vh - 120px - 32vh - 96px); } }
 @media (max-width: 520px) {
   .map-style-settings .map-style-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .map-style-settings .map-style-theme-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .map-style-controls-compact .map-style-picker { display: flex; overflow-x: auto; padding: 2px 2px 5px; }
   .map-style-controls-compact .map-style-choice { flex: 0 0 68px; }
   .persona-color-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.visited-marker-preview > span { display: grid; place-items: center; width: 25px; height: 25px; border: 2px solid #b7c99e; border-radius: 50%; background: #263a31; color: #f1f3e7; font-size: 12px; font-weight: 700; }
+.visited-marker-preview--dots > span { width: 12px; height: 12px; border: 2px solid #12201c; background: #88a37b; }
+.visited-marker-preview--stamps > span { border-style: dashed; border-color: #e2d7b5; background: #e2d7b5; color: #172521; transform: rotate(-10deg); }
+.visited-marker-preview--photo-thumbnails > span { width: 27px; height: 27px; border: 2px solid #f4f1df; border-radius: 6px; background: linear-gradient(135deg, #78916b 0 45%, #d5c695 46% 68%, #738d9b 69%); color: #fff; }
+.map-style-segmented input:focus-visible + span { outline: 2px solid #c5e3a4; outline-offset: 3px; }
+.selected-place-map-label { display: block; max-width: 220px; padding: 3px 7px; border: 1px solid #d5ef9a; border-radius: 5px; background: #172521ed; color: #f0f4e9; font-size: 11px; font-weight: 600; line-height: 1.25; text-align: center; white-space: pre-line; box-shadow: 0 2px 8px #07110dcc; }

@@ -1,10 +1,12 @@
 import type { JourneyLeg } from '../types/domain'
+import { MAP_STYLE_THEMES, MAP_STYLE_THEME_DEFINITIONS } from './mapStyleThemes'
+import type { MapStyleTheme, MapStyleThemeDefinition } from './mapStyleThemes'
+
+export { MAP_STYLE_THEMES, MAP_STYLE_THEME_DEFINITIONS }
+export type { MapStyleTheme, MapStyleThemeDefinition }
 
 export const TRAVELLER_MARKERS = ['pin', 'pulsing-dot', 'initial-token', 'direction-arrow'] as const
 export type TravellerMarker = (typeof TRAVELLER_MARKERS)[number]
-
-export const MAP_STYLE_THEMES = ['field-notes', 'night-city', 'storybook', 'atlas', 'plain'] as const
-export type MapStyleTheme = (typeof MAP_STYLE_THEMES)[number]
 
 export const COMPANION_MARKERS = ['hidden', 'badge', 'walking-beside'] as const
 export type CompanionMarker = (typeof COMPANION_MARKERS)[number]
@@ -15,9 +17,13 @@ export type RouteColor = (typeof ROUTE_COLORS)[number]
 export const ROAD_EMPHASIS = ['normal', 'footpaths', 'focus-route'] as const
 export type RoadEmphasis = (typeof ROAD_EMPHASIS)[number]
 export const VISITED_MARKERS = ['dots', 'numbered-stops', 'stamps', 'photo-thumbnails'] as const
+export type VisitedMarkers = (typeof VISITED_MARKERS)[number]
 export const PLACE_ICON_STYLES = ['standard', 'category-dots'] as const
+export type PlaceIconStyle = (typeof PLACE_ICON_STYLES)[number]
 export const LABEL_LANGUAGES = ['local', 'english', 'both'] as const
+export type LabelLanguage = (typeof LABEL_LANGUAGES)[number]
 export const LABEL_DENSITIES = ['all', 'fewer', 'landmarks-only'] as const
+export type LabelDensity = (typeof LABEL_DENSITIES)[number]
 
 export type MapStyleChoices = Partial<{
   theme: MapStyleTheme
@@ -27,10 +33,10 @@ export type MapStyleChoices = Partial<{
   routeColor: RouteColor
   walkedRoads: boolean
   roadEmphasis: RoadEmphasis
-  visitedMarkers: (typeof VISITED_MARKERS)[number]
-  placeIcons: (typeof PLACE_ICON_STYLES)[number]
-  labelLanguage: (typeof LABEL_LANGUAGES)[number]
-  labelDensity: (typeof LABEL_DENSITIES)[number]
+  visitedMarkers: VisitedMarkers
+  placeIcons: PlaceIconStyle
+  labelLanguage: LabelLanguage
+  labelDensity: LabelDensity
   fogOfWar: boolean
 }>
 
@@ -111,7 +117,8 @@ export function normalizeMapStyleChoices(value: unknown): MapStyleChoices | unde
 }
 
 export function resolveMapStyle(choices: MapStyleChoices | undefined): MapStyle {
-  return { ...DEFAULT_MAP_STYLE, ...(choices ?? {}) }
+  const theme = choices?.theme ?? 'field-notes'
+  return { ...DEFAULT_MAP_STYLE, ...MAP_STYLE_THEME_DEFINITIONS[theme].mapStyle, ...(choices ?? {}), theme }
 }
 
 /** Return the final direction of the latest leg, or north before the first move. */

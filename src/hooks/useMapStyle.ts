@@ -1,11 +1,20 @@
 import { useCallback, useMemo } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import { DEFAULT_MAP_STYLE, resolveMapStyle, type CompanionMarker, type RoadEmphasis, type RouteColor, type RouteStyle, type TravellerMarker } from '../providers/mapStyle'
+import { resolveMapStyle, type CompanionMarker, type LabelDensity, type LabelLanguage, type MapStyleTheme, type PlaceIconStyle, type RoadEmphasis, type RouteColor, type RouteStyle, type TravellerMarker, type VisitedMarkers } from '../providers/mapStyle'
 import type { UserSettings } from '../types/domain'
 
 /** Shared map-style choices for Settings and the map's Style tab. */
 export function useMapStyle(settings: UserSettings, setSettings: Dispatch<SetStateAction<UserSettings>>) {
   const style = useMemo(() => resolveMapStyle(settings.mapStyle), [settings.mapStyle])
+  const themeDefaults = useMemo(() => resolveMapStyle({ theme: style.theme }), [style.theme])
+  const changed = (keys: readonly (keyof typeof style)[]) => keys.some((key) => style[key] !== themeDefaults[key])
+  const themeCustomised = Boolean(settings.mapStyle && Object.keys(settings.mapStyle).some((key) => key !== 'theme' && style[key as keyof typeof style] !== themeDefaults[key as keyof typeof themeDefaults]))
+  const applyTheme = useCallback((theme: MapStyleTheme) => {
+    setSettings((current) => ({ ...current, mapLook: undefined, mapStyle: { theme } }))
+  }, [setSettings])
+  const resetTheme = useCallback(() => {
+    setSettings((current) => ({ ...current, mapLook: undefined, mapStyle: { theme: resolveMapStyle(current.mapStyle).theme } }))
+  }, [setSettings])
   const setTravellerMarker = useCallback((travellerMarker: TravellerMarker) => {
     setSettings((current) => ({ ...current, mapStyle: { ...current.mapStyle, travellerMarker } }))
   }, [setSettings])
@@ -23,6 +32,21 @@ export function useMapStyle(settings: UserSettings, setSettings: Dispatch<SetSta
   }, [setSettings])
   const setRoadEmphasis = useCallback((roadEmphasis: RoadEmphasis) => {
     setSettings((current) => ({ ...current, mapStyle: { ...current.mapStyle, roadEmphasis } }))
+  }, [setSettings])
+  const setVisitedMarkers = useCallback((visitedMarkers: VisitedMarkers) => {
+    setSettings((current) => ({ ...current, mapStyle: { ...current.mapStyle, visitedMarkers } }))
+  }, [setSettings])
+  const setPlaceIcons = useCallback((placeIcons: PlaceIconStyle) => {
+    setSettings((current) => ({ ...current, mapStyle: { ...current.mapStyle, placeIcons } }))
+  }, [setSettings])
+  const setLabelLanguage = useCallback((labelLanguage: LabelLanguage) => {
+    setSettings((current) => ({ ...current, mapStyle: { ...current.mapStyle, labelLanguage } }))
+  }, [setSettings])
+  const setLabelDensity = useCallback((labelDensity: LabelDensity) => {
+    setSettings((current) => ({ ...current, mapStyle: { ...current.mapStyle, labelDensity } }))
+  }, [setSettings])
+  const setFogOfWar = useCallback((fogOfWar: boolean) => {
+    setSettings((current) => ({ ...current, mapStyle: { ...current.mapStyle, fogOfWar } }))
   }, [setSettings])
   const resetTravellerMarker = useCallback(() => {
     setSettings((current) => {
@@ -52,12 +76,28 @@ export function useMapStyle(settings: UserSettings, setSettings: Dispatch<SetSta
       return { ...current, mapStyle: Object.keys(remaining).length ? remaining : undefined }
     })
   }, [setSettings])
-  const travellerMarkerCustomised = style.travellerMarker !== DEFAULT_MAP_STYLE.travellerMarker
-  const companionMarkerCustomised = style.companionMarker !== DEFAULT_MAP_STYLE.companionMarker
-  const routeStyleCustomised = style.routeStyle !== DEFAULT_MAP_STYLE.routeStyle || style.routeColor !== DEFAULT_MAP_STYLE.routeColor
-  const roadStyleCustomised = style.walkedRoads !== DEFAULT_MAP_STYLE.walkedRoads || style.roadEmphasis !== DEFAULT_MAP_STYLE.roadEmphasis
+  const resetChoice = useCallback((keys: readonly (keyof NonNullable<UserSettings['mapStyle']>)[]) => {
+    setSettings((current) => {
+      if (!current.mapStyle) return current
+      const remaining = { ...current.mapStyle }
+      keys.forEach((key) => { delete remaining[key] })
+      return { ...current, mapStyle: Object.keys(remaining).length ? remaining : undefined }
+    })
+  }, [setSettings])
+  const resetVisitedMarkers = useCallback(() => resetChoice(['visitedMarkers']), [resetChoice])
+  const resetPlaceIcons = useCallback(() => resetChoice(['placeIcons']), [resetChoice])
+  const resetLabels = useCallback(() => resetChoice(['labelLanguage', 'labelDensity']), [resetChoice])
+  const resetFogOfWar = useCallback(() => resetChoice(['fogOfWar']), [resetChoice])
+  const travellerMarkerCustomised = changed(['travellerMarker'])
+  const companionMarkerCustomised = changed(['companionMarker'])
+  const routeStyleCustomised = changed(['routeStyle', 'routeColor'])
+  const roadStyleCustomised = changed(['walkedRoads', 'roadEmphasis'])
+  const visitedMarkersCustomised = changed(['visitedMarkers'])
+  const placeIconsCustomised = changed(['placeIcons'])
+  const labelsCustomised = changed(['labelLanguage', 'labelDensity'])
+  const fogOfWarCustomised = changed(['fogOfWar'])
 
-  return { style, setTravellerMarker, resetTravellerMarker, travellerMarkerCustomised, setCompanionMarker, resetCompanionMarker, companionMarkerCustomised, setRouteStyle, setRouteColor, resetRouteStyle, routeStyleCustomised, setWalkedRoads, setRoadEmphasis, resetRoadStyle, roadStyleCustomised }
+  return { style, themeCustomised, applyTheme, resetTheme, setTravellerMarker, resetTravellerMarker, travellerMarkerCustomised, setCompanionMarker, resetCompanionMarker, companionMarkerCustomised, setRouteStyle, setRouteColor, resetRouteStyle, routeStyleCustomised, setWalkedRoads, setRoadEmphasis, resetRoadStyle, roadStyleCustomised, setVisitedMarkers, resetVisitedMarkers, visitedMarkersCustomised, setPlaceIcons, resetPlaceIcons, placeIconsCustomised, setLabelLanguage, setLabelDensity, resetLabels, labelsCustomised, setFogOfWar, resetFogOfWar, fogOfWarCustomised }
 }
 
 export type MapStyleState = ReturnType<typeof useMapStyle>

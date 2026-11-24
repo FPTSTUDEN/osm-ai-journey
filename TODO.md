@@ -131,7 +131,7 @@ Batch 1 is the traveller and companion markers, companion colour, route style an
 
 ### 3.5 Themes (batch 2)
 
-- [ ] Add a "Theme" picker at the top of "Map style", above all other settings. Each tile shows a small static map preview with the theme's palette, marker and route style. Themes:
+- [x] Add a "Theme" picker at the top of "Map style", above all other settings. Each tile shows a small static map preview with the theme's palette, marker and route style. Themes:
 
   | Theme | Map look | Marker | Companion | Route | Visited | Labels | Sprite style |
   |---|---|---|---|---|---|---|---|
@@ -141,39 +141,39 @@ Batch 1 is the traveller and companion markers, companion colour, route style an
   | Atlas | Standard colours, hill shading | Direction arrow | Hidden | Inked | Numbered stops | Landmarks only | Ink |
   | Plain | Everything off | Pin | Hidden | Solid | Dots | Local | Classic |
 
-- [ ] Picking a theme fills in every Map look and Map style setting it defines. It does not change motion, the dialogue presentation mode or the map size.
-- [ ] Before applying a theme over custom choices, show an inline confirmation under the picker ("This replaces your custom map style." with "Apply" and "Cancel"). Don't use a modal.
-- [ ] After a theme is applied, changing any single setting keeps the theme selected but marks it "Customised". "Reset to {theme}" restores the theme's values.
-- [ ] Store the theme id plus explicit overrides, so an improved theme definition in a later release reaches users who haven't customised it.
-- [ ] Sprite style: if the theme names a sprite style the active persona doesn't have, keep the current sprite and say so in the tile's help text ("Aurelio has no noir portrait; keeping classic.").
-- [ ] Theme previews are static images or CSS drawings, never live map instances, so opening the picker stays fast on phones.
+- [x] Picking a theme fills in every Map look and Map style setting it defines. It does not change motion, the dialogue presentation mode or the map size.
+- [x] Before applying a theme over custom choices, show an inline confirmation under the picker ("This replaces your custom map style." with "Apply" and "Cancel"). Don't use a modal.
+- [x] After a theme is applied, changing any single setting keeps the theme selected but marks it "Customised". "Reset to {theme}" restores the theme's values.
+- [x] Store the theme id plus explicit overrides, so an improved theme definition in a later release reaches users who haven't customised it.
+- [x] Sprite style: if the theme names a sprite style the active persona doesn't have, keep the current sprite and say so in the tile's help text ("Aurelio has no noir portrait; keeping classic.").
+- [x] Theme previews are static images or CSS drawings, never live map instances, so opening the picker stays fast on phones.
 
 ### 3.6 Places and visited markers (batch 3)
 
-- [ ] Add a "Visited places" picker with these options:
+- [x] Add a "Visited places" picker with these options:
   - **Dots:** today's look, the default.
   - **Numbered stops:** circles with the visit order, matching the Journal's "Journey so far" numbers.
   - **Stamps:** a slightly rotated round outline with the place's first letter, like a passport stamp.
   - **Photo thumbnails:** a 28px rounded square using the scene photo for that place when one exists, otherwise falling back to a numbered stop.
-- [ ] Visited markers must not collide with place icons: use symbol layers with collision on, falling back to the smaller dot at low zoom. Clicking one selects that place, like clicking a saved place does today.
-- [ ] Add a "Place icons" segmented control: "Standard" (default) or "Category dots", coloured dots using the colours of the highlight filters (Food, Cafés, Shopping and so on). A sketch-style icon set is out of scope until there is artwork for it.
+- [x] Visited markers must not collide with place icons: use symbol layers with collision on, falling back to the smaller dot at low zoom. Clicking one selects that place, like clicking a saved place does today.
+- [x] Add a "Place icons" segmented control: "Standard" (default) or "Category dots", coloured dots using the colours of the highlight filters (Food, Cafés, Shopping and so on). A sketch-style icon set is out of scope until there is artwork for it.
 
 ### 3.7 Labels (batch 3)
 
-- [ ] Add a "Label language" segmented control: "Local" (default), "English" or "Both". "Both" shows the local name with the English name underneath in smaller type, and only when they differ. Use the name fields already in the OpenMapTiles data (`name`, `name:en`, `name_int`); if `name:en` is missing, show the local name only.
-- [ ] Add a "Label density" segmented control: "All" (default), "Fewer" (hide minor street and point-of-interest labels below zoom 16) or "Landmarks only" (place names, major roads and sights).
-- [ ] Changing the language or density must never hide the selected place's name or the labels of highlighted places.
-- [ ] A serif or handwritten label font is out of scope: it needs self-hosted glyphs, and OpenFreeMap only serves its own fonts. Note this in `docs/DECISIONS.md`.
+- [x] Add a "Label language" segmented control: "Local" (default), "English" or "Both". "Both" shows the local name with the English name underneath in smaller type, and only when they differ. Use the name fields already in the OpenMapTiles data (`name`, `name:en`, `name_int`); if `name:en` is missing, show the local name only.
+- [x] Add a "Label density" segmented control: "All" (default), "Fewer" (hide minor street and point-of-interest labels below zoom 16) or "Landmarks only" (place names, major roads and sights).
+- [x] Changing the language or density must never hide the selected place's name or the labels of highlighted places.
+- [x] A serif or handwritten label font is out of scope: it needs self-hosted glyphs, and OpenFreeMap only serves its own fonts. Note this in `docs/DECISIONS.md`.
 
 ### 3.8 Fog of war (batch 3)
 
-- [ ] Add a "Fog of war" switch, off by default. Areas the user hasn't visited are covered by a soft paper-coloured fog. Visited places and walked routes clear a 300 m radius that fades out at the edge.
-- [ ] Turning on Fog of war replaces Explored glow's dimming (the two must not stack). In the popover, Explored glow shows the note "Included in Fog of war."
-- [ ] Never fog the selected place, search results or highlighted places. Searching must still work everywhere.
-- [ ] Fade the fog in over 600ms when a place clears, or show it instantly with motion off.
+- [x] Add a "Fog of war" switch, off by default. Areas the user hasn't visited are covered by a soft paper-coloured fog. Visited places and walked routes clear a 300 m radius that fades out at the edge.
+- [x] Turning on Fog of war replaces Explored glow's dimming (the two must not stack). In the popover, Explored glow shows the note "Included in Fog of war."
+- [x] Never fog the selected place, search results or highlighted places. Searching must still work everywhere.
+- [x] Fade the fog in over 600ms when a place clears, or show it instantly with motion off.
 
 ### 3.9 Documentation and review
 
-- [ ] Add Map style to `docs/PRODUCT.md` (the user-facing behaviour) and `docs/ARCHITECTURE.md` (the settings shape, marker elements, layer order). Record the theme storage decision in `docs/DECISIONS.md`.
+- [x] Add Map style to `docs/PRODUCT.md` (the user-facing behaviour) and `docs/ARCHITECTURE.md` (the settings shape, marker elements, layer order). Record the theme storage decision in `docs/DECISIONS.md`.
 - [ ] For each batch, attach screenshots to the PR: desktop and phone, App colours on and off, night tint, 3D close-up, and motion off.
 - [ ] Before each batch is marked done, check it on one real phone and in Safari and Firefox.
