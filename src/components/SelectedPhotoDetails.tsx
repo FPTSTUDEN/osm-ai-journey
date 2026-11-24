@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { retryImageUrl } from '../providers/retryImageUrl'
 import type { Place, PlacePhoto } from '../types/domain'
 
 type Props = {
@@ -7,10 +9,15 @@ type Props = {
 }
 
 export function SelectedPhotoDetails({ photo, destination, onBack }: Props) {
+  const [attempt, setAttempt] = useState(0)
+  const [failed, setFailed] = useState(false)
   return (
     <aside className="place-detail photo-detail" aria-label="Selected photo">
       <button type="button" className="back-button" onClick={onBack}>← Back to {destination.name}</button>
-      <img className="photo-detail-image" src={photo.thumbnailUrl} alt={photo.title} />
+      <div className="photo-detail-image-wrap">
+        <img className="photo-detail-image" src={attempt ? retryImageUrl(photo.thumbnailUrl, attempt) : photo.thumbnailUrl} alt={photo.title} onLoad={() => setFailed(false)} onError={() => setFailed(true)} />
+        {failed && <button type="button" className="photo-image-retry" aria-label={`Reload image: ${photo.title}`} title="Reload image" onClick={() => { setFailed(false); setAttempt((value) => value + 1) }}>↻</button>}
+      </div>
       <p className="eyebrow">Photo</p><h3 className="photo-detail-title">{photo.title}</h3>
       <dl className="place-facts">
         <div><dt>Distance</dt><dd>{photo.distanceMeters === undefined ? 'Unknown' : photo.distanceMeters < 50 ? 'At destination' : `${(photo.distanceMeters / 1000).toFixed(1)} km away`}</dd></div>

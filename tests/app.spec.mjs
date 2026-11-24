@@ -33,7 +33,8 @@ async function mockSearch(page) {
   await page.route('https://nominatim.openstreetmap.org/search**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([place]) }))
 }
 
-async function mockPhotos(page) {
+async function mockPhotos(page, imageHandler = (route) => route.fulfill({ status: 200, contentType: 'image/png', body: portraitPng })) {
+  await page.route('https://images.test/**', imageHandler)
   await page.route('https://commons.wikimedia.org/w/api.php**', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -1589,12 +1590,15 @@ test('destination photos load automatically and manual selection opens photo det
   const sceneArt = page.locator('.scene-art')
   await expect(sceneArt).toBeVisible()
   await expect(sceneArt.locator('img')).toHaveAttribute('src', 'https://images.test/thumb/1600px-Test_scene.jpg')
+  await expect.poll(() => sceneArt.locator('img').evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
+  await expect.poll(() => photoChoice.locator('img').evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
   await expect(photoChoice).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.destination-dock-panel')).toContainText('Test Destination')
   await expect(page.locator('.map-canvas')).toHaveCount(0)
   await page.getByRole('button', { name: /Adjacent scene\.jpg/ }).click()
 
   await expect(sceneArt.locator('img')).toHaveAttribute('src', 'https://images.test/thumb/1600px-Adjacent_scene.jpg')
+  await expect.poll(() => sceneArt.locator('img').evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
   await expect(sceneArt).toHaveCount(1)
   await expect(page.locator('.map-canvas')).toHaveCount(0)
   await expect(page.locator('.destination-dock-panel .photo-detail')).toContainText('Adjacent scene.jpg')
@@ -1609,6 +1613,36 @@ test('destination photos load automatically and manual selection opens photo det
   await page.locator('.story-dock button').nth(0).click()
   await expect(page.locator('.map-canvas')).toBeVisible()
   await expect(sceneArt).toBeVisible()
+})
+
+test('failed place images show a reload control and recover on retry', async ({ page }) => {
+  await mockSearch(page)
+  const failedUrls = new Set()
+  await mockPhotos(page, async (route) => {
+    const url = route.request().url()
+    if (!failedUrls.has(url) && !new URL(url).searchParams.has('image-retry')) {
+      failedUrls.add(url)
+      await route.abort()
+      return
+    }
+    await route.fulfill({ status: 200, contentType: 'image/png', body: portraitPng })
+  })
+  await resetBrowser(page)
+  await chooseOnlinePlace(page)
+
+  const sceneArt = page.locator('.scene-art')
+  const sceneRetry = page.getByRole('button', { name: 'Reload image: Test scene.jpg' }).first()
+  await expect(sceneRetry).toBeVisible()
+  await sceneRetry.click()
+  await expect.poll(() => sceneArt.locator('img').evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
+
+  await page.locator('.story-dock button').nth(0).click()
+  await page.locator('.story-dock button').nth(1).click()
+  const thumbnail = page.locator('.dock-gallery img').first()
+  const thumbnailRetry = page.locator('.dock-gallery').getByRole('button', { name: 'Reload image: Test scene.jpg' })
+  await expect(thumbnailRetry).toBeVisible()
+  await thumbnailRetry.click()
+  await expect.poll(() => thumbnail.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
 })
 
 test('missing or unavailable destination photos leave the ambient background in place', async ({ page }) => {

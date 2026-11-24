@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import { weatherLabel, type WeatherResult } from '../providers/weather'
 import type { NearbyPlaceDataResult } from '../providers/overpass'
 import type { PlaceContext } from '../providers/enrichment'
+import { retryImageUrl } from '../providers/retryImageUrl'
 import type { Place, PlacePhoto, UserSettings } from '../types/domain'
 
 type PlaceDetailsProps = {
@@ -26,6 +28,35 @@ type PlaceDetailsProps = {
   /** `source` is the clicked thumbnail, used to grow it into the scene. */
   onSelectPhoto: (photo: PlacePhoto, source?: HTMLElement | null) => void
   onOpenFieldNotes?: () => void
+}
+
+function PhotoChoice({ photo, compact, selected, onSelectPhoto }: {
+  photo: PlacePhoto
+  compact: boolean
+  selected: boolean
+  onSelectPhoto: (photo: PlacePhoto, source?: HTMLElement | null) => void
+}) {
+  const [attempt, setAttempt] = useState(0)
+  const [failed, setFailed] = useState(false)
+  const distanceLabel = photo.distanceMeters === undefined ? '' : photo.distanceMeters < 50 ? 'At destination' : `${(photo.distanceMeters / 1000).toFixed(1)} km away`
+
+  return <div className={`photo-choice ${compact ? 'photo-choice-compact' : 'photo-choice-full'} ${selected ? 'selected' : ''}`}>
+    <button type="button" className="photo-choice-select" aria-pressed={selected} onClick={(event) => onSelectPhoto(photo, event.currentTarget.querySelector('img'))}>
+      <span className="photo-choice-image">
+        <img
+          src={attempt ? retryImageUrl(photo.thumbnailUrl, attempt) : photo.thumbnailUrl}
+          alt={photo.title}
+          loading={compact ? undefined : 'lazy'}
+          onLoad={() => setFailed(false)}
+          onError={() => setFailed(true)}
+        />
+      </span>
+      {compact
+        ? <span className="photo-choice-title">{photo.title}</span>
+        : <span className="photo-info"><span className="photo-title">{photo.title}</span>{distanceLabel && <span className="photo-distance">{distanceLabel}</span>}</span>}
+    </button>
+    {failed && <button type="button" className="photo-image-retry" aria-label={`Reload image: ${photo.title}`} title="Reload image" onClick={() => { setFailed(false); setAttempt((value) => value + 1) }}>↻</button>}
+  </div>
 }
 
 export function PlaceDetails({
@@ -103,11 +134,8 @@ export function PlaceDetails({
         {photosState === 'error' && <p className="context-state">Photos are unavailable for this destination.</p>}
         {photosState === 'ready' && photos.length === 0 && <p className="context-state">No nearby photos found.</p>}
         {photos.length > 0 && (compact
-          ? <div className="dock-gallery">{photos.map((photo) => <button key={photo.id} type="button" className={scenePhoto?.id === photo.id ? 'selected' : ''} onClick={(event) => onSelectPhoto(photo, event.currentTarget.querySelector('img'))} aria-pressed={scenePhoto?.id === photo.id}><img src={photo.thumbnailUrl} alt={photo.title} /><span>{photo.title}</span></button>)}</div>
-          : <div className="photo-grid">{photos.map((photo) => {
-            const distanceLabel = photo.distanceMeters === undefined ? '' : photo.distanceMeters < 50 ? 'At destination' : `${(photo.distanceMeters / 1000).toFixed(1)} km away`
-            return <button key={photo.id} onClick={(event) => onSelectPhoto(photo, event.currentTarget.querySelector('img'))} className="photo-card"><img src={photo.thumbnailUrl} alt={photo.title} loading="lazy" /><div className="photo-info"><span className="photo-title">{photo.title}</span>{distanceLabel && <span className="photo-distance">{distanceLabel}</span>}</div></button>
-          })}</div>)}
+          ? <div className="dock-gallery">{photos.map((photo) => <PhotoChoice key={photo.id} photo={photo} compact selected={scenePhoto?.id === photo.id} onSelectPhoto={onSelectPhoto} />)}</div>
+          : <div className="photo-grid">{photos.map((photo) => <PhotoChoice key={photo.id} photo={photo} compact={false} selected={scenePhoto?.id === photo.id} onSelectPhoto={onSelectPhoto} />)}</div>)}
         {!compact && photos.length > 0 && <p className="photo-note">Photos within 1 km search radius. Images are for illustration. Photo titles, captions, and source metadata may inform the companion.</p>}
         {compact && scenePhoto && <div className="selected-scene-photo"><span>Scene art · illustrative, not a live view</span><a href={scenePhoto.sourceUrl} target="_blank" rel="noreferrer">Photo source</a></div>}
       </div>
