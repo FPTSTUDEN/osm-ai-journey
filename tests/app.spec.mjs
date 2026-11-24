@@ -1197,6 +1197,9 @@ test('switches between novel, visual novel, and chat renderers with the same str
 test('desktop story layouts adapt by presentation and side panels animate out accessibly', async ({ page }) => {
   await resetBrowser(page)
   await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  await page.getByRole('radiogroup', { name: 'Animations and effects' }).getByRole('radio', { name: 'On' }).check()
+  await page.getByRole('button', { name: 'Close settings' }).click()
   const mode = page.getByRole('combobox', { name: 'Story presentation' })
   const widths = {}
   for (const presentation of ['novel', 'chat', 'visual-novel']) {
@@ -1212,14 +1215,10 @@ test('desktop story layouts adapt by presentation and side panels animate out ac
   const mapRegion = page.locator('#story-map-panel')
   await expect(mapRegion).toHaveClass(/story-panel-open/)
   await expect.poll(() => mapRegion.evaluate((element) => getComputedStyle(element).animationName)).toBe('story-map-enter')
-  await mapRegion.evaluate((element) => {
-    element.addEventListener('animationstart', (event) => {
-      if (event.animationName === 'story-map-exit') element.dataset.exitAnimation = event.animationName
-    })
-  })
   await mapToggle.click()
   await expect(mapRegion).toHaveAttribute('aria-hidden', 'true')
-  await expect(mapRegion).toHaveAttribute('data-exit-animation', 'story-map-exit')
+  await expect(mapRegion).toHaveClass(/story-panel-closing/)
+  await expect.poll(() => mapRegion.evaluate((element) => getComputedStyle(element).animationName)).toBe('story-map-exit')
   await expect(page.locator('.map-panel')).toHaveCount(0)
 })
 

@@ -41,7 +41,9 @@ async function openStyleTab(page) {
 }
 
 async function capture(page, name) {
-  await page.waitForTimeout(700)
+  await expect(page.locator('.map-canvas canvas')).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   await page.screenshot({ path: resolve(outputDir, name), fullPage: true, animations: 'disabled' })
 }
 
