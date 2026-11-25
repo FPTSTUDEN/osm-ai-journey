@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PERSONA_SPRITES } from '../providers/bundledPersonaSprites'
+import { resolvePersonaColor } from '../providers/personaColors'
 import type { ChatEntry, PersonaProfile } from '../types/domain'
 
-export type EntrySpeaker = { id: string; name: string; imageUrl: string | null }
+export type EntrySpeaker = { id: string; name: string; imageUrl: string | null; color: string }
 export type SpeakerResolver = (entry: ChatEntry | undefined) => EntrySpeaker
 
 type Options = {
@@ -55,13 +56,19 @@ export function useEntrySpeakers({ entries, activePersona, activeImageUrl, perso
 
   return useCallback((entry: ChatEntry | undefined): EntrySpeaker => {
     const stored = entry?.role === 'assistant' ? entry.persona : undefined
-    if (!stored || stored.id === activePersona.id) return { id: activePersona.id, name: activePersona.name, imageUrl: activeImageUrl }
+    if (!stored || stored.id === activePersona.id) return {
+      id: activePersona.id,
+      name: activePersona.name,
+      imageUrl: activeImageUrl,
+      color: resolvePersonaColor(activePersona.id, activePersona.color),
+    }
     const profile = personaProfiles.find((item) => item.id === stored.id)
     const spriteId = profile?.spriteId ?? stored.spriteId
     return {
       id: stored.id,
       name: profile?.name ?? stored.name,
       imageUrl: uploadedArt[stored.id] ?? (spriteId ? PERSONA_SPRITES[spriteId]?.src ?? null : null),
+      color: resolvePersonaColor(stored.id, profile?.color),
     }
-  }, [activeImageUrl, activePersona.id, activePersona.name, personaProfiles, uploadedArt])
+  }, [activeImageUrl, activePersona.color, activePersona.id, activePersona.name, personaProfiles, uploadedArt])
 }

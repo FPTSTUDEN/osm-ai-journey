@@ -1,6 +1,8 @@
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID, DEFAULT_SETTINGS } from '../providers/config'
 import type { PersonaProfile, UserSettings } from '../types/domain'
 import { normalizeMapLookChoices } from '../providers/mapLook'
+import { normalizeMapStyleChoices } from '../providers/mapStyle'
+import { isPersonaColor } from '../providers/personaColors'
 
 const SETTINGS_KEY = 'osm-ai-journey.settings.v1'
 
@@ -30,7 +32,7 @@ export function normalizePersonaProfiles(value: unknown, legacy?: Partial<Pick<U
     const profile = item as Partial<PersonaProfile>
     if (typeof profile.id !== 'string' || !profile.id || typeof profile.name !== 'string' || typeof profile.instructions !== 'string') return []
     const spriteId = typeof profile.spriteId === 'string' && availableSpriteIds.includes(profile.spriteId) ? profile.spriteId : DEFAULT_PERSONA.spriteId
-    return [{ id: profile.id, name: profile.name, instructions: profile.instructions, spriteId }]
+    return [{ id: profile.id, name: profile.name, instructions: profile.instructions, spriteId, ...(isPersonaColor(profile.color) ? { color: profile.color } : {}) }]
   })
   if (!profiles.length) return [DEFAULT_PERSONA]
   return profiles.some((profile) => profile.id === DEFAULT_PERSONA_ID) ? profiles : [DEFAULT_PERSONA, ...profiles]
@@ -48,6 +50,7 @@ export function loadSettings(availableSpriteIds: readonly string[] = [DEFAULT_PE
       motionPreference: normalizeMotionPreference(saved.motionPreference),
       mapPanelWidth: normalizeMapPanelWidth(saved.mapPanelWidth),
       mapLook: normalizeMapLookChoices(saved.mapLook),
+      mapStyle: normalizeMapStyleChoices(saved.mapStyle),
       personaProfiles: normalizePersonaProfiles(saved.personaProfiles, saved, availableSpriteIds),
     }
   } catch {

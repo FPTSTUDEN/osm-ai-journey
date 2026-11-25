@@ -98,6 +98,12 @@ export function parseWikimediaPhotos(payload: WikimediaResponse, place: Place): 
   return photos.sort((first, second) => (first.distanceMeters ?? Number.POSITIVE_INFINITY) - (second.distanceMeters ?? Number.POSITIVE_INFINITY))
 }
 
+/** Read the latest cached scene thumbnail without starting a photo lookup or network request. */
+export async function readCachedPlacePhoto(place: Place): Promise<string | null> {
+  const photos = await readCachedValue<PlacePhoto[]>(cacheKey(place))
+  return photos?.[0]?.thumbnailUrl ?? photos?.[0]?.sceneUrl ?? null
+}
+
 export async function fetchPlacePhotos(place: Place, force = false): Promise<{ photos: PlacePhoto[]; cached: boolean }> {
   const key = cacheKey(place)
   if (!force) {

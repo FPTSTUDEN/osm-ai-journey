@@ -15,6 +15,13 @@ import { journeyJson, parseJourneyJson } from '../src/storage/journeyTransfer'
 import { normalizeMessages } from '../src/storage/messages'
 import { normalizeMotionPreference, normalizePersonaProfiles, normalizeStoryPresentationMode } from '../src/storage/settings'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from '../src/providers/config'
+import { DEFAULT_MAP_STYLE, normalizeMapStyleChoices, resolveMapStyle, routeLineAppearance, travellerMarkerBearing } from '../src/providers/mapStyle'
+import { MAP_STYLE_THEMES } from '../src/providers/mapStyleThemes'
+import { MAP_LOOK_EFFECTS, resolveMapLook } from '../src/providers/mapLook'
+import { roadEmphasisPaint, setRoadEmphasis } from '../src/components/mapLookEffects'
+import { labelTextFieldExpression, metersPerMapPixel, placeIconColorExpression, setMapLabelStyle } from '../src/components/mapStyleEffects'
+import type { Map as MapLibreMap } from 'maplibre-gl'
+import { PERSONA_COLOR_OPTIONS, resolvePersonaColor } from '../src/providers/personaColors'
 import { parsePersonaSpriteFilename } from '../src/providers/personaSprites'
 import { defaultZoneFromViewport, followDefaultZone, isInZone, newZoneFromViewport, replaceOfflineZoneBounds, type OfflineZone } from '../src/storage/offlineZones'
 import { offlineIndexKey, searchOfflineIndex, writeOfflineIndex } from '../src/providers/offlineIndex'
@@ -97,6 +104,16 @@ test('places use localized English names when a vector feature has no default na
   assert.equal(mapped?.name, 'Central Library')
 })
 
+test('places retain local, English, and international map label names', () => {
+  const mapped = placeFromFeature({
+    geometry: { type: 'Point', coordinates: [2.35, 48.85] },
+    properties: { name: 'Bibliothèque', 'name:en': 'Library', name_int: 'Bibliotheque' },
+  })
+  assert.equal(mapped?.name, 'Bibliothèque')
+  assert.equal(mapped?.englishName, 'Library')
+  assert.equal(mapped?.internationalName, 'Bibliotheque')
+})
+
 test('Overpass queries escape place names and return nearby named transit stops in distance order', () => {
   const destination = { ...place('destination', 'Museum "Central"'), openingHours: undefined }
   const query = createOverpassQuery(destination)
@@ -117,6 +134,141 @@ test('initial map viewport restores free exploration and prioritizes a selected 
   assert.deepEqual(getInitialMapViewport(null, savedViewport), savedViewport)
   assert.deepEqual(getInitialMapViewport(null, null), DEFAULT_MAP_VIEWPORT)
   assert.deepEqual(getInitialMapViewport(place('destination', 'Destination'), savedViewport), { center: [2.35, 48.85], zoom: 14 })
+})
+
+test('map style choices normalize Batch 3 values and drop unknown or malformed values', () => {
+  assert.deepEqual(normalizeMapStyleChoices({ travellerMarker: 'direction-arrow', walkedRoads: false, roadEmphasis: 'focus-route', fogOfWar: true, routeStyle: 'glow', routeColor: 'companion', visitedMarkers: 'stamps', placeIcons: 'category-dots', labelLanguage: 'both', labelDensity: 'landmarks-only', futureChoice: 'unexpected' }), {
+    travellerMarker: 'direction-arrow',
+    walkedRoads: false,
+    roadEmphasis: 'focus-route',
+    fogOfWar: true,
+    routeStyle: 'glow',
+    routeColor: 'companion',
+    visitedMarkers: 'stamps',
+    placeIcons: 'category-dots',
+    labelLanguage: 'both',
+    labelDensity: 'landmarks-only',
+  })
+  assert.equal(normalizeMapStyleChoices({ travellerMarker: 'invalid', routeStyle: 3, routeColor: 'blue', visitedMarkers: 'badge', placeIcons: 4, labelLanguage: 'automatic', labelDensity: 'many', extra: true }), undefined)
+  assert.equal(normalizeMapStyleChoices([]), undefined)
+})
+
+test('map style defaults preserve the current appearance and accept explicit choices', () => {
+  assert.equal(DEFAULT_MAP_STYLE.travellerMarker, 'pin')
+  assert.equal(resolveMapStyle(undefined).travellerMarker, 'pin')
+  assert.equal(resolveMapStyle({ travellerMarker: 'initial-token' }).travellerMarker, 'initial-token')
+  assert.equal(resolveMapStyle({}).routeStyle, 'solid')
+  assert.deepEqual([DEFAULT_MAP_STYLE.visitedMarkers, DEFAULT_MAP_STYLE.placeIcons, DEFAULT_MAP_STYLE.labelLanguage, DEFAULT_MAP_STYLE.labelDensity, DEFAULT_MAP_STYLE.fogOfWar], ['dots', 'standard', 'local', 'all', false])
+})
+
+test('map themes resolve coordinated defaults while retaining explicit overrides', () => {
+  assert.deepEqual(MAP_STYLE_THEMES, ['field-notes', 'night-city', 'storybook', 'atlas', 'plain'])
+  assert.deepEqual(normalizeMapStyleChoices({ theme: 'night-city' }), { theme: 'night-city' })
+  assert.equal(normalizeMapStyleChoices({ theme: 'unknown' }), undefined)
+  const nightStyle = resolveMapStyle({ theme: 'night-city' })
+  assert.deepEqual([nightStyle.travellerMarker, nightStyle.companionMarker, nightStyle.routeStyle, nightStyle.visitedMarkers, nightStyle.labelDensity], ['pulsing-dot', 'badge', 'glow', 'numbered-stops', 'fewer'])
+  assert.equal(resolveMapStyle({ theme: 'night-city', travellerMarker: 'pin' }).travellerMarker, 'pin')
+  const nightLook = resolveMapLook(undefined, false, 'night-city')
+  assert.deepEqual([nightLook.palette, nightLook.exploredGlow, nightLook.timeTint], [true, true, true])
+  const plainLook = resolveMapLook(undefined, false, 'plain')
+  assert.ok(MAP_LOOK_EFFECTS.every((effect) => !plainLook[effect]))
+})
+
+test('map labels use local, English, and two-line expressions and category dots use filter colors', () => {
+  assert.deepEqual(labelTextFieldExpression('local'), ['get', 'name'])
+  assert.deepEqual(labelTextFieldExpression('english'), ['coalesce', ['get', 'name:en'], ['get', 'name']])
+  assert.ok(JSON.stringify(labelTextFieldExpression('both')).includes('font-scale'))
+  const colors = JSON.stringify(placeIconColorExpression())
+  assert.match(colors, /#f27c65/)
+  assert.match(colors, /#cf9be8/)
+  assert.match(colors, /#77c7cf/)
+})
+
+test('label density and language update base symbols and restore original style values', () => {
+  const layers = [
+    { id: 'poi-label', type: 'symbol', source: 'openmaptiles', 'source-layer': 'poi', minzoom: 10, maxzoom: 24, filter: ['==', ['get', 'class'], 'tourism'], layout: { 'text-field': ['get', 'name'] } },
+    { id: 'highway-name-minor', type: 'symbol', source: 'openmaptiles', 'source-layer': 'transportation_name', minzoom: 8, maxzoom: 24, layout: { 'text-field': ['get', 'name'] } },
+    { id: 'highway-name-major', type: 'symbol', source: 'openmaptiles', 'source-layer': 'transportation_name', minzoom: 8, maxzoom: 24, layout: { 'text-field': ['get', 'name'] } },
+    { id: 'place-label', type: 'symbol', source: 'openmaptiles', 'source-layer': 'place', minzoom: 3, maxzoom: 24, layout: { 'text-field': ['get', 'name'] } },
+  ]
+  const map = {
+    getStyle: () => ({ layers }),
+    getLayer: (id: string) => layers.find((layer) => layer.id === id),
+    getLayoutProperty: (id: string, property: string) => layers.find((layer) => layer.id === id)?.layout[property],
+    setLayoutProperty: (id: string, property: string, value: unknown) => { const layer = layers.find((item) => item.id === id)!; layer.layout[property] = value },
+    setLayerZoomRange: (id: string, minzoom: number, maxzoom: number) => { const layer = layers.find((item) => item.id === id)!; layer.minzoom = minzoom; layer.maxzoom = maxzoom },
+    setFilter: (id: string, filter: unknown) => { layers.find((item) => item.id === id)!.filter = filter },
+  }
+  setMapLabelStyle(map as unknown as MapLibreMap, 'english', 'fewer')
+  assert.deepEqual(layers[0].layout['text-field'], labelTextFieldExpression('english'))
+  assert.equal(layers[0].minzoom, 16)
+  assert.equal(layers[1].minzoom, 16)
+  assert.equal(layers[2].minzoom, 8)
+  setMapLabelStyle(map as unknown as MapLibreMap, 'local', 'landmarks-only')
+  assert.notDeepEqual(layers[0].filter, ['==', ['get', 'class'], 'tourism'])
+  assert.ok(Array.isArray(layers[1].filter))
+  assert.ok(Array.isArray(layers[2].filter))
+  setMapLabelStyle(map as unknown as MapLibreMap, 'local', 'all')
+  assert.deepEqual(layers[0].filter, ['==', ['get', 'class'], 'tourism'])
+  assert.deepEqual(layers[0].layout['text-field'], ['get', 'name'])
+  assert.equal(layers[0].minzoom, 10)
+  assert.equal(layers[1].minzoom, 8)
+})
+
+test('fog radius conversion respects zoom and latitude', () => {
+  const equator = metersPerMapPixel(0, 12)
+  assert.ok(equator > 19 && equator < 20)
+  assert.ok(Math.abs(metersPerMapPixel(60, 12) / equator - 0.5) < 0.01)
+  assert.ok(metersPerMapPixel(0, 13) < equator)
+})
+
+test('route styles produce distinct paint while retaining the chosen route colour', () => {
+  const footsteps = routeLineAppearance('footsteps', '#ff725e', 4, 0.9)
+  assert.equal(footsteps.color, '#ff725e')
+  assert.deepEqual(footsteps.dasharray, [0.15, 2.1])
+
+  const inked = routeLineAppearance('inked', '#ff725e', 4, 0.9)
+  assert.deepEqual(inked.underlay, { color: '#172521', width: 7, opacity: 0.9 })
+
+  const glow = routeLineAppearance('glow', '#ff725e', 4, 0.9)
+  assert.equal(glow.color, '#ff725e')
+  assert.equal(glow.width, 3)
+  assert.deepEqual(glow.underlay, { color: '#ff725e', width: 10, opacity: 0.9 * 0.38, blur: 4 })
+})
+
+test('road emphasis targets transportation lines and restores style-specific path widths', () => {
+  const baseRoad = { id: 'highway-path', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation' } as const
+  const roadPaint = { 'line-color': '#cba', 'line-width': 3, 'line-opacity': 0.8 }
+  assert.deepEqual(roadEmphasisPaint(baseRoad, 'footpaths', roadPaint), { 'line-color': '#91ad70', 'line-width': 3.75 })
+  assert.deepEqual(roadEmphasisPaint(baseRoad, 'focus-route', roadPaint), { 'line-opacity': 0.5 })
+  assert.equal(roadEmphasisPaint({ ...baseRoad, id: 'waterway-river', 'source-layer': 'waterway' }, 'focus-route', roadPaint), null)
+  assert.deepEqual(roadEmphasisPaint({ id: 'highway-area', type: 'fill', source: 'openmaptiles', 'source-layer': 'transportation' }, 'focus-route'), { 'fill-opacity': 0.5 })
+
+  const genericArchiveRoad = { id: 'offline-line-transportation', type: 'line', source: 'offline', 'source-layer': 'transportation' } as const
+  const paint = roadEmphasisPaint(genericArchiveRoad, 'footpaths', roadPaint)
+  assert.ok(Array.isArray(paint?.['line-width']))
+  assert.ok(Array.isArray(paint?.['line-color']))
+})
+
+test('road emphasis restores the exact original paint when reset', () => {
+  const layer = { id: 'highway-path', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation' }
+  const original = { 'line-color': '#cba', 'line-width': 3, 'line-opacity': 0.8 }
+  const paint: Record<string, unknown> = { ...original }
+  const map = {
+    getStyle: () => ({ layers: [layer] }),
+    getLayer: (id: string) => id === layer.id ? layer : undefined,
+    getPaintProperty: (_id: string, property: string) => paint[property],
+    setPaintProperty: (_id: string, property: string, value: unknown) => { paint[property] = value },
+  }
+
+  setRoadEmphasis(map as unknown as MapLibreMap, 'footpaths')
+  assert.equal(paint['line-width'], 3.75)
+  assert.equal(paint['line-color'], '#91ad70')
+  setRoadEmphasis(map as unknown as MapLibreMap, 'focus-route')
+  assert.equal(paint['line-opacity'], 0.5)
+  assert.equal(paint['line-width'], original['line-width'])
+  setRoadEmphasis(map as unknown as MapLibreMap, 'normal')
+  assert.deepEqual(paint, original)
 })
 
 test('weather codes map to readable condition labels', () => {
@@ -406,13 +558,24 @@ test('persona profiles migrate legacy settings and normalize built-in sprite cho
   assert.equal(migrated[0].id, DEFAULT_PERSONA_ID)
 
   const normalized = normalizePersonaProfiles([
-    { id: 'wayfinder', name: 'Wayfinder', instructions: 'Default', spriteId: 'aurelio' },
+    { id: 'wayfinder', name: 'Wayfinder', instructions: 'Default', spriteId: 'aurelio', color: PERSONA_COLOR_OPTIONS[1].color },
     { id: 'historian', name: 'Historian', instructions: 'Research carefully.', spriteId: 'historian-painterly' },
-    { id: 'custom', name: 'Custom', instructions: 'Custom prompt', spriteId: 'not-a-sprite' },
+    { id: 'custom', name: 'Custom', instructions: 'Custom prompt', spriteId: 'not-a-sprite', color: '#not-a-color' },
   ], undefined, ['aurelio', 'historian-painterly'])
   assert.equal(normalized[1].spriteId, 'historian-painterly')
   assert.equal(normalized[2].spriteId, DEFAULT_PERSONA.spriteId)
+  assert.equal(normalized[0].color, PERSONA_COLOR_OPTIONS[1].color)
+  assert.equal(normalized[2].color, undefined)
   assert.equal(normalizePersonaProfiles([]).length, 1)
+})
+
+test('persona colors are stable by id unless a supported color is explicitly chosen', () => {
+  assert.equal(PERSONA_COLOR_OPTIONS.length, 8)
+  assert.equal(new Set(PERSONA_COLOR_OPTIONS.map((option) => option.color)).size, 8)
+  assert.equal(resolvePersonaColor('persona-1'), resolvePersonaColor('persona-1'))
+  assert.notEqual(resolvePersonaColor(DEFAULT_PERSONA_ID), resolvePersonaColor('historian'))
+  assert.ok(PERSONA_COLOR_OPTIONS.some((option) => option.color === resolvePersonaColor('persona-1')))
+  assert.equal(resolvePersonaColor('persona-1', PERSONA_COLOR_OPTIONS[2].color), PERSONA_COLOR_OPTIONS[2].color)
 })
 
 test('story presentation settings accept supported modes and default invalid values to novel', () => {
@@ -670,6 +833,17 @@ test('editing offline zone bounds invalidates its cache and rejects invalid coor
 
 const journeyPlace = (id: string, coordinates: [number, number]) => ({ id, name: id, coordinates, source: 'map' as const })
 const journeyLeg = (from: ReturnType<typeof journeyPlace> | null, to: ReturnType<typeof journeyPlace>, extra: Record<string, unknown> = {}) => ({ id: `${from?.id}-${to.id}`, from, to, routed: false, createdAt: '2026-01-01T00:00:00.000Z', ...extra })
+
+test('direction marker follows the last leg bearing and defaults to north', () => {
+  const origin = journeyPlace('Origin', [0, 0])
+  const north = journeyPlace('North', [0, 1])
+  const east = journeyPlace('East', [1, 0])
+  assert.equal(travellerMarkerBearing(undefined), 0)
+  assert.ok(Math.abs(travellerMarkerBearing([{ ...journeyLeg(origin, north) }]) - 0) < 1e-6)
+  assert.ok(Math.abs(travellerMarkerBearing([{ ...journeyLeg(origin, east) }]) - 90) < 1e-6)
+  const routedLeg = { ...journeyLeg(origin, east), routed: true, geometry: [[0, 0], [0, 1], [1, 1]] as [number, number][] }
+  assert.ok(Math.abs(travellerMarkerBearing([routedLeg]) - 90) < 0.02)
+})
 
 test('journey moves pick the animation that matches their data', () => {
   const pantheon = journeyPlace('Pantheon', [12.4768, 41.8986])

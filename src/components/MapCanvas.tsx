@@ -9,10 +9,14 @@ import { deduplicatePlaces, placeFromFeature } from '../providers/localPlaceInde
 import type { OfflineZone } from '../storage/offlineZones'
 import { getInitialMapViewport } from './mapViewport'
 import { easeInOut, partialPath, travelKind, travelPath, travelTimeline } from './journeyMotion'
-import type { JourneyLeg, MapViewport, Place, WalkingRoute } from '../types/domain'
+import type { Coordinates, JourneyLeg, MapViewport, Place, WalkingRoute } from '../types/domain'
 import type { MapBounds } from '../providers/placeFilters'
 import type { DayPhase, MapLook } from '../providers/mapLook'
-import { forgetStyleState, setBuildings3d, setExploredGlow, setFlowingRoutes, setGlobe, setHillshade, setPalette, setTimeTint, setVignette } from './mapLookEffects'
+import { routeLineAppearance, travellerMarkerBearing, type CompanionMarker, type LabelDensity, type LabelLanguage, type PlaceIconStyle, type RoadEmphasis, type RouteColor, type RouteStyle, type TravellerMarker, type VisitedMarkers } from '../providers/mapStyle'
+import { forgetStyleState, setBuildings3d, setExploredGlow, setFlowingRoutes, setGlobe, setHillshade, setPalette, setRoadEmphasis, setTimeTint, setVignette } from './mapLookEffects'
+import { drawFogCanvas, forgetMapStyleEffects, labelTextFieldExpression, setMapLabelStyle, setPlaceIconStyle, type FogClearance, type FogRouteClearance } from './mapStyleEffects'
+import { createTravellerMarkerElement } from './travellerMarker'
+import { closeCompanionCard, createCompanionMarkerElement, updateCompanionMarkerElement } from './companionMarker'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl)
@@ -45,6 +49,27 @@ type MapCanvasProps = {
   onBoundsChange?: (bounds: MapBounds) => void
   /** Map look effects, each on or off (Settings → Map look). */
   look: MapLook
+  travellerMarker: TravellerMarker
+  companionMarker: CompanionMarker
+  routeStyle: RouteStyle
+  routeColor: RouteColor
+  visitedMarkers: VisitedMarkers
+  visitedPhotoUrls?: Record<string, string>
+  placeIcons: PlaceIconStyle
+  labelLanguage: LabelLanguage
+  labelDensity: LabelDensity
+  fogOfWar: boolean
+  searchResults?: Place[]
+  walkedRoads: boolean
+  roadEmphasis: RoadEmphasis
+  companionPersonaId: string
+  companionName: string
+  companionColor: string
+  companionSpriteUrl: string | null
+  onCompanionTalk: () => void
+  onHideCompanion: () => void
+  highlightSuggestedBy: string | null
+  highlightColor: string
   dayPhase: DayPhase
 }
 
@@ -52,8 +77,24 @@ type MapCanvasProps = {
 const ARRIVAL_PITCH = 50
 const FLOW_LAYER_ID = 'look-flow-line'
 
+function applyRouteLinePaint(map: MapLibreMap, lineId: string, underlayId: string, appearance: ReturnType<typeof routeLineAppearance>) {
+  if (map.getLayer(lineId)) {
+    map.setPaintProperty(lineId, 'line-color', appearance.color)
+    map.setPaintProperty(lineId, 'line-width', appearance.width)
+    map.setPaintProperty(lineId, 'line-opacity', appearance.opacity)
+    map.setPaintProperty(lineId, 'line-blur', appearance.blur ?? 0)
+    map.setPaintProperty(lineId, 'line-dasharray', appearance.dasharray)
+  }
+  if (map.getLayer(underlayId)) {
+    map.setPaintProperty(underlayId, 'line-color', appearance.underlay?.color ?? appearance.color)
+    map.setPaintProperty(underlayId, 'line-width', appearance.underlay?.width ?? 0)
+    map.setPaintProperty(underlayId, 'line-opacity', appearance.underlay?.opacity ?? 0)
+    map.setPaintProperty(underlayId, 'line-blur', appearance.underlay?.blur ?? 0)
+  }
+}
+
 /** Overlay layers whose features stand for a known `Place` (looked up by the feature's `placeId`), not raw map data. */
-type OverlayKind = 'highlight' | 'saved'
+type OverlayKind = 'highlight' | 'saved' | 'visited'
 const HIGHLIGHT_SOURCE = 'place-highlights'
 const HIGHLIGHT_LAYERS = ['place-highlights-halo', 'place-highlights-dot', 'place-highlights-label'] as const
 /** The style's own POI icons are faded while a highlight is active, so the matches stand out. */
@@ -72,7 +113,7 @@ function styleFont(map: MapLibreMap) {
 function overlayCollection(places: Place[], kind: OverlayKind, focusId: string | null) {
   return {
     type: 'FeatureCollection' as const,
-    features: places.map((place) => ({ type: 'Feature' as const, properties: { overlay: kind, placeId: place.id, name: place.name, focus: place.id === focusId }, geometry: { type: 'Point' as const, coordinates: place.coordinates } })),
+    features: places.map((place) => ({ type: 'Feature' as const, properties: { overlay: kind, placeId: place.id, name: place.name, 'name:en': place.englishName ?? '', name_int: place.internationalName ?? '', focus: place.id === focusId }, geometry: { type: 'Point' as const, coordinates: place.coordinates } })),
   }
 }
 
@@ -130,7 +171,7 @@ function localArchiveStyle(archive: LocalPmtilesArchive): StyleSpecification {
  * are visibly not a walking route. Places visited earlier get small dim pins.
  * `hiddenLegId` is left out while its move is being animated.
  */
-function legFeatureCollection(legs: JourneyLeg[], hiddenLegId: string | null = null) {
+function legFeatureCollection(legs: JourneyLeg[], hiddenLegId: string | null = null, visitedMarkers: VisitedMarkers = 'dots', visitedPhotoUrls: Record<string, string> = {}) {
   const shown = legs.filter((leg) => leg.id !== hiddenLegId)
   const lines = shown.flatMap((leg) => {
     const active = leg.id === legs.at(-1)?.id
@@ -140,11 +181,86 @@ function legFeatureCollection(legs: JourneyLeg[], hiddenLegId: string | null = n
     }
     return [{ type: 'Feature' as const, properties: { kind: 'unrouted', active }, geometry: { type: 'LineString' as const, coordinates: [leg.from?.coordinates ?? leg.to.coordinates, leg.to.coordinates] } }]
   })
-  const current = legs.at(-1)?.to.id
   const visited = new Map<string, Place>()
-  for (const leg of legs) for (const place of [leg.from, leg.to]) if (place && place.id !== current) visited.set(place.id, place)
-  const pins = [...visited.values()].map((place) => ({ type: 'Feature' as const, properties: { kind: 'visited', active: false, name: place.name }, geometry: { type: 'Point' as const, coordinates: place.coordinates } }))
+  const current = legs.at(-1)?.to.id
+  for (const leg of legs) for (const place of [leg.from, leg.to]) if (place && place.id !== current && !visited.has(place.id)) visited.set(place.id, place)
+  const pins = [...visited.values()].map((place, index) => ({
+    type: 'Feature' as const,
+    properties: {
+      kind: 'visited', overlay: 'visited', placeId: place.id, name: place.name,
+      markerOrder: index + 1, markerLetter: place.name.trim().charAt(0).toLocaleUpperCase() || '?',
+      photoUrl: visitedPhotoUrls[place.id] ?? '', markerStyle: visitedMarkers,
+    },
+    geometry: { type: 'Point' as const, coordinates: place.coordinates },
+  }))
   return { type: 'FeatureCollection' as const, features: [...lines, ...pins] }
+}
+
+function visitedIconCanvas(style: VisitedMarkers, label: string, image?: HTMLImageElement) {
+  const canvas = document.createElement('canvas')
+  const size = style === 'dots' ? 24 : 64
+  canvas.width = size
+  canvas.height = size
+  const context = canvas.getContext('2d')!
+  if (image) {
+    context.save()
+    context.beginPath()
+    context.roundRect(3, 3, size - 6, size - 6, 10)
+    context.clip()
+    const scale = Math.max((size - 6) / image.width, (size - 6) / image.height)
+    const width = image.width * scale
+    const height = image.height * scale
+    context.drawImage(image, (size - width) / 2, (size - height) / 2, width, height)
+    context.restore()
+    context.beginPath()
+    context.roundRect(3, 3, size - 6, size - 6, 10)
+    context.strokeStyle = '#f4f1df'
+    context.lineWidth = 4
+    context.stroke()
+    return canvas
+  }
+  if (style === 'dots') {
+    context.beginPath()
+    context.arc(size / 2, size / 2, 8, 0, Math.PI * 2)
+    context.fillStyle = '#88a37b'
+    context.fill()
+    context.strokeStyle = '#12201c'
+    context.lineWidth = 3
+    context.stroke()
+    return canvas
+  }
+  context.beginPath()
+  context.arc(size / 2, size / 2, 27, 0, Math.PI * 2)
+  context.fillStyle = style === 'stamps' ? '#e2d7b5' : '#263a31'
+  context.fill()
+  context.strokeStyle = style === 'stamps' ? '#e2d7b5' : '#b7c99e'
+  context.lineWidth = style === 'stamps' ? 3 : 4
+  if (style === 'stamps') context.setLineDash([4, 3])
+  context.stroke()
+  if (style === 'stamps') {
+    context.beginPath()
+    context.arc(size / 2, size / 2, 21, 0, Math.PI * 2)
+    context.stroke()
+  }
+  context.fillStyle = style === 'stamps' ? '#172521' : '#f1f3e7'
+  context.font = `600 ${label.length > 1 ? 23 : 29}px sans-serif`
+  context.textAlign = 'center'
+  context.textBaseline = 'middle'
+  context.fillText(label, size / 2, size / 2 + 1)
+  return canvas
+}
+
+function visitedPhotoIconId(url: string) {
+  let hash = 2166136261
+  for (let index = 0; index < url.length; index++) hash = Math.imul(hash ^ url.charCodeAt(index), 16777619)
+  return `visited-photo-${(hash >>> 0).toString(36)}`
+}
+
+function ensureVisitedIcon(map: MapLibreMap, id: string, style: VisitedMarkers, label: string) {
+  if (map.hasImage(id)) return
+  const canvas = visitedIconCanvas(style, label)
+  const image = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+  map.addImage(id, { width: image.width, height: image.height, data: image.data }, { pixelRatio: 2 })
 }
 
 /** Restart the one-shot arrival pulse on a marker element. */
@@ -155,10 +271,31 @@ function pulseMarker(element: HTMLElement | undefined, motionEnabled: boolean) {
   element.classList.add('marker-arrive')
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, dayPhase }: MapCanvasProps) {
+function companionOffset(mode: CompanionMarker, marker: TravellerMarker): [number, number] {
+  if (mode === 'badge') return marker === 'pin' ? [0, -18] : [0, 0]
+  return marker === 'pin' ? [-25, -18] : [-25, 0]
+}
+
+function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [number, number], styleReady: boolean): boolean {
+  if (!styleReady) return false
+  const symbolLayers = map.getStyle().layers.filter((layer) => layer.type === 'symbol').map((layer) => layer.id)
+  if (!symbolLayers.length) return false
+  const point = map.project(place.coordinates)
+  const half = 13
+  const bounds: [[number, number], [number, number]] = [
+    [point.x + offset[0] - half, point.y + offset[1] - half],
+    [point.x + offset[0] + half, point.y + offset[1] + half],
+  ]
+  return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
+}
+
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor, dayPhase }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
+  const selectedLabelMarkerRef = useRef<Marker | null>(null)
+  const companionMarkerRef = useRef<Marker | null>(null)
+  const markerPlaceIdRef = useRef<string | null>(null)
   const flyTargetRef = useRef<{ center: [number, number]; zoom: number; pitch?: number } | null>(null)
   const zoneMarkersRef = useRef<Marker[]>([])
   const activeArchiveKeyRef = useRef<string | null>(null)
@@ -168,15 +305,27 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const onViewportChangeRef = useRef(onViewportChange)
   const onZoneBoundsChangeRef = useRef(onZoneBoundsChange)
   const motionEnabledRef = useRef(motionEnabled)
+  const companionMarkerModeRef = useRef(companionMarker)
+  const onCompanionTalkRef = useRef(onCompanionTalk)
+  const onHideCompanionRef = useRef(onHideCompanion)
   // Legs restored with the journey are drawn as they are; only a leg added while the map is open is animated.
   const lastLegIdRef = useRef<string | undefined>(legs?.at(-1)?.id)
-  const travelRef = useRef<{ hiddenLegId: string | null; cancel: (() => void) | null }>({ hiddenLegId: null, cancel: null })
+  const travelRef = useRef<{ hiddenLegId: string | null; kind: 'routed' | 'unrouted' | 'far' | null; cancel: (() => void) | null }>({ hiddenLegId: null, kind: null, cancel: null })
+  const walkedLegIdsRef = useRef(new Set((legs ?? []).filter((leg) => leg.routed && leg.geometry?.length && leg.geometry.length > 1).map((leg) => leg.id)))
+  const walkedRoadFrameRef = useRef<number | null>(null)
+  const fogFrameRef = useRef<number | null>(null)
+  const fogPlaceIdsRef = useRef(new Set<string>())
+  const fogRouteIdsRef = useRef(new Set<string>())
+  const fogHasRunRef = useRef(false)
   const refreshLegsRef = useRef<() => void>(() => {})
-  const overlayPlacesRef = useRef<Record<OverlayKind, Map<string, Place>>>({ highlight: new Map(), saved: new Map() })
+  const overlayPlacesRef = useRef<Record<OverlayKind, Map<string, Place>>>({ highlight: new Map(), saved: new Map(), visited: new Map() })
   const onHighlightHoverRef = useRef(onHighlightHover)
   const onBoundsChangeRef = useRef(onBoundsChange)
   const highlightFocusRef = useRef(highlightFocusId)
+  const highlightSuggestedByRef = useRef(highlightSuggestedBy)
   const lookRef = useRef(look)
+  const routePresentationRef = useRef({ routeStyle, routeColor, companionColor })
+  routePresentationRef.current = { routeStyle, routeColor, companionColor }
   // Bumped on every style load (first load and offline archive switches): look effects re-apply to the new style.
   const [styleGeneration, setStyleGeneration] = useState(0)
   const styleReadyRef = useRef(false)
@@ -187,9 +336,13 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   onViewportChangeRef.current = onViewportChange
   onZoneBoundsChangeRef.current = onZoneBoundsChange
   motionEnabledRef.current = motionEnabled
+  companionMarkerModeRef.current = companionMarker
+  onCompanionTalkRef.current = onCompanionTalk
+  onHideCompanionRef.current = onHideCompanion
   onHighlightHoverRef.current = onHighlightHover
   onBoundsChangeRef.current = onBoundsChange
   highlightFocusRef.current = highlightFocusId
+  highlightSuggestedByRef.current = highlightSuggestedBy
   lookRef.current = look
 
   /** Tilt for arrival fly-ins: only with 3D buildings, motion on, and the online style (archives have no heights). */
@@ -311,7 +464,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
           const name = document.createElement('strong')
           name.textContent = place.name
           const meta = document.createElement('span')
-          meta.textContent = `${hit.overlay === 'saved' ? 'Want to go · ' : ''}${(place.subcategory ?? place.category ?? 'place').replace(/_/g, ' ')} · OpenStreetMap`
+          const suggestedBy = hit.overlay === 'highlight' && highlightSuggestedByRef.current ? `Suggested by ${highlightSuggestedByRef.current} · ` : ''
+          meta.textContent = `${suggestedBy}${hit.overlay === 'saved' ? 'Want to go · ' : ''}${(place.subcategory ?? place.category ?? 'place').replace(/_/g, ' ')} · OpenStreetMap`
           card.append(name, meta)
           hoverPopup.setLngLat(place.coordinates).setDOMContent(card).addTo(map)
         }, 150)
@@ -335,6 +489,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     map.on('moveend', () => { flyTargetRef.current = null; saveViewport() })
     map.on('style.load', () => {
       forgetStyleState(map)
+      forgetMapStyleEffects(map)
       styleReadyRef.current = true
       setStyleGeneration((value) => value + 1)
     })
@@ -354,6 +509,9 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       window.clearTimeout(hoverTimer)
       hoverPopup.remove()
       markerRef.current?.remove()
+      selectedLabelMarkerRef.current?.remove()
+      companionMarkerRef.current?.remove()
+      companionMarkerRef.current = null
       map.remove()
       mapRef.current = null
       if (activeArchiveKeyRef.current) pmtilesProtocol.tiles.delete(activeArchiveKeyRef.current)
@@ -368,15 +526,125 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     if (!selectedPlace) {
       markerRef.current?.remove()
       markerRef.current = null
+      markerPlaceIdRef.current = null
       return
     }
 
     markerRef.current?.remove()
-    markerRef.current = new maplibregl.Marker({ color: '#d5ef9a' })
+    const placeChanged = markerPlaceIdRef.current !== selectedPlace.id
+    const element = createTravellerMarkerElement(travellerMarker, selectedPlace.name, motionEnabled, travellerMarkerBearing(legs))
+    if (travelRef.current.hiddenLegId) element.classList.add('journey-marker-hidden')
+    markerRef.current = new maplibregl.Marker({ element, anchor: travellerMarker === 'pin' ? 'bottom' : 'center' })
       .setLngLat(selectedPlace.coordinates)
       .addTo(map)
-    pulseMarker(markerRef.current.getElement(), motionEnabledRef.current)
+    markerPlaceIdRef.current = selectedPlace.id
+    if (placeChanged) pulseMarker(markerRef.current.getElement(), motionEnabled)
+  }, [legs, motionEnabled, selectedPlace, travellerMarker])
 
+  useEffect(() => {
+    const map = mapRef.current
+    selectedLabelMarkerRef.current?.remove()
+    selectedLabelMarkerRef.current = null
+    if (!map || !selectedPlace || (labelLanguage === 'local' && labelDensity === 'all')) return
+    const element = document.createElement('span')
+    element.className = 'selected-place-map-label'
+    element.setAttribute('aria-hidden', 'true')
+    element.style.pointerEvents = 'none'
+    const english = selectedPlace.englishName ?? selectedPlace.internationalName
+    element.textContent = labelLanguage === 'english'
+      ? english || selectedPlace.name
+      : labelLanguage === 'both' && english && english !== selectedPlace.name
+        ? `${selectedPlace.name}\n${english}`
+        : selectedPlace.name
+    selectedLabelMarkerRef.current = new maplibregl.Marker({ element, anchor: 'bottom', offset: [0, -20] })
+      .setLngLat(selectedPlace.coordinates)
+      .addTo(map)
+  }, [labelDensity, labelLanguage, selectedPlace])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !selectedPlace || companionMarker === 'hidden') {
+      companionMarkerRef.current?.remove()
+      companionMarkerRef.current = null
+      return
+    }
+
+    const options = { personaId: companionPersonaId, name: companionName, color: companionColor, spriteUrl: companionSpriteUrl, marker: companionMarker, motionEnabled }
+    let marker = companionMarkerRef.current
+    if (!marker) {
+      const element = createCompanionMarkerElement(options)
+      marker = new maplibregl.Marker({ element, anchor: 'center', offset: companionOffset(companionMarker, travellerMarker) })
+        .setLngLat(selectedPlace.coordinates)
+        .addTo(map)
+      companionMarkerRef.current = marker
+    } else {
+      updateCompanionMarkerElement(marker.getElement(), options)
+      marker.setOffset(companionOffset(companionMarker, travellerMarker))
+      marker.setLngLat(selectedPlace.coordinates)
+    }
+
+    const element = marker.getElement()
+    const tokenButton = element.querySelector<HTMLButtonElement>('.companion-map-token')
+    const card = element.querySelector<HTMLElement>('.companion-map-card')
+    const talkButton = element.querySelector<HTMLButtonElement>('.companion-map-card-talk')
+    const hideButton = element.querySelector<HTMLButtonElement>('.companion-map-card-hide')
+    if (!tokenButton || !card || !talkButton || !hideButton) return
+
+    const toggleCard = (event: MouseEvent) => {
+      event.stopPropagation()
+      card.hidden = !card.hidden
+      tokenButton.setAttribute('aria-expanded', String(!card.hidden))
+    }
+    const talk = (event: MouseEvent) => {
+      event.stopPropagation()
+      closeCompanionCard(element)
+      onCompanionTalkRef.current()
+    }
+    const hide = (event: MouseEvent) => {
+      event.stopPropagation()
+      closeCompanionCard(element)
+      onHideCompanionRef.current()
+    }
+    const closeOutside = (event: PointerEvent) => {
+      if (!element.contains(event.target as Node)) closeCompanionCard(element)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || card.hidden) return
+      event.preventDefault()
+      event.stopPropagation()
+      closeCompanionCard(element)
+      tokenButton.focus()
+    }
+    const syncOffset = () => {
+      let offset = companionOffset(companionMarker, travellerMarker)
+      if (companionMarker === 'walking-beside' && selectedPlaceLabelOverlaps(map, selectedPlace, offset, styleReadyRef.current)) offset = [-offset[0], offset[1]]
+      companionMarkerRef.current?.setOffset(offset)
+    }
+    const syncWhileMapMoves = () => {
+      if (companionMarker === 'walking-beside') syncOffset()
+    }
+
+    tokenButton.addEventListener('click', toggleCard)
+    talkButton.addEventListener('click', talk)
+    hideButton.addEventListener('click', hide)
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', closeOnEscape)
+    map.on('moveend', syncWhileMapMoves)
+    syncOffset()
+
+    return () => {
+      tokenButton.removeEventListener('click', toggleCard)
+      talkButton.removeEventListener('click', talk)
+      hideButton.removeEventListener('click', hide)
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', closeOnEscape)
+      map.off('moveend', syncWhileMapMoves)
+    }
+  }, [companionColor, companionMarker, companionName, companionPersonaId, companionSpriteUrl, motionEnabled, selectedPlace, styleGeneration, travellerMarker])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !selectedPlace) return
     const pitch = arrivalPitch()
     const target = { center: selectedPlace.coordinates, zoom: Math.max(map.getZoom(), pitch === undefined ? 14 : 15.5), ...(pitch === undefined ? {} : { pitch }) }
     map.flyTo({ ...target, duration: motionEnabledRef.current ? 1000 : 0 })
@@ -398,11 +666,11 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const path = travelPath(leg)
     const sourceId = 'journey-travel'
     const lineId = 'journey-travel-line'
+    const underlayId = 'journey-travel-underlay'
     const headId = 'journey-travel-head'
     const timers: number[] = []
     let frame = 0
     let finished = false
-    const markerElement = markerRef.current?.getElement()
     const travelData = (coordinates: [number, number][]) => ({
       type: 'FeatureCollection' as const,
       features: [
@@ -412,21 +680,25 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     })
 
     const restore = () => {
-      travelRef.current = { hiddenLegId: null, cancel: null }
-      markerElement?.classList.remove('journey-marker-hidden')
+      travelRef.current = { hiddenLegId: null, kind: null, cancel: null }
+      markerRef.current?.getElement().classList.remove('journey-marker-hidden')
       if (mapRef.current !== map) return
       if (map.getLayer(headId)) map.removeLayer(headId)
       if (map.getLayer(lineId)) map.removeLayer(lineId)
+      if (map.getLayer(underlayId)) map.removeLayer(underlayId)
       if (map.getSource(sourceId)) map.removeSource(sourceId)
-      if (map.getLayer('walking-route-line')) map.setPaintProperty('walking-route-line', 'line-opacity', 0.9)
+      const presentation = routePresentationRef.current
+      const color = presentation.routeColor === 'companion' ? presentation.companionColor : '#d5ef9a'
+      applyRouteLinePaint(map, 'walking-route-line', 'walking-route-underlay', routeLineAppearance(presentation.routeStyle, color, 4, 0.9))
       if (map.getLayer(FLOW_LAYER_ID)) map.setPaintProperty(FLOW_LAYER_ID, 'line-opacity', 0.85)
       refreshLegsRef.current()
     }
     const finish = () => {
       if (finished) return
       finished = true
+      companionMarkerRef.current?.setLngLat(leg.to.coordinates)
       restore()
-      pulseMarker(markerElement, motionEnabledRef.current)
+      pulseMarker(markerRef.current?.getElement(), motionEnabledRef.current)
       if (mapRef.current !== map) return
       const pitch = arrivalPitch()
       const target = { center: leg.to.coordinates, zoom: Math.max(map.getZoom(), pitch === undefined ? 14 : 15.5), ...(pitch === undefined ? {} : { pitch }) }
@@ -436,6 +708,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
 
     travelRef.current = {
       hiddenLegId: leg.id,
+      kind,
       cancel: () => {
         cancelAnimationFrame(frame)
         timers.forEach((timer) => window.clearTimeout(timer))
@@ -446,15 +719,22 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       // Throws if the style itself is not loaded yet (isStyleLoaded() is also false while tiles load, so not used).
       map.addSource(sourceId, { type: 'geojson', data: travelData([path[0]]) })
     } catch {
-      travelRef.current = { hiddenLegId: null, cancel: null }
+      travelRef.current = { hiddenLegId: null, kind: null, cancel: null }
       return
     }
-    markerElement?.classList.add('journey-marker-hidden')
+    markerRef.current?.getElement().classList.add('journey-marker-hidden')
+    if (companionMarkerModeRef.current === 'walking-beside') companionMarkerRef.current?.setLngLat(path[0])
     refreshLegsRef.current()
     if (map.getLayer('walking-route-line')) map.setPaintProperty('walking-route-line', 'line-opacity', 0)
     if (map.getLayer(FLOW_LAYER_ID)) map.setPaintProperty(FLOW_LAYER_ID, 'line-opacity', 0)
-    map.addLayer({ id: lineId, type: 'line', source: sourceId, filter: ['==', ['get', 'part'], 'line'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#d5ef9a', 'line-width': kind === 'routed' ? 4.5 : 3, 'line-opacity': 0.95, ...(kind === 'routed' ? {} : { 'line-dasharray': [1.2, 1.6] }) } })
-    map.addLayer({ id: headId, type: 'circle', source: sourceId, filter: ['==', ['get', 'part'], 'head'], paint: { 'circle-radius': 6, 'circle-color': '#d5ef9a', 'circle-stroke-color': '#12201c', 'circle-stroke-width': 2 } })
+    const presentation = routePresentationRef.current
+    const routeLineColor = presentation.routeColor === 'companion' ? presentation.companionColor : '#d5ef9a'
+    const isRouted = kind === 'routed'
+    const appearance = routeLineAppearance(isRouted ? presentation.routeStyle : 'solid', isRouted ? routeLineColor : '#a5b6aa', isRouted ? 4.5 : 3, 0.95)
+    if (!isRouted) appearance.dasharray = [1.2, 1.6]
+    map.addLayer({ id: underlayId, type: 'line', source: sourceId, filter: ['==', ['get', 'part'], 'line'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': appearance.underlay?.color ?? appearance.color, 'line-width': appearance.underlay?.width ?? 0, 'line-opacity': appearance.underlay?.opacity ?? 0, 'line-blur': appearance.underlay?.blur ?? 0 } })
+    map.addLayer({ id: lineId, type: 'line', source: sourceId, filter: ['==', ['get', 'part'], 'line'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': appearance.color, 'line-width': appearance.width, 'line-opacity': appearance.opacity, 'line-blur': appearance.blur ?? 0, ...(appearance.dasharray ? { 'line-dasharray': appearance.dasharray } : {}) } })
+    map.addLayer({ id: headId, type: 'circle', source: sourceId, filter: ['==', ['get', 'part'], 'head'], paint: { 'circle-radius': 6, 'circle-color': appearance.color, 'circle-stroke-color': '#12201c', 'circle-stroke-width': 2 } })
 
     map.stop()
     flyTargetRef.current = null
@@ -467,9 +747,16 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       const start = performance.now()
       const step = (now: number) => {
         if (mapRef.current !== map) return
-        const t = Math.min(1, (now - start) / drawMs)
+        const elapsed = now - start
+        const t = Math.min(1, elapsed / drawMs)
         ;(map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined)?.setData(travelData(partialPath(path, easeInOut(t))))
-        if (t < 1) frame = requestAnimationFrame(step)
+        const companionFollowing = companionMarkerModeRef.current === 'walking-beside'
+        if (companionFollowing) {
+          const companionProgress = Math.max(0, Math.min(1, (elapsed - 150) / drawMs))
+          const companionPosition = partialPath(path, easeInOut(companionProgress)).at(-1)
+          if (companionPosition) companionMarkerRef.current?.setLngLat(companionPosition)
+        }
+        if (t < 1 || (companionFollowing && elapsed < drawMs + 150)) frame = requestAnimationFrame(step)
         else finish()
       }
       frame = requestAnimationFrame(step)
@@ -590,8 +877,10 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     if (!map || !route) return
     const sourceId = 'walking-route'
     const layerId = 'walking-route-line'
+    const underlayId = 'walking-route-underlay'
     const removeRoute = () => {
       if (map.getLayer(layerId)) map.removeLayer(layerId)
+      if (map.getLayer(underlayId)) map.removeLayer(underlayId)
       if (map.getSource(sourceId)) map.removeSource(sourceId)
     }
     const drawRoute = () => {
@@ -601,7 +890,10 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: route.coordinates } },
       })
       const animating = travelRef.current.hiddenLegId !== null
-      map.addLayer({ id: layerId, type: 'line', source: sourceId, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#d5ef9a', 'line-width': 4, 'line-opacity': animating ? 0 : 0.9 } })
+      const color = routeColor === 'companion' ? companionColor : '#d5ef9a'
+      const appearance = routeLineAppearance(routeStyle, color, 4, animating ? 0 : 0.9)
+      map.addLayer({ id: underlayId, type: 'line', source: sourceId, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': appearance.underlay?.color ?? appearance.color, 'line-width': appearance.underlay?.width ?? 0, 'line-opacity': appearance.underlay?.opacity ?? 0, 'line-blur': appearance.underlay?.blur ?? 0 } })
+      map.addLayer({ id: layerId, type: 'line', source: sourceId, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': appearance.color, 'line-width': appearance.width, 'line-opacity': appearance.opacity, 'line-blur': appearance.blur ?? 0, ...(appearance.dasharray ? { 'line-dasharray': appearance.dasharray } : {}) } })
       // While a move is animating, the travel effect owns the camera and reveals this line at the end.
       if (route.coordinates.length > 1 && !animating) {
         const bounds = route.coordinates.reduce((result, coordinate) => result.extend(coordinate), new maplibregl.LngLatBounds(route.coordinates[0], route.coordinates[0]))
@@ -612,34 +904,165 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     return removeRoute
   }, [route, localArchive, styleGeneration])
 
-  // Journey legs overlay: one source, three layers (solid muted, solid active, dashed unrouted).
+  // Journey legs overlay: earlier and active routed legs share the selected style; unrouted legs stay dashed grey.
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
     const sourceId = 'journey-legs'
+    overlayPlacesRef.current.visited = new Map((legs ?? []).flatMap((leg) => [leg.from, leg.to].filter((place): place is Place => Boolean(place && place.id !== legs?.at(-1)?.to.id)).map((place) => [place.id, place] as const)))
+    const photoRequests = new Set<string>()
+    const makeData = () => {
+      const data = legFeatureCollection(legs ?? [], travelRef.current.hiddenLegId, visitedMarkers, visitedPhotoUrls)
+      return {
+        ...data,
+        features: data.features.map((feature) => {
+          if (!('markerOrder' in feature.properties)) return feature
+          const { markerOrder, markerLetter, photoUrl } = feature.properties
+          const number = String(markerOrder)
+          let iconImage: string
+          let iconText = ''
+          if (visitedMarkers === 'dots') {
+            iconImage = 'visited-marker-dots'
+            ensureVisitedIcon(map, iconImage, 'dots', '')
+          } else if (visitedMarkers === 'stamps') {
+            iconImage = `visited-marker-stamp-${markerLetter}`
+            ensureVisitedIcon(map, iconImage, 'stamps', markerLetter)
+          } else if (visitedMarkers === 'photo-thumbnails') {
+            iconImage = `visited-marker-number-${number}`
+            ensureVisitedIcon(map, iconImage, 'numbered-stops', number)
+            if (photoUrl) {
+              const photoId = visitedPhotoIconId(photoUrl)
+              if (map.hasImage(photoId)) iconImage = photoId
+              else if (!photoRequests.has(photoId)) {
+                photoRequests.add(photoId)
+                const image = new Image()
+                image.crossOrigin = 'anonymous'
+                image.onload = () => {
+                  if (mapRef.current !== map || !styleReadyRef.current || !map.getSource(sourceId)) return
+                  try {
+                    const canvas = visitedIconCanvas('photo-thumbnails', '', image)
+                    const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+                    map.addImage(photoId, { width: pixels.width, height: pixels.height, data: pixels.data }, { pixelRatio: 2 })
+                  } catch { /* Keep the numbered fallback when artwork cannot be registered. */ }
+                  ;(map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined)?.setData(makeData())
+                }
+                image.src = photoUrl
+              }
+            }
+          } else {
+            iconImage = `visited-marker-number-${number}`
+            ensureVisitedIcon(map, iconImage, 'numbered-stops', number)
+          }
+          return { ...feature, properties: { ...feature.properties, iconImage } }
+        }),
+      }
+    }
     const apply = () => {
-      const data = legFeatureCollection(legs ?? [], travelRef.current.hiddenLegId)
+      const data = makeData()
       const existing = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined
       if (existing) existing.setData(data)
       else map.addSource(sourceId, { type: 'geojson', data })
       const layers: Array<Parameters<MapLibreMap['addLayer']>[0] & { id: string }> = [
-        { id: 'journey-legs-muted', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], false]], paint: { 'line-color': '#88a37b', 'line-width': 2.5, 'line-opacity': 0.55 } },
-        { id: 'journey-legs-active', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], true]], paint: { 'line-color': '#d5ef9a', 'line-width': 4.5, 'line-opacity': 0.95 } },
+        { id: 'journey-legs-muted-underlay', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], false]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#172521', 'line-width': 0, 'line-opacity': 0 } },
+        { id: 'journey-legs-muted', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], false]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#88a37b', 'line-width': 2.5, 'line-opacity': 0.55 } },
+        { id: 'journey-legs-active-underlay', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], true]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#172521', 'line-width': 0, 'line-opacity': 0 } },
+        { id: 'journey-legs-active', type: 'line', source: sourceId, filter: ['all', ['==', ['get', 'kind'], 'routed'], ['==', ['get', 'active'], true]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#d5ef9a', 'line-width': 4.5, 'line-opacity': 0.95 } },
         { id: 'journey-legs-unrouted', type: 'line', source: sourceId, filter: ['==', ['get', 'kind'], 'unrouted'], paint: { 'line-color': '#a5b6aa', 'line-width': 2, 'line-opacity': 0.6, 'line-dasharray': [1, 2] } },
-        { id: 'journey-legs-visited', type: 'circle', source: sourceId, filter: ['==', ['get', 'kind'], 'visited'], paint: { 'circle-radius': 4, 'circle-color': '#88a37b', 'circle-opacity': 0.85, 'circle-stroke-color': '#12201c', 'circle-stroke-width': 1.5 } },
       ] as const
       for (const layer of layers) if (!map.getLayer(layer.id)) map.addLayer(layer)
+      if (!map.getLayer('journey-legs-visited-low-zoom')) map.addLayer({ id: 'journey-legs-visited-low-zoom', type: 'circle', source: sourceId, maxzoom: 12.5, filter: ['==', ['get', 'kind'], 'visited'], paint: { 'circle-radius': 2.5, 'circle-color': '#88a37b', 'circle-opacity': 0.85, 'circle-stroke-color': '#12201c', 'circle-stroke-width': 1 } }, map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id)
+      if (!map.getLayer('journey-legs-visited-symbol')) map.addLayer({ id: 'journey-legs-visited-symbol', type: 'symbol', source: sourceId, minzoom: 12.5, filter: ['==', ['get', 'kind'], 'visited'], layout: { 'icon-image': ['get', 'iconImage'], 'icon-allow-overlap': false, 'icon-ignore-placement': false, 'icon-padding': 3, 'symbol-placement': 'point' } }, map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id)
     }
     refreshLegsRef.current = () => {
       const source = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined
-      source?.setData(legFeatureCollection(legs ?? [], travelRef.current.hiddenLegId))
+      source?.setData(makeData())
     }
     if (styleReadyRef.current) apply()
     return () => {
-      for (const id of ['journey-legs-muted', 'journey-legs-active', 'journey-legs-unrouted', 'journey-legs-visited']) if (map.getLayer(id)) map.removeLayer(id)
+      for (const id of ['journey-legs-muted-underlay', 'journey-legs-muted', 'journey-legs-active-underlay', 'journey-legs-active', 'journey-legs-unrouted', 'journey-legs-visited-low-zoom', 'journey-legs-visited-symbol']) if (map.getLayer(id)) map.removeLayer(id)
       if (map.getSource(sourceId)) map.removeSource(sourceId)
     }
-  }, [legs, localArchive, styleGeneration])
+  }, [legs, localArchive, styleGeneration, visitedMarkers, visitedPhotoUrls])
+
+  useEffect(() => {
+    const map = mapRef.current
+    const routedLegs = (legs ?? []).filter((leg) => leg.routed && leg.geometry && leg.geometry.length > 1)
+    const legIds = new Set(routedLegs.map((leg) => leg.id))
+    const newRoutedLegAdded = [...legIds].some((id) => !walkedLegIdsRef.current.has(id))
+    walkedLegIdsRef.current = legIds
+    if (!map || !styleReadyRef.current) return
+
+    const sourceId = 'walked-roads'
+    const layerId = 'walked-roads-underlay'
+    if (walkedRoadFrameRef.current !== null) cancelAnimationFrame(walkedRoadFrameRef.current)
+    walkedRoadFrameRef.current = null
+    if (!walkedRoads) {
+      if (map.getLayer(layerId)) map.removeLayer(layerId)
+      if (map.getSource(sourceId)) map.removeSource(sourceId)
+      return
+    }
+
+    const data = {
+      type: 'FeatureCollection' as const,
+      features: routedLegs.map((leg) => ({
+        type: 'Feature' as const,
+        properties: { legId: leg.id },
+        geometry: { type: 'LineString' as const, coordinates: leg.geometry! },
+      })),
+    }
+    const source = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined
+    if (source) source.setData(data)
+    else map.addSource(sourceId, { type: 'geojson', data })
+
+    const shouldFade = motionEnabled && newRoutedLegAdded
+    if (!map.getLayer(layerId)) {
+      const firstSymbol = map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id
+      const routeUnderlay = ['walking-route-underlay', 'journey-legs-muted-underlay', 'journey-legs-active-underlay'].find((id) => map.getLayer(id))
+      map.addLayer({
+        id: layerId,
+        type: 'line',
+        source: sourceId,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#dce8bd', 'line-width': 10, 'line-opacity': shouldFade ? 0 : 0.3, 'line-blur': 1.5 },
+      }, firstSymbol ?? routeUnderlay)
+    } else {
+      map.setPaintProperty(layerId, 'line-opacity', shouldFade ? 0 : 0.3)
+    }
+
+    if (!shouldFade) return
+    const started = performance.now()
+    const fade = (now: number) => {
+      if (mapRef.current !== map || !map.getLayer(layerId)) return
+      const progress = Math.min(1, (now - started) / 400)
+      map.setPaintProperty(layerId, 'line-opacity', 0.3 * progress)
+      if (progress < 1) walkedRoadFrameRef.current = requestAnimationFrame(fade)
+      else walkedRoadFrameRef.current = null
+    }
+    walkedRoadFrameRef.current = requestAnimationFrame(fade)
+    return () => {
+      if (walkedRoadFrameRef.current !== null) cancelAnimationFrame(walkedRoadFrameRef.current)
+      walkedRoadFrameRef.current = null
+    }
+  }, [legs, walkedRoads, motionEnabled, styleGeneration])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleReadyRef.current) return
+    const color = routeColor === 'companion' ? companionColor : '#d5ef9a'
+    const mutedColor = routeStyle === 'solid' && routeColor === 'theme' ? '#88a37b' : color
+    const animating = travelRef.current.hiddenLegId !== null
+    applyRouteLinePaint(map, 'walking-route-line', 'walking-route-underlay', routeLineAppearance(routeStyle, color, 4, animating ? 0 : 0.9))
+    applyRouteLinePaint(map, 'journey-legs-muted', 'journey-legs-muted-underlay', routeLineAppearance(routeStyle, mutedColor, 2.5, 0.55))
+    applyRouteLinePaint(map, 'journey-legs-active', 'journey-legs-active-underlay', routeLineAppearance(routeStyle, color, 4.5, 0.95))
+    if (travelRef.current.hiddenLegId && map.getLayer('journey-travel-line')) {
+      const movingKind = travelRef.current.kind
+      const routed = movingKind === 'routed'
+      const appearance = routeLineAppearance(routed ? routeStyle : 'solid', routed ? color : '#a5b6aa', routed ? 4.5 : 3, 0.95)
+      if (!routed) appearance.dasharray = [1.2, 1.6]
+      applyRouteLinePaint(map, 'journey-travel-line', 'journey-travel-underlay', appearance)
+      if (map.getLayer('journey-travel-head')) map.setPaintProperty('journey-travel-head', 'circle-color', appearance.color)
+    }
+  }, [routeStyle, routeColor, companionColor, styleGeneration])
 
   // "Want to go" places: amber ring with a dot, and the name from zoom 13.
   useEffect(() => {
@@ -657,7 +1080,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         { id: 'saved-places-ring', type: 'circle', source: SAVED_SOURCE, paint: { 'circle-radius': 7, 'circle-color': '#12201c', 'circle-opacity': 0.85, 'circle-stroke-color': SAVED_COLOR, 'circle-stroke-width': 2.5 } },
         { id: 'saved-places-dot', type: 'circle', source: SAVED_SOURCE, paint: { 'circle-radius': 2.5, 'circle-color': SAVED_COLOR } },
       ]
-      if (font) layers.push({ id: 'saved-places-label', type: 'symbol', source: SAVED_SOURCE, minzoom: 13, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 9 }, paint: { 'text-color': SAVED_COLOR, 'text-halo-color': '#12201c', 'text-halo-width': 1.4 } })
+      if (font) layers.push({ id: 'saved-places-label', type: 'symbol', source: SAVED_SOURCE, minzoom: 13, layout: { 'text-field': labelTextFieldExpression(labelLanguage), 'text-font': font, 'text-size': 11, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 9 }, paint: { 'text-color': SAVED_COLOR, 'text-halo-color': '#12201c', 'text-halo-width': 1.4 } })
       for (const layer of layers) if (!map.getLayer(layer.id)) map.addLayer(layer)
     }
     if (styleReadyRef.current) apply()
@@ -666,7 +1089,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       for (const id of SAVED_LAYERS) if (map.getLayer(id)) map.removeLayer(id)
       if (map.getSource(SAVED_SOURCE)) map.removeSource(SAVED_SOURCE)
     }
-  }, [savedPlaces, localArchive, styleGeneration])
+  }, [savedPlaces, labelLanguage, localArchive, styleGeneration])
 
   // Category highlights: a soft ring and dot per match, its name from zoom 13, and the style's other POI icons faded.
   useEffect(() => {
@@ -684,10 +1107,10 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       const font = styleFont(map)
       const focus: ExpressionSpecification = ['==', ['get', 'focus'], true]
       const layers: Array<Parameters<MapLibreMap['addLayer']>[0] & { id: string }> = [
-        { id: 'place-highlights-halo', type: 'circle', source: HIGHLIGHT_SOURCE, paint: { 'circle-radius': ['case', focus, 16, 10], 'circle-color': '#d5ef9a', 'circle-opacity': ['case', focus, 0.32, 0.16], 'circle-stroke-color': '#d5ef9a', 'circle-stroke-width': 1.5, 'circle-stroke-opacity': 0.75 } },
-        { id: 'place-highlights-dot', type: 'circle', source: HIGHLIGHT_SOURCE, paint: { 'circle-radius': ['case', focus, 6, 4.5], 'circle-color': '#d5ef9a', 'circle-stroke-color': '#12201c', 'circle-stroke-width': 2 } },
+        { id: 'place-highlights-halo', type: 'circle', source: HIGHLIGHT_SOURCE, paint: { 'circle-radius': ['case', focus, 16, 10], 'circle-color': highlightColor, 'circle-opacity': ['case', focus, 0.32, 0.16], 'circle-stroke-color': '#12201c', 'circle-stroke-width': 2.5, 'circle-stroke-opacity': 0.9 } },
+        { id: 'place-highlights-dot', type: 'circle', source: HIGHLIGHT_SOURCE, paint: { 'circle-radius': ['case', focus, 6, 4.5], 'circle-color': highlightColor, 'circle-stroke-color': '#f4f1df', 'circle-stroke-width': 1.5 } },
       ]
-      if (font) layers.push({ id: 'place-highlights-label', type: 'symbol', source: HIGHLIGHT_SOURCE, minzoom: 13, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': ['case', focus, 12.5, 11], 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 9 }, paint: { 'text-color': '#eef4e6', 'text-halo-color': '#12201c', 'text-halo-width': 1.4 } } as Parameters<MapLibreMap['addLayer']>[0] & { id: string })
+      if (font) layers.push({ id: 'place-highlights-label', type: 'symbol', source: HIGHLIGHT_SOURCE, minzoom: 13, layout: { 'text-field': labelTextFieldExpression(labelLanguage), 'text-font': font, 'text-size': ['case', focus, 12.5, 11], 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-optional': true, 'text-allow-overlap': true, 'text-ignore-placement': true, 'text-max-width': 9 }, paint: { 'text-color': '#eef4e6', 'text-halo-color': '#12201c', 'text-halo-width': 1.4 } } as Parameters<MapLibreMap['addLayer']>[0] & { id: string })
       for (const layer of layers) if (!map.getLayer(layer.id)) map.addLayer(layer)
       for (const layer of style.layers) {
         if (layer.type !== 'symbol' || !('source-layer' in layer) || layer['source-layer'] !== 'poi' || dimmed.has(layer.id)) continue
@@ -707,7 +1130,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         map.setPaintProperty(id, 'text-opacity', original.text ?? 1)
       }
     }
-  }, [highlights, localArchive, styleGeneration])
+  }, [highlightColor, highlights, labelLanguage, localArchive, styleGeneration])
 
   // Focus (hovered list item) only changes feature properties, so redraw the data without touching the layers.
   useEffect(() => {
@@ -724,7 +1147,11 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     if (!map || !styleReadyRef.current) return
     try { apply(map) } catch { /* the style is being replaced; the next style.load re-applies */ }
   }
+  useEffect(() => withStyle((map) => setRoadEmphasis(map, 'normal')), [palette, styleGeneration])
   useEffect(() => withStyle((map) => setPalette(map, palette)), [palette, styleGeneration])
+  useEffect(() => withStyle((map) => setRoadEmphasis(map, roadEmphasis)), [roadEmphasis, palette, styleGeneration])
+  useEffect(() => withStyle((map) => setMapLabelStyle(map, labelLanguage, labelDensity)), [labelLanguage, labelDensity, styleGeneration])
+  useEffect(() => withStyle((map) => setPlaceIconStyle(map, placeIcons)), [placeIcons, styleGeneration])
   useEffect(() => withStyle((map) => {
     setBuildings3d(map, look.buildings3d && onlineStyle, palette)
     if (!look.buildings3d && map.getPitch() > 1) map.easeTo({ pitch: 0, duration: motionEnabledRef.current ? 500 : 0 })
@@ -741,7 +1168,86 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     if (selectedPlace) byId.set(selectedPlace.id, selectedPlace.coordinates)
     return [...byId.values()]
   }, [legs, look.exploredGlow, selectedPlace])
-  useEffect(() => withStyle((map) => setExploredGlow(map, glowPlaces)), [glowPlaces, styleGeneration])
+  useEffect(() => withStyle((map) => setExploredGlow(map, fogOfWar ? null : glowPlaces)), [fogOfWar, glowPlaces, styleGeneration])
+
+  useEffect(() => {
+    const map = mapRef.current
+    const sourceId = 'style-fog-of-war'
+    const layerId = 'style-fog-of-war-raster'
+    const removeFog = () => {
+      if (fogFrameRef.current !== null) cancelAnimationFrame(fogFrameRef.current)
+      fogFrameRef.current = null
+      if (map?.getLayer(layerId)) map.removeLayer(layerId)
+      if (map?.getSource(sourceId)) map.removeSource(sourceId)
+    }
+    if (!map || !styleReadyRef.current || !fogOfWar) {
+      removeFog()
+      if (!fogOfWar) {
+        fogPlaceIdsRef.current.clear()
+        fogRouteIdsRef.current.clear()
+        fogHasRunRef.current = false
+      }
+      return
+    }
+
+    const places = new Map<string, Place>()
+    for (const leg of legs ?? []) for (const place of [leg.from, leg.to]) if (place) places.set(place.id, place)
+    for (const place of [selectedPlace, ...(searchResults ?? []), ...(highlights ?? [])]) if (place) places.set(place.id, place)
+    const placeClearances = [...places.values()].map((place) => ({ id: place.id, coordinates: place.coordinates, progress: 1 }))
+    const routes = (legs ?? []).filter((leg) => leg.routed && leg.geometry && leg.geometry.length > 1).map((leg) => ({ id: leg.id, coordinates: leg.geometry!, progress: 1 }))
+    const nextPlaceIds = new Set(places.keys())
+    const nextRouteIds = new Set(routes.map((route) => route.id))
+    const newPlaceIds = new Set([...nextPlaceIds].filter((id) => !fogPlaceIdsRef.current.has(id)))
+    const newRouteIds = new Set([...nextRouteIds].filter((id) => !fogRouteIdsRef.current.has(id)))
+    const animate = fogHasRunRef.current && motionEnabled && (newPlaceIds.size > 0 || newRouteIds.size > 0)
+    fogPlaceIdsRef.current = nextPlaceIds
+    fogRouteIdsRef.current = nextRouteIds
+    fogHasRunRef.current = true
+
+    const canvas = document.createElement('canvas')
+    let animationProgress = animate ? 0 : 1
+    const render = (progress: number) => {
+      if (mapRef.current !== map || !styleReadyRef.current || !fogOfWar) return
+      const currentPlaces: FogClearance[] = placeClearances.map((place) => ({ ...place, progress: animate && newPlaceIds.has(place.id) ? progress : 1 }))
+      const currentRoutes: FogRouteClearance[] = routes.map((route) => ({ ...route, progress: animate && newRouteIds.has(route.id) ? progress : 1 }))
+      const image = drawFogCanvas(map, canvas, currentPlaces, currentRoutes)
+      const source = map.getSource(sourceId) as maplibregl.ImageSource | undefined
+      if (!source) {
+        const [topLeft, topRight, bottomRight, bottomLeft] = image.coordinates
+        map.addSource(sourceId, { type: 'image', url: canvas.toDataURL(), coordinates: [topLeft, topRight, bottomRight, bottomLeft] as [Coordinates, Coordinates, Coordinates, Coordinates] })
+        const before = map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id
+        map.addLayer({ id: layerId, type: 'raster', source: sourceId, paint: { 'raster-opacity': 1, 'raster-fade-duration': 0 } }, before)
+      } else {
+        try { source.updateImage({ image: canvas, coordinates: image.coordinates as [Coordinates, Coordinates, Coordinates, Coordinates] }) } catch { /* The image source may still be initializing after a style change. */ }
+      }
+    }
+    const scheduleRender = () => {
+      if (fogFrameRef.current !== null) return
+      fogFrameRef.current = requestAnimationFrame(() => {
+        fogFrameRef.current = null
+        render(animationProgress)
+      })
+    }
+    render(animate ? 0 : 1)
+    map.on('move', scheduleRender)
+    map.on('resize', scheduleRender)
+    let animationFrame = 0
+    if (animate) {
+      const started = performance.now()
+      const tick = (now: number) => {
+        animationProgress = Math.min(1, (now - started) / 600)
+        render(animationProgress)
+        if (animationProgress < 1) animationFrame = requestAnimationFrame(tick)
+      }
+      animationFrame = requestAnimationFrame(tick)
+    }
+    return () => {
+      map.off('move', scheduleRender)
+      map.off('resize', scheduleRender)
+      cancelAnimationFrame(animationFrame)
+      removeFog()
+    }
+  }, [fogOfWar, highlights, legs, localArchive, motionEnabled, searchResults, selectedPlace, styleGeneration])
 
   // Declared after the route and legs effects, so the flow line is added (or moved) above the route it follows.
   const flowLines = useMemo(() => {

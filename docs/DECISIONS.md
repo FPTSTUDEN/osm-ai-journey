@@ -30,6 +30,14 @@ Users can choose a local PMTiles archive instead of OpenFreeMap for the current 
 
 The map is rendered only inside an explicitly opened Map panel. It is never a scene background; destination photos are illustrative scene art and retain source attribution.
 
+## Map label fonts
+
+Map labels continue to use the active map style's glyphs. Serif and handwritten label fonts are deferred: OpenFreeMap serves its own fonts, so a custom face would require self-hosted glyphs and their licensing, storage, and offline-delivery decisions.
+
+## Map theme storage
+
+The selected map theme id is stored with the user's explicit `mapStyle` choices; explicit `mapStyle` and `mapLook` values act as overrides. Theme definitions remain in code, so updating a theme changes its unoverridden values for existing users. Choosing a theme clears previous overrides, and resetting to the selected theme removes overrides without discarding the theme id. These preferences remain device settings and are not exported with journeys.
+
 ## Structured chat messages
 
 Conversation entries store explicit `user`, `assistant`, or `event` roles with stable IDs and timestamps. Role inference from array position is reserved for migration of legacy journey data.

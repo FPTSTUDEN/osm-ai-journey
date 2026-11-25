@@ -1,3 +1,6 @@
+import { MAP_STYLE_THEME_DEFINITIONS } from './mapStyleThemes'
+import type { MapStyleTheme } from './mapStyleThemes'
+
 /**
  * Optional map effects. Each one is switched on or off by itself (Settings → Map look, or the Layers button on
  * the map); none depends on another. Only the user's explicit choices are saved, so changing a default later
@@ -24,8 +27,8 @@ export function defaultMapLook(isPhone: boolean): MapLook {
   return { palette: true, vignette: true, exploredGlow: true, buildings3d: !isPhone, globe: true, timeTint: false, flowingRoutes: false, hillshade: false }
 }
 
-export function resolveMapLook(choices: MapLookChoices | undefined, isPhone: boolean): MapLook {
-  return { ...defaultMapLook(isPhone), ...(choices ?? {}) }
+export function resolveMapLook(choices: MapLookChoices | undefined, isPhone: boolean, theme: MapStyleTheme = 'field-notes'): MapLook {
+  return { ...defaultMapLook(isPhone), ...MAP_STYLE_THEME_DEFINITIONS[theme].mapLook, ...(choices ?? {}) }
 }
 
 /** Keeps known effects with boolean values; drops anything else from saved settings. */

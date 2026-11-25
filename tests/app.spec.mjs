@@ -33,7 +33,8 @@ async function mockSearch(page) {
   await page.route('https://nominatim.openstreetmap.org/search**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([place]) }))
 }
 
-async function mockPhotos(page) {
+async function mockPhotos(page, imageHandler = (route) => route.fulfill({ status: 200, contentType: 'image/png', body: portraitPng })) {
+  await page.route('https://images.test/**', imageHandler)
   await page.route('https://commons.wikimedia.org/w/api.php**', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -566,6 +567,203 @@ test('map panel is larger and offline-zone tools stay collapsed until opened', a
   await expect(zoneControls.locator('.zone-controls-content')).toBeVisible()
 })
 
+test('traveller marker choices stay in sync between Settings and the map Style tab', async ({ page }) => {
+  await mockSearch(page)
+  await resetBrowser(page)
+  await chooseOnlinePlace(page)
+
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  const popoverPicker = page.locator('.map-layers-popover .map-style-picker').nth(1)
+  await popoverPicker.locator('.map-style-choice').filter({ hasText: 'Pulsing dot' }).click()
+  const pulsingOption = page.getByRole('radio', { name: 'Traveller marker: Pulsing dot' })
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('radio', { name: 'Traveller marker: Initial token' })).toBeChecked()
+  await page.keyboard.press('ArrowLeft')
+  await expect(pulsingOption).toBeChecked()
+  const marker = page.locator('.map-canvas .maplibregl-marker')
+  await expect(marker).toHaveClass(/traveller-map-marker--pulsing-dot/)
+  await expect(marker).toHaveAttribute('aria-label', 'You are here: Test Destination')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(page.getByText('Paused: motion is off.')).toBeVisible()
+  await expect(marker).toHaveAttribute('data-motion-enabled', 'false')
+  expect(await marker.evaluate((element) => getComputedStyle(element.querySelector('.traveller-marker-dot'), '::before').animationName)).toBe('none')
+
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  const settingsStyle = page.locator('.map-style-settings')
+  await expect(settingsStyle.getByRole('radio', { name: 'Traveller marker: Pulsing dot' })).toBeChecked()
+  await settingsStyle.locator('.map-style-choice').filter({ hasText: 'Direction arrow' }).click()
+  await expect(marker).toHaveClass(/traveller-map-marker--direction-arrow/)
+
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('osm-ai-journey.settings.v1') || '{}'))
+  expect(saved.mapStyle).toEqual({ travellerMarker: 'direction-arrow' })
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  await expect(page.getByRole('radio', { name: 'Traveller marker: Direction arrow' })).toBeChecked()
+})
+
+test('route style and colour stay in sync between Settings and the map Style tab', async ({ page }) => {
+  await mockSearch(page)
+  await resetBrowser(page)
+  await chooseOnlinePlace(page)
+
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  const popover = page.locator('.map-layers-popover')
+  await popover.locator('.map-route-style-picker .map-style-choice').filter({ hasText: 'Glow' }).click()
+  await popover.locator('.map-style-segmented label').filter({ hasText: 'Companion' }).click()
+  await popover.getByRole('switch', { name: 'Walked roads' }).check()
+  await popover.locator('.map-road-emphasis label').filter({ hasText: 'Focus route' }).click()
+  await expect(popover.getByRole('radio', { name: 'Route style: Glow' })).toBeChecked()
+  await expect(popover.getByRole('radio', { name: 'Route colour: Companion' })).toBeChecked()
+  await expect(popover.getByRole('switch', { name: 'Walked roads' })).toBeChecked()
+  await expect(popover.getByRole('radio', { name: 'Road emphasis: Focus route' })).toBeChecked()
+
+  let saved = await page.evaluate(() => JSON.parse(localStorage.getItem('osm-ai-journey.settings.v1') || '{}'))
+  expect(saved.mapStyle).toMatchObject({ routeStyle: 'glow', routeColor: 'companion', walkedRoads: true, roadEmphasis: 'focus-route' })
+
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  const settingsStyle = page.locator('.map-style-settings')
+  await expect(settingsStyle.getByRole('radio', { name: 'Route style: Glow' })).toBeChecked()
+  await expect(settingsStyle.getByRole('radio', { name: 'Route colour: Companion' })).toBeChecked()
+  await expect(settingsStyle.getByRole('switch', { name: 'Walked roads' })).toBeChecked()
+  await expect(settingsStyle.getByRole('radio', { name: 'Road emphasis: Focus route' })).toBeChecked()
+  await settingsStyle.getByRole('button', { name: 'Reset to defaults' }).last().click()
+  await settingsStyle.getByRole('button', { name: 'Reset to defaults' }).last().click()
+
+  saved = await page.evaluate(() => JSON.parse(localStorage.getItem('osm-ai-journey.settings.v1') || '{}'))
+  expect(saved.mapStyle).toBeUndefined()
+})
+
+test('Batch 3 map settings stay synced, persist, and do not reload the map', async ({ page }) => {
+  await resetBrowser(page)
+  await page.locator('.story-dock button').nth(0).click()
+  const mapCanvas = page.locator('.map-canvas canvas')
+  await expect(mapCanvas).toBeVisible({ timeout: 20_000 })
+  await page.evaluate(() => { window.__batch3MapCanvas = document.querySelector('.maplibregl-canvas') })
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  const popover = page.locator('.map-layers-popover')
+  await popover.locator('.map-style-choice-group').filter({ hasText: 'Visited places' }).locator('label').filter({ hasText: 'Numbered stops' }).click()
+  await popover.locator('.map-style-choice-group').filter({ hasText: 'Place icons' }).locator('label').filter({ hasText: 'Category dots' }).click()
+  await popover.getByRole('radio', { name: 'Label language: English' }).check({ force: true })
+  await popover.getByRole('radio', { name: 'Label density: Fewer' }).check({ force: true })
+  await popover.getByRole('switch', { name: 'Fog of war' }).check()
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('osm-ai-journey.settings.v1') || '{}'))
+  expect(saved.mapStyle).toMatchObject({ visitedMarkers: 'numbered-stops', placeIcons: 'category-dots', labelLanguage: 'english', labelDensity: 'fewer', fogOfWar: true })
+  expect(await page.evaluate(() => document.querySelector('.maplibregl-canvas') === window.__batch3MapCanvas)).toBe(true)
+
+  await page.getByRole('tab', { name: 'Look' }).click()
+  await expect(popover.getByText('Included in Fog of war.')).toBeVisible()
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  const settings = page.locator('.map-style-settings')
+  await expect(settings.getByRole('radio', { name: 'Label language: English' })).toBeChecked()
+  await expect(settings.getByRole('radio', { name: 'Label density: Fewer' })).toBeChecked()
+  await expect(settings.getByRole('switch', { name: 'Fog of war' })).toBeChecked()
+})
+
+test('map themes apply, confirm replacing custom choices, and reset to the selected theme', async ({ page }) => {
+  await mockSearch(page)
+  await resetBrowser(page)
+  await chooseOnlinePlace(page)
+  await page.evaluate(() => { window.__themeCanvas = document.querySelector('.maplibregl-canvas') })
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  const popover = page.locator('.map-layers-popover')
+  const themes = popover.locator('.map-style-theme-picker')
+  await themes.locator('.map-style-choice').filter({ hasText: 'Night city' }).click()
+  await expect(popover.getByRole('radio', { name: 'Theme: Night city' })).toBeChecked()
+  await expect(popover.getByRole('radio', { name: 'Traveller marker: Pulsing dot' })).toBeChecked()
+  await expect(popover.getByRole('radio', { name: 'Label density: Fewer' })).toBeChecked()
+  await expect(page.locator('.map-canvas .companion-map-token img')).toHaveAttribute('src', /aurelio-sprite-anime/)
+  await page.getByRole('tab', { name: 'Look' }).click()
+  await expect(popover.getByRole('switch', { name: 'Time-of-day tint' })).toBeChecked()
+  await expect(page.locator('.map-look-tint')).toHaveAttribute('data-phase', 'night')
+  await page.getByRole('tab', { name: 'Style' }).click()
+
+  const travellerPicker = popover.locator('.map-style-picker').nth(1)
+  await travellerPicker.locator('.map-style-choice').filter({ hasText: 'Pin' }).click()
+  await expect(popover.locator('.map-style-theme-group')).toContainText('Customised')
+  let saved = await page.evaluate(() => JSON.parse(localStorage.getItem('osm-ai-journey.settings.v1') || '{}'))
+  expect(saved.mapStyle).toMatchObject({ theme: 'night-city', travellerMarker: 'pin' })
+  await themes.locator('.map-style-choice').filter({ hasText: 'Atlas' }).click()
+  const confirmation = popover.getByRole('group', { name: 'Confirm theme change' })
+  await expect(confirmation).toContainText('This replaces your custom map style.')
+  await confirmation.getByRole('button', { name: 'Cancel' }).click()
+  await expect(popover.getByRole('radio', { name: 'Theme: Night city' })).toBeChecked()
+
+  await themes.locator('.map-style-choice').filter({ hasText: 'Atlas' }).click()
+  await popover.getByRole('group', { name: 'Confirm theme change' }).getByRole('button', { name: 'Apply' }).click()
+  await expect(popover.getByRole('radio', { name: 'Theme: Atlas' })).toBeChecked()
+  await expect(popover.getByRole('radio', { name: 'Traveller marker: Direction arrow' })).toBeChecked()
+  await expect(popover.getByRole('radio', { name: 'Label density: Landmarks only' })).toBeChecked()
+  saved = await page.evaluate(() => JSON.parse(localStorage.getItem('osm-ai-journey.settings.v1') || '{}'))
+  expect(saved.mapStyle).toEqual({ theme: 'atlas' })
+  expect(saved.mapLook).toBeUndefined()
+  expect(await page.evaluate(() => document.querySelector('.maplibregl-canvas') === window.__themeCanvas)).toBe(true)
+
+  const atlasTravellerPicker = popover.locator('.map-style-picker').nth(1)
+  await atlasTravellerPicker.locator('.map-style-choice').filter({ hasText: 'Pin' }).click()
+  await popover.getByRole('button', { name: 'Reset to Atlas' }).click()
+  await expect(popover.getByRole('radio', { name: 'Traveller marker: Direction arrow' })).toBeChecked()
+  await expect(popover.locator('.map-style-theme-group')).not.toContainText('Customised')
+})
+
+test('companion marker uses the persona colour, follows the traveller, and exposes its card actions', async ({ page }) => {
+  await mockSearch(page)
+  await resetBrowser(page)
+
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Journey settings' })
+  await settings.getByRole('radio', { name: 'Companion colour: Ember' }).check()
+  await expect(page.locator('.dialogue-nameplate .persona-color-dot')).toHaveCSS('background-color', 'rgb(255, 114, 94)')
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('osm-ai-journey.settings.v1') || '{}'))
+  expect(saved.personaProfiles.find((profile) => profile.id === 'wayfinder').color).toBe('#ff725e')
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+
+  await chooseOnlinePlace(page)
+  await expect(page.locator('.map-canvas .companion-map-token')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  const picker = page.locator('.map-layers-popover .map-style-picker').nth(2)
+  await picker.locator('.map-style-choice').filter({ hasText: 'Badge' }).click()
+  const companion = page.locator('.map-canvas .companion-map-token')
+  await expect(companion).toHaveAttribute('aria-label', 'Companion: The Wayfinder')
+  await expect(companion.locator('img')).toHaveAttribute('src', /aurelio-sprite-classic/)
+  await expect(companion.evaluate((element) => getComputedStyle(element).getPropertyValue('--companion-color').trim())).resolves.toBe('#ff725e')
+  await page.getByRole('button', { name: 'Map style' }).click()
+
+  await companion.click()
+  const card = page.getByRole('dialog', { name: 'Companion card for The Wayfinder' })
+  await expect(card).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(card).toBeHidden()
+
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await page.getByRole('tab', { name: 'Style' }).click()
+  await page.locator('.map-layers-popover .map-style-picker').nth(2).locator('.map-style-choice').filter({ hasText: 'Walking beside' }).click()
+  const walkingMarker = page.locator('.map-canvas .companion-marker-anchor')
+  await expect(walkingMarker).toHaveClass(/companion-marker-anchor--walking-beside/)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(page.getByText('Paused: motion is off.')).toBeVisible()
+  await expect(walkingMarker).toHaveAttribute('data-motion-enabled', 'false')
+  await page.getByRole('button', { name: 'Map style' }).click()
+  await companion.click()
+  await card.getByRole('button', { name: 'Talk' }).click()
+  await expect(page.locator('.composer textarea')).toBeFocused()
+
+  await companion.click()
+  await page.locator('.map-header-title').click()
+  await expect(card).toBeHidden()
+  await companion.click()
+  await card.getByRole('button', { name: 'Hide companion on map' }).click()
+  await expect(companion).toHaveCount(0)
+})
+
 test('completes and restores an online destination journey', async ({ page }) => {
   test.setTimeout(60000)
   await mockSearch(page)
@@ -999,6 +1197,9 @@ test('switches between novel, visual novel, and chat renderers with the same str
 test('desktop story layouts adapt by presentation and side panels animate out accessibly', async ({ page }) => {
   await resetBrowser(page)
   await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  await page.getByRole('radiogroup', { name: 'Animations and effects' }).getByRole('radio', { name: 'On' }).check()
+  await page.getByRole('button', { name: 'Close settings' }).click()
   const mode = page.getByRole('combobox', { name: 'Story presentation' })
   const widths = {}
   for (const presentation of ['novel', 'chat', 'visual-novel']) {
@@ -1014,14 +1215,10 @@ test('desktop story layouts adapt by presentation and side panels animate out ac
   const mapRegion = page.locator('#story-map-panel')
   await expect(mapRegion).toHaveClass(/story-panel-open/)
   await expect.poll(() => mapRegion.evaluate((element) => getComputedStyle(element).animationName)).toBe('story-map-enter')
-  await mapRegion.evaluate((element) => {
-    element.addEventListener('animationstart', (event) => {
-      if (event.animationName === 'story-map-exit') element.dataset.exitAnimation = event.animationName
-    })
-  })
   await mapToggle.click()
   await expect(mapRegion).toHaveAttribute('aria-hidden', 'true')
-  await expect(mapRegion).toHaveAttribute('data-exit-animation', 'story-map-exit')
+  await expect(mapRegion).toHaveClass(/story-panel-closing/)
+  await expect.poll(() => mapRegion.evaluate((element) => getComputedStyle(element).animationName)).toBe('story-map-exit')
   await expect(page.locator('.map-panel')).toHaveCount(0)
 })
 
@@ -1392,12 +1589,15 @@ test('destination photos load automatically and manual selection opens photo det
   const sceneArt = page.locator('.scene-art')
   await expect(sceneArt).toBeVisible()
   await expect(sceneArt.locator('img')).toHaveAttribute('src', 'https://images.test/thumb/1600px-Test_scene.jpg')
+  await expect.poll(() => sceneArt.locator('img').evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
+  await expect.poll(() => photoChoice.locator('img').evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
   await expect(photoChoice).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.destination-dock-panel')).toContainText('Test Destination')
   await expect(page.locator('.map-canvas')).toHaveCount(0)
   await page.getByRole('button', { name: /Adjacent scene\.jpg/ }).click()
 
   await expect(sceneArt.locator('img')).toHaveAttribute('src', 'https://images.test/thumb/1600px-Adjacent_scene.jpg')
+  await expect.poll(() => sceneArt.locator('img').evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
   await expect(sceneArt).toHaveCount(1)
   await expect(page.locator('.map-canvas')).toHaveCount(0)
   await expect(page.locator('.destination-dock-panel .photo-detail')).toContainText('Adjacent scene.jpg')
@@ -1412,6 +1612,36 @@ test('destination photos load automatically and manual selection opens photo det
   await page.locator('.story-dock button').nth(0).click()
   await expect(page.locator('.map-canvas')).toBeVisible()
   await expect(sceneArt).toBeVisible()
+})
+
+test('failed place images show a reload control and recover on retry', async ({ page }) => {
+  await mockSearch(page)
+  const failedUrls = new Set()
+  await mockPhotos(page, async (route) => {
+    const url = route.request().url()
+    if (!failedUrls.has(url) && !new URL(url).searchParams.has('image-retry')) {
+      failedUrls.add(url)
+      await route.abort()
+      return
+    }
+    await route.fulfill({ status: 200, contentType: 'image/png', body: portraitPng })
+  })
+  await resetBrowser(page)
+  await chooseOnlinePlace(page)
+
+  const sceneArt = page.locator('.scene-art')
+  const sceneRetry = page.getByRole('button', { name: 'Reload image: Test scene.jpg' }).first()
+  await expect(sceneRetry).toBeVisible()
+  await sceneRetry.click()
+  await expect.poll(() => sceneArt.locator('img').evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
+
+  await page.locator('.story-dock button').nth(0).click()
+  await page.locator('.story-dock button').nth(1).click()
+  const thumbnail = page.locator('.dock-gallery img').first()
+  const thumbnailRetry = page.locator('.dock-gallery').getByRole('button', { name: 'Reload image: Test scene.jpg' })
+  await expect(thumbnailRetry).toBeVisible()
+  await thumbnailRetry.click()
+  await expect.poll(() => thumbnail.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
 })
 
 test('missing or unavailable destination photos leave the ambient background in place', async ({ page }) => {

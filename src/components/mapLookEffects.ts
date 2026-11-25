@@ -1,6 +1,7 @@
 import type { DataDrivenPropertyValueSpecification, ExpressionSpecification, LayerSpecification, Map as MapLibreMap, ProjectionSpecification } from 'maplibre-gl'
 import type { Coordinates } from '../types/domain'
 import type { DayPhase } from '../providers/mapLook'
+import type { RoadEmphasis } from '../providers/mapStyle'
 
 /**
  * Map effects from Settings → Map look. Each function adds its effect when `on` and removes it otherwise, and is
@@ -17,7 +18,9 @@ const BASE_SOURCE = 'openmaptiles'
 
 /** First label layer of the base style: effects that should sit under labels are inserted before it. */
 function firstSymbolId(map: MapLibreMap) {
-  return map.getStyle().layers.find((layer) => layer.type === 'symbol' && 'source' in layer && layer.source === BASE_SOURCE)?.id
+  const layers = map.getStyle().layers
+  return layers.find((layer) => layer.type === 'symbol' && 'source' in layer && layer.source === BASE_SOURCE)?.id
+    ?? layers.find((layer) => layer.type === 'symbol')?.id
 }
 
 function isBaseLayer(layer: LayerSpecification) {
@@ -88,6 +91,72 @@ export function palettePaint(layer: LayerSpecification): Paint | null {
 }
 
 const paletteOriginals = new WeakMap<MapLibreMap, Map<string, Paint>>()
+const roadEmphasisOriginals = new WeakMap<MapLibreMap, Map<string, Paint>>()
+
+function isRoadLayer(layer: LayerSpecification): layer is Extract<LayerSpecification, { type: 'line' | 'fill' }> {
+  if ((layer.type !== 'line' && layer.type !== 'fill') || !('source-layer' in layer) || !layer['source-layer']) return false
+  const id = layer.id.toLowerCase()
+  const sourceLayer = layer['source-layer'].toLowerCase()
+  return /transport|road|path/.test(sourceLayer) && !/ferry|railway|cablecar|pier/.test(id)
+}
+
+function isPathLineLayer(layer: Extract<LayerSpecification, { type: 'line' }>) {
+  const id = layer.id.toLowerCase()
+  const sourceLayer = layer['source-layer']?.toLowerCase() ?? ''
+  return /path|footway|pedestrian|steps/.test(id) || /^(path|footway|pedestrian|steps)$/.test(sourceLayer)
+}
+
+const PATH_FILTER: ExpressionSpecification = ['any',
+  ['==', ['get', 'class'], 'path'],
+  ['==', ['get', 'subclass'], 'footway'],
+  ['==', ['get', 'subclass'], 'pedestrian'],
+  ['==', ['get', 'subclass'], 'steps'],
+]
+const PATH_COLOR = '#91ad70'
+
+function widenPath(width: PaintValue | undefined): DataDrivenPropertyValueSpecification<number> {
+  if (typeof width === 'number') return width + 0.75
+  return ['+', (width ?? 1.5) as ExpressionSpecification, 0.75] as ExpressionSpecification
+}
+
+/** Paint override for one base transportation line, composed over its captured original paint. */
+export function roadEmphasisPaint(layer: LayerSpecification, emphasis: RoadEmphasis, original: Paint = {}): Paint | null {
+  if (!isRoadLayer(layer) || emphasis === 'normal') return null
+  if (emphasis === 'focus-route') return layer.type === 'fill' ? { 'fill-opacity': 0.5 } : { 'line-opacity': 0.5 }
+  if (layer.type !== 'line') return null
+  const width = widenPath(original['line-width'])
+  const color = original['line-color'] ?? '#66796c'
+  if (isPathLineLayer(layer)) return { 'line-color': PATH_COLOR, 'line-width': width }
+  return {
+    'line-color': ['case', PATH_FILTER, PATH_COLOR, color] as ExpressionSpecification,
+    'line-width': ['case', PATH_FILTER, width, original['line-width'] ?? 1.5] as ExpressionSpecification,
+  }
+}
+
+/** Restore the original road paint before applying a new emphasis, so effect settings compose cleanly. */
+export function setRoadEmphasis(map: MapLibreMap, emphasis: RoadEmphasis) {
+  let originals = roadEmphasisOriginals.get(map)
+  if (!originals) roadEmphasisOriginals.set(map, originals = new Map())
+  for (const [id, paint] of originals) {
+    if (!map.getLayer(id)) continue
+    for (const [property, value] of Object.entries(paint) as Array<[PaintProperty, PaintValue]>) map.setPaintProperty(id, property, value)
+  }
+  originals.clear()
+  if (emphasis === 'normal') return
+
+  for (const layer of map.getStyle().layers) {
+    if (!isRoadLayer(layer)) continue
+    const original: Paint = layer.type === 'line' ? {
+      'line-color': map.getPaintProperty(layer.id, 'line-color'),
+      'line-width': map.getPaintProperty(layer.id, 'line-width'),
+      'line-opacity': map.getPaintProperty(layer.id, 'line-opacity'),
+    } : { 'fill-opacity': map.getPaintProperty(layer.id, 'fill-opacity') }
+    const paint = roadEmphasisPaint(layer, emphasis, original)
+    if (!paint) continue
+    originals.set(layer.id, original)
+    for (const [property, value] of Object.entries(paint) as Array<[PaintProperty, PaintValue]>) map.setPaintProperty(layer.id, property, value)
+  }
+}
 
 export function setPalette(map: MapLibreMap, on: boolean) {
   let originals = paletteOriginals.get(map)
@@ -117,6 +186,7 @@ export function setPalette(map: MapLibreMap, on: boolean) {
 /** After a style reload the layers are new and the saved originals no longer apply. */
 export function forgetStyleState(map: MapLibreMap) {
   paletteOriginals.get(map)?.clear()
+  roadEmphasisOriginals.get(map)?.clear()
 }
 
 // ─── 3D buildings ─────────────────────────────────────────────────────────────────────────────────────────

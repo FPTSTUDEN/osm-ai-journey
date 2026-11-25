@@ -1,4 +1,5 @@
 import type { MapLookChoices } from '../providers/mapLook'
+import type { MapStyleChoices } from '../providers/mapStyle'
 
 export type Coordinates = [number, number]
 
@@ -17,6 +18,9 @@ export type WalkingRoute = {
 export type Place = {
   id: string
   name: string
+  /** OpenMapTiles `name:en` and `name_int`, retained for map label controls. */
+  englishName?: string
+  internationalName?: string
   category?: string
   /** OSM tag value when `category` is a broader class, e.g. category `shop`, subcategory `mall` (OpenMapTiles `subclass`). */
   subcategory?: string
@@ -58,6 +62,7 @@ export type PersonaProfile = {
   name: string
   instructions: string
   spriteId: PersonaSpriteId
+  color?: string
 }
 
 export type UserSettings = {
@@ -67,6 +72,8 @@ export type UserSettings = {
   mapPanelWidth?: number
   /** Map effects the user switched on or off explicitly; the rest use their defaults (see providers/mapLook.ts). */
   mapLook?: MapLookChoices
+  /** Explicit map-style choices; unset values resolve to defaults and stay out of journey files. */
+  mapStyle?: MapStyleChoices
   personaProfiles?: PersonaProfile[]
   llmProvider: 'ollama' | 'openai' | 'lmstudio' | 'vllm' | 'custom'
   llmBaseUrl: string

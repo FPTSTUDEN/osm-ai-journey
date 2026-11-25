@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { ChatEntry, JourneyConversation, StoryBranch, StoryPresentationMode, StoryProgress } from '../types/domain'
 import { latestStoryStop, storyStopIndex, storyStops } from '../providers/storyFormat'
@@ -12,6 +12,7 @@ type DialogueBoxProps = {
   entries: ChatEntry[]
   speakerFor: SpeakerResolver
   message: string
+  composerInputRef: RefObject<HTMLTextAreaElement | null>
   onMessageChange: (value: string) => void
   onSubmit: (event: FormEvent<HTMLFormElement>, rewindTo?: StoryProgress | null) => void
   onCancel: () => void
@@ -35,7 +36,7 @@ type DialogueBoxProps = {
   animatedEntryId: string | null
   motionEnabled: boolean
   /** Show the companion's suggested kind of place on the map. */
-  onShowSuggestedPlaces: (filterId: string, suggestedBy: string) => void
+  onShowSuggestedPlaces: (filterId: string, suggestedBy: string, suggestedColor: string) => void
 }
 
 const suggestions = ['Look around', 'Ask a local', 'Walk somewhere else']
@@ -69,6 +70,7 @@ export function DialogueBox({
   entries,
   speakerFor,
   message,
+  composerInputRef,
   onMessageChange,
   onSubmit,
   onCancel,
@@ -104,6 +106,7 @@ export function DialogueBox({
   const allStops = storyStops(entries)
   const activeStopIndex = storyStopIndex(entries, progress)
   const activeEntry = progress ? entries.find((entry) => entry.id === progress.entryId) : latestEntry
+  const activeSpeaker = activeEntry?.role === 'assistant' ? speakerFor(activeEntry) : null
   const visibleEntries = expanded || presentationMode === 'chat'
     ? entries
     : presentationMode === 'visual-novel' && progress
@@ -189,7 +192,7 @@ export function DialogueBox({
     <section className="journey-panel dialogue-panel">
       <header className="dialogue-heading">
         <div className="dialogue-nameplate">
-          {activeEntry?.role !== 'event' && <><strong>{activeEntry?.role === 'user' ? 'You' : speakerFor(activeEntry).name}</strong><span className={activeEntry?.role === 'user' ? 'listener-tag' : 'companion-tag'}>{activeEntry?.role === 'user' ? 'LISTENER' : 'COMPANION'}</span></>}
+          {activeEntry?.role !== 'event' && <>{activeSpeaker && <i className="persona-color-dot" style={{ backgroundColor: activeSpeaker.color }} aria-hidden="true" />}<strong>{activeEntry?.role === 'user' ? 'You' : activeSpeaker?.name}</strong><span className={activeEntry?.role === 'user' ? 'listener-tag' : 'companion-tag'}>{activeEntry?.role === 'user' ? 'LISTENER' : 'COMPANION'}</span></>}
         </div>
         <div className="dialogue-heading-actions">
           <span className="scene-tag">Scene {String(sceneNumber).padStart(2, '0')}</span>
@@ -226,11 +229,11 @@ export function DialogueBox({
       {/* Re-keyed when a reply finishes, so the chips appear one after another instead of jumping while text streams. */}
       <div key={replyFinished ? `ready:${latestEntry?.id}` : 'waiting'} className={`optional-suggestions ${replyFinished ? 'suggestions-ready' : ''} ${llmState === 'loading' ? 'suggestions-waiting' : ''}`} aria-label="Suggestions, optional">
         <span>Suggestions · optional</span>
-        {replyFinished && suggestedFilter && latestEntry && <button type="button" className="suggestion-map" onClick={() => onShowSuggestedPlaces(suggestedFilter.id, speakerFor(latestEntry).name)}><Icon name="map" size={13} />Show {suggestedFilter.noun} on the map</button>}
+        {replyFinished && suggestedFilter && latestEntry && <button type="button" className="suggestion-map" onClick={() => { const speaker = speakerFor(latestEntry); onShowSuggestedPlaces(suggestedFilter.id, speaker.name, speaker.color) }}><Icon name="map" size={13} />Show {suggestedFilter.noun} on the map</button>}
         {suggestions.map((suggestion) => <button key={suggestion} type="button" disabled={llmState === 'loading'} onClick={() => onMessageChange(suggestion)}>{suggestion}</button>)}
       </div>
       <form className="composer" onSubmit={(event) => onSubmit(event, presentationMode === 'visual-novel' ? progress : null)}>
-        <textarea disabled={llmState === 'loading'} value={message} onChange={(event) => onMessageChange(event.target.value)} placeholder={llmState === 'loading' ? 'The companion is thinking…' : 'Speak freely. Ask for a scene, a direction, or a different world.'} rows={2} />
+        <textarea ref={composerInputRef} disabled={llmState === 'loading'} value={message} onChange={(event) => onMessageChange(event.target.value)} placeholder={llmState === 'loading' ? 'The companion is thinking…' : 'Speak freely. Ask for a scene, a direction, or a different world.'} rows={2} />
         {llmState === 'loading'
           ? <button key="stop" className="send-button send-button-stop" type="button" onClick={onCancel} aria-label="Stop" title="Stop"><Icon name="stop" size={16} /></button>
           : <button key="send" className="send-button" type="submit" aria-label="Send message" title="Send"><Icon name="send" /></button>}
