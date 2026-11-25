@@ -7,6 +7,8 @@ Two features make the app feel more like a game:
 - **Scene control:** the user steers what the scene shows (outside, inside, night, a terrace) through suggestions instead of getting the nearest photo.
 - **Walk mode:** the user walks the traveller freely along real streets with WASD or by tapping, with hints on the map for places to step into.
 
+Both work without the chat: actions and scene picks move the story forward on their own (4.0b).
+
 ## 4.0 Rules for both features
 
 - [ ] **Nothing depends on the model.** Every feature has a rule-based version built from map data, place facts, the clock, the weather and what the user does. If a model is configured, it adds wording and suggestions on top, but a slow, failed or missing reply never blocks or changes what the user can do.
@@ -17,19 +19,44 @@ Two features make the app feel more like a game:
 - [ ] **Offline.** Both features work in a cached offline zone using cached tiles, the local place index and cached photos. When something needs the network, say so in a notice rather than failing silently.
 - [ ] **Tests.** The rule-based paths are deterministic, so browser tests can cover them without mocking model replies.
 
+## 4.0b Play without the chat
+
+The chat is for talking to the companion, not the way to move through the journey. A whole session with the model off and the chat box never used must be possible and still feel like a story.
+
+- [ ] **Split actions into "do" and "say".** Replace today's quick buttons under the dialogue ("Look around", "Ask a local", "Walk somewhere else" in `DialogueBox.tsx`, which all send chat messages and are disabled while the model replies) with two groups:
+  - **Do** actions run straight away, by rules, and are never disabled while the model is replying:
+    - Step in or Step out (at a place that can be entered);
+    - Look around (an outside scene at this place);
+    - Sit down (at cafés, parks, benches and squares);
+    - Walk (turns on walk mode, see 4.2);
+    - Wait until… (later batch; see "Waiting" below).
+  - **Say** actions go to the companion: "Ask {companion}" and "Ask a local". They are hidden in Simple narration and when no model is set up.
+  - Show the two groups in one row, with Do on the left and Say on the right, separated by a thin divider. Each group has a small label for screen readers ("Actions", "Talk"). Only show Do actions that make sense for the current place and scene; for example, Step in only where the place type can be entered, and Step out only when inside.
+  - On phones, the row scrolls horizontally, with Do actions first.
+- [ ] **Choices become story entries.** Each Do action and each scene pick adds a line to the story log straight away, built from a template:
+  - "You step into Café Marlette."
+  - "You sit by the Medici Fountain."
+  - "You look around the square."
+  
+  Mark these entries as the traveller's own actions (not a companion reply), in the narration style, without a speaker name. With AI narration, the companion's reply follows as a separate entry; the action entry exists without it. Action entries are saved with checkpoints, so rewinding and timelines include them. Repeating the same action within 30 s replaces the last entry instead of adding another.
+- [ ] **Chips on the scene.** Show the top 3–4 scene tag chips (see 4.1) as a thin row along the bottom edge of the photo, so changing the scene takes one click. A "More" chip opens the Scene panel. The row has a dark gradient behind it for contrast, hides while a dialogue line is typing out, and stays clear of the photo attribution.
+- [ ] **Banners from what's happening, not only typing.** Scene banners ("Sunset soon · Show sunset look · Stay") come from the time phase, weather changes, the place type and map actions (stepping in, arriving). Keywords typed in the chat stay as one extra source, not the main one.
+- [ ] **Waiting (later batch).** "Wait until sunset" (and dawn, night, morning) is a Do action that moves the story clock forward. The time tint and the scene follow, and the log adds "You wait as the light turns gold." It's offered from the *Sunset* chip's menu and the Do row. Rewinding undoes it. Until this ships, time chips change the photo only (see 4.1).
+- [ ] **Test:** a browser test with no model set up that never focuses the chat box. It arrives at a place, picks a scene chip, steps in, sits down, walks to another place and steps in there. Check that the log has an entry for each action, the scene changed each time, and no network request went to a model endpoint.
+
 ## 4.1 Scene control
 
 Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by distance) and the nearest photo becomes the scene. The replacement keeps that as the last fallback.
 
 ### Finding photos
 
-- [ ] **Scene tag.** Describe a scene with a small tag from fixed lists: `setting` (outside, inside, rooftop or view, garden or courtyard, platform or hall), `subject` (the place type, such as café, museum or market), `time` (dawn, day, dusk, night) and `weather` (clear, rain, snow). Every source in the table below produces this same tag, so photo search works the same way with or without the model.
+- [ ] **Scene tag.** Describe a scene with a small tag from fixed lists: `setting` (outside, inside, rooftop or view, garden or courtyard, platform or hall), `subject` (the place type, such as café, museum or market), `time` (dawn, sunrise, day, sunset, dusk, night), `weather` (clear, rain, snow), `season` (spring, summer, autumn, winter) and `detail` (up to two place-specific words such as coffee, pastry, fountain, bench, from the vocabulary lists below). Every source in the table below produces this same tag, so photo search works the same way with or without the model.
 - [ ] **Sources, most explicit first.** The scene comes from the highest one that applies:
 
   | Priority | Source | Example |
   |---|---|---|
-  | 1 | The user picks a suggestion, searches, or locks a photo | Clicks "Inside the café" |
-  | 2 | An action | "Step in" in walk mode means inside; "Look around" means outside |
+  | 1 | The user picks a card, a chip on the photo or a search result, or locks a photo | Clicks "Inside the café" |
+  | 2 | A Do action (4.0b) | "Step in" means inside; "Look around" means outside; "Sit down" at a café means terrace or window seat |
   | 3 | Keywords in what the user typed | "let's go inside", "sit on the terrace", "wait until dark" |
   | 4 | The model's scene tag | Used only if every value is in the fixed lists |
   | 5 | Facts | The place type (`Place.subcategory`), the clock (Map look's day phase), the weather (`weather.ts`) |
@@ -52,26 +79,46 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
 - [ ] **Scene chip.** Add a small chip in the scene area, next to the existing Scene / Conversations / Log buttons. It summarises the current scene in words, for example "Outside · Hôtel de Ville · Night". Clicking it opens the Scene panel. A lock icon appears on the chip when the scene is locked.
 - [ ] **Scene panel layout.** A panel in the same style as the Conversations and Log panels, from top to bottom:
   1. **Current photo:** a thumbnail with its title, distance ("Taken 240 m away") and attribution.
-  2. **Suggestions:** 3–5 cards (see the next item).
-  3. **Describe a scene:** a search field (see below).
-  4. **Controls:** Another photo, Not this one, Lock scene, and the "Scene changes" choice.
+  2. **Tag chips:** up to 6 chips plus "More" (see "Tag chips" below).
+  3. **Suggestions:** 3–5 cards (see the next item). The cards follow the chips that are selected.
+  4. **Describe a scene:** a search field (see below).
+  5. **Controls:** Another photo, Not this one, Lock scene, and the "Scene changes" choice.
 - [ ] **Suggestion cards.** Each card shows a real thumbnail, a short label ("Inside the café", "Terrace at dusk", "The square at night", "Back outside") and a small source line, so the user can see why it's offered:
   - "Nearby" (from place facts)
   - "From your message" (keyword match)
+  - "Often photographed here" (from the photos' Commons categories)
   - "{Companion} suggests" (model tag, in the companion's colour from section 3.2)
   - "Fits the weather" or "Fits the time"
   
   Only show a card when a usable photo already exists for it: fetch the photos first and render the card after. Never show a card that leads to "no photos found". Limit fetching to 3 searches per scene change, and when offline only suggest scenes that are already cached.
-- [ ] **Suggestion vocabulary per place type.** For example:
-  - café: inside, terrace, counter
-  - museum: gallery, hall, entrance
-  - church: nave, inside, square outside
-  - park: path, fountain, lawn
-  - station: platform, hall
-  - market: stalls, inside
-  - any place: the street, at night, in the rain, the view
-  
-  Keep the lists in one file next to the keyword lists.
+- [ ] **Suggestion vocabulary per place type.** Each place type lists its settings and details. For example:
+
+  | Place type | Settings | Details |
+  |---|---|---|
+  | café | inside, terrace | coffee, pastry, counter, window seat |
+  | restaurant | inside, terrace | dish, dining room, kitchen |
+  | bar | inside, terrace | drinks, bar counter |
+  | museum | inside, entrance | gallery, hall, sculpture |
+  | church | inside, square outside | nave, stained glass, organ |
+  | park | path, lawn | fountain, bench, trees, pond |
+  | station | platform, hall | trains, departures board |
+  | market | stalls, inside | produce, flowers |
+  | any place | street, view | – |
+
+  Every place also gets the time chips (sunrise, sunset, night), weather chips (rain, snow) and season chips. Keep the lists in one file next to the keyword lists.
+- [ ] **Tag chips.** A row of chips that refine the scene, in the Scene panel and (the top 3–4) on the photo itself (see 4.0b). Example at a café: *Interior · Terrace · Coffee · Pastry · Night*. Example in a park: *Sunrise · Sunset · Fountain · Path · Autumn*.
+  - **Where chips come from**, without the model:
+    1. **Context:** the current time phase and weather. Sunset is offered first at dusk, Rain when it's raining.
+    2. **The place type's vocabulary** (the table above).
+    3. **The photos themselves:** Commons categories of the photos found near the place. If 3 or more photos share a category such as "Fountains in …", offer the matching detail word (*Fountain*). Map category words to vocabulary words with a small lookup table; categories that don't match a vocabulary word are ignored.
+    4. **The model, if on:** up to 2 chips from the fixed lists, shown with a small dot in the companion's colour.
+  - **Only useful chips.** Show a chip only if at least one usable photo matches it, with the count ("Sunset · 4"). Don't show greyed-out chips; a chip with no results is simply not shown. Counts come from the same search results, so showing chips costs no extra requests beyond the 3-search limit.
+  - **Order and limit.** Context first, then the place vocabulary, then words from photos, then the model's chips. Show at most 6; "More" shows the rest in the panel.
+  - **Combining.** Chips of different kinds combine: *Interior + Night* searches for both. Within one kind (time, weather, season, setting), picking a chip replaces the other one: *Sunrise* replaces *Sunset*. Up to two detail chips can be picked at once. Selected chips are lime with a check icon, not only a colour change.
+  - **Updating.** Picking a chip reruns the search. Cards cross-fade to the new results within about a second (instant with motion off), and the counts on the other chips update. While loading, keep the previous cards visible and dimmed, with a small spinner in the chip that was picked.
+  - **Choosing.** Picking a chip only refines the cards; the photo changes when the user picks a card. Exception: a chip on the photo itself (4.0b) switches straight to its best photo, because that row is meant for one-click changes.
+  - **Keyboard and screen readers.** Chips are toggle buttons (`aria-pressed`) named with the count, such as "Sunset, 4 photos". The result count change is announced politely ("6 scenes").
+- [ ] **Time chips change the photo only.** Picking *Sunset* at noon shows a sunset photo, and the scene chip says "Sunset look". The story clock, the time-of-day tint and the narration's sense of time don't change. Moving the clock is the separate "Wait until…" action in 4.0b (later batch).
 - [ ] **Describe a scene.** A text field with a placeholder like "e.g. rooftop view, rainy street". As the user types, suggest matching tag words from the lists. On submit, run the search chain with the typed words as keywords and show up to 12 results in a grid. Choosing one sets it as the scene and locks it. Free text that matches no list words is still searched as plain keywords, but then the scene chip says "Custom: {words}".
 - [ ] **Scope.** A segmented control above the results: "Here" (≤500 m), "Nearby" (≤2 km) or "Anywhere in {city}". Photos from beyond 500 m show "Similar place, not this one" on the photo label.
 - [ ] **Another photo.** Shows the next result for the same tag, cycling back to the first.
@@ -175,11 +222,16 @@ The user walks the traveller freely along real streets. Places along the way sho
 - [ ] Update `docs/PRODUCT.md` (scene control, walk mode, narration setting) and `docs/ARCHITECTURE.md` (scene tag, search chain, street graph, position on the journey). Record the "nothing depends on the model" rule and the street graph source in `docs/DECISIONS.md`.
 - [ ] Unit tests:
   - keyword matching and the source priority order;
+  - chip building: vocabulary, Commons-category mapping, ordering, the 6-chip limit and combining rules;
+  - which Do actions are offered for each place type and scene;
   - photo scoring and filtering, including the capture-time check;
   - joining street segments, bridges and shortest paths on a small hand-made graph;
   - hint selection and narration pacing.
 - [ ] Browser tests with mocked Commons and router responses:
   - picking a suggestion, Describe a scene, Lock, Not this one with Undo, each "Scene changes" choice;
+  - tag chips: only chips with results are shown, counts update, chips of the same kind replace each other, and a time chip leaves the story clock and tint unchanged;
+  - the Do and Say rows: Do actions work while the model is replying and add log entries; Say actions are hidden in Simple narration;
+  - the no-chat session from 4.0b;
   - walking with keys and with clicks, junction choice, hints and E to step in, the recorded leg, Esc;
   - the Novel mode arrow keys and the typing animation while walk mode is on;
   - Simple narration making no model calls.
