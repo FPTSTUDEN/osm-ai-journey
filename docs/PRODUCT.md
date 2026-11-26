@@ -1,5 +1,9 @@
 # Product Brief
 
+## Chat-free story actions
+
+Story actions such as looking around, stepping into a place, sitting, and opening the map are deterministic and add the traveller's action to the story immediately. AI narration is optional: the browser-only Simple mode uses map facts and action templates, hides companion chat controls, and makes no model requests. AI mode lets supported actions request a separate companion reply; actions taken while a reply streams are queued for the next request.
+
 ## Offline map zones
 
 The default zone follows the map when the viewport moves outside it. Leaving a cached default zone selects a new uncached zone while keeping the old cache available; manually adjusted zones remain fixed. Users can adjust the zone by dragging its map handles or editing its bounds, and choose a maximum tile zoom. The selected zone's label, center, and bounds are visible, and a new uncached area prompts users to cache it. Caching a zone downloads all requested OpenFreeMap vector tiles within the tile limit and builds a local search index from named point and classified polygon features.

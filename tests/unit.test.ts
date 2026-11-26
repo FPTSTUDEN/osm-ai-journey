@@ -13,7 +13,8 @@ import { partialPath, travelArrivalMs, travelKind, travelLabel, travelPath } fro
 import { shouldSummarize } from '../src/hooks/chat'
 import { journeyJson, parseJourneyJson } from '../src/storage/journeyTransfer'
 import { normalizeMessages } from '../src/storage/messages'
-import { normalizeMotionPreference, normalizePersonaProfiles, normalizeStoryPresentationMode } from '../src/storage/settings'
+import { normalizeMotionPreference, normalizeNarrationMode, normalizePersonaProfiles, normalizeStoryPresentationMode } from '../src/storage/settings'
+import { availableDoActions, currentPlaceActivity, recordJourneyAction } from '../src/providers/journeyActions'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from '../src/providers/config'
 import { DEFAULT_MAP_STYLE, normalizeMapStyleChoices, resolveMapStyle, routeLineAppearance, travellerMarkerBearing } from '../src/providers/mapStyle'
 import { MAP_STYLE_THEMES } from '../src/providers/mapStyleThemes'
@@ -406,6 +407,81 @@ test('journey prompt keeps concise roleplay boundaries', () => {
   assert.match(system, /Stay in character and treat the user as the traveler/)
   assert.match(system, /Never invent the traveler’s words, thoughts, choices, or actions/)
   assert.match(system, /leave the next action open/)
+})
+
+test('Do actions depend on the place type and current place state', () => {
+  const cafe = { ...place('cafe', 'Café Marlette', 'food_and_drink'), subcategory: 'cafe' }
+  assert.deepEqual(availableDoActions(cafe, { inside: false, sitting: false }).map((action) => action.type), ['step-in', 'look-around', 'sit-down', 'walk'])
+  assert.deepEqual(availableDoActions(cafe, { inside: true, sitting: true }).map((action) => action.type), ['step-out', 'look-around', 'stand-up', 'walk'])
+
+  const unknown = place('unknown', 'Unclassified place', 'unknown')
+  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false }).map((action) => action.type), ['look-around', 'walk'])
+  const fountain = { ...place('fountain', 'Medici Fountain', 'leisure'), subcategory: 'fountain' }
+  assert.match(availableDoActions(fountain, { inside: false, sitting: false }).find((action) => action.type === 'sit-down')?.text ?? '', /sit by Medici Fountain/)
+})
+
+test('the same immediately repeated action replaces its last story entry for 30 seconds', () => {
+  const first = { ...entry('action', 'You look around the square.'), actionType: 'look-around' as const, placeId: 'square' }
+  const repeated = { ...first, id: 'new-id', text: 'You look around the square again.', createdAt: '2026-01-01T00:00:20.000Z' }
+  const replaced = recordJourneyAction([first], repeated)
+  assert.equal(replaced.length, 1)
+  assert.equal(replaced[0].id, first.id)
+  assert.equal(replaced[0].text, repeated.text)
+
+  const later = { ...repeated, createdAt: '2026-01-01T00:00:31.000Z' }
+  assert.equal(recordJourneyAction([first], later).length, 2)
+})
+
+test('place activity restores from journey entries and resets on arrival', () => {
+  const arrival = { ...entry('event', 'You arrive at Café Marlette.'), placeId: 'cafe' }
+  const stepIn = { ...entry('action', 'You step into Café Marlette.'), actionType: 'step-in' as const, placeId: 'cafe' }
+  const sit = { ...entry('action', 'You sit down at Café Marlette.'), actionType: 'sit-down' as const, placeId: 'cafe' }
+  assert.deepEqual(currentPlaceActivity([arrival, stepIn, sit], 'cafe'), { inside: true, sitting: true })
+  assert.deepEqual(currentPlaceActivity([arrival, stepIn, sit, { ...arrival, id: 'next-arrival' }], 'cafe'), { inside: false, sitting: false })
+  assert.deepEqual(currentPlaceActivity([arrival, stepIn], 'other-place'), { inside: false, sitting: false })
+})
+
+test('action entries become user-side context notes without a synthetic empty turn', () => {
+  const out = buildJourneyContext({
+    settings,
+    selectedPlace: null,
+    journey,
+    userMessage: '',
+    messages: [entry('action', 'You sit by the fountain.')],
+  })
+  assert.deepEqual(out.slice(1), [{ role: 'user', content: '[Action] You sit by the fountain.' }])
+})
+
+test('narration mode normalizes to AI by default and supports Simple', () => {
+  assert.equal(normalizeNarrationMode(undefined), 'ai')
+  assert.equal(normalizeNarrationMode('simple'), 'simple')
+  assert.equal(normalizeNarrationMode('invalid'), 'ai')
+})
+
+test('stored action entries retain their action type, place and checkpoint', () => {
+  const checkpoint = {
+    personaId: DEFAULT_PERSONA_ID,
+    currentDestination: place('cafe', 'Café Marlette'),
+    mapViewport: null,
+    destinationHistory: [],
+    currentScene: 1,
+    knownPeople: [],
+    knownEntities: [],
+    userFacts: [],
+    narrativeEvents: [],
+    conversationSummary: '',
+    legs: [],
+  }
+  const restored = normalizeMessages([{
+    ...entry('action', 'You step into Café Marlette.'),
+    actionType: 'step-in',
+    placeId: 'cafe',
+    checkpoint,
+  }])![0]
+  assert.equal(restored.role, 'action')
+  assert.equal(restored.actionType, 'step-in')
+  assert.equal(restored.placeId, 'cafe')
+  assert.equal(restored.checkpoint?.currentDestination?.id, 'cafe')
 })
 
 test('legacy string messages migrate with the old role alternation and arrival lines become events', () => {

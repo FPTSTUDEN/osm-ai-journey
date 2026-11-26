@@ -311,7 +311,8 @@ export function useJourney() {
   }
 
   function appendArrival(text: string, type: NarrativeEvent['type'], placeId: string) {
-    setMessages((current) => current.length === 1 && current[0].text === STARTER_MESSAGE ? [newEntry('event', text)] : [...current, newEntry('event', text)])
+    const arrivalEntry = { ...newEntry('event', text), placeId }
+    setMessages((current) => current.length === 1 && current[0].text === STARTER_MESSAGE ? [arrivalEntry] : [...current, arrivalEntry])
     setNarrativeEvents((current) => [...current, newJourneyEvent(type, text, placeId)])
     setStoryProgress(null)
   }

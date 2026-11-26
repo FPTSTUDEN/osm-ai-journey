@@ -13,7 +13,7 @@ Both work without the chat: actions and scene picks move the story forward on th
 
 - [ ] **Nothing depends on the model.** Every feature has a rule-based version built from map data, place facts, the clock, the weather and what the user does. If a model is configured, it adds wording and suggestions on top, but a slow, failed or missing reply never blocks or changes what the user can do.
 - [ ] **The user decides, the story follows.** Whatever scene the user picks is sent to the model as context (`[Scene: inside, café, night]`), so the narration matches the photo. The model never overrides a scene the user chose.
-- [ ] **Narration setting.** Add "Narration" to Settings with two choices: "AI" (the default when a model is set up) and "Simple" (templates and rules only, even when a model is set up). Help text: "Simple uses map data only. No AI calls, works offline."
+- [x] **Narration setting.** Add "Narration" to Settings with two choices: "AI" (the default when a model is set up) and "Simple" (templates and rules only, even when a model is set up). Help text: "Simple uses map data only. No AI calls, works offline."
 - [ ] **Honesty.** Photos keep the "Illustrative · not a live view" label and their attribution. When a photo is from somewhere else, say so (see 4.1).
 - [ ] **Motion.** Everything follows the motion setting (On/Auto/Off), as in Map look. With motion off, nothing slides or fades, but walking still works.
 - [ ] **Offline.** Both features work in a cached offline zone using cached tiles, the local place index and cached photos. When something needs the network, say so in a notice rather than failing silently.

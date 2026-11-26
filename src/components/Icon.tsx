@@ -13,6 +13,11 @@ const PATHS = {
   stop: 'M7 7h10v10H7z',
   bookmark: 'M6.5 3.5h11v17L12 16.5l-5.5 4z',
   layers: 'M12 3.5 21 8l-9 4.5L3 8zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5',
+  eye: 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  door: 'M6 21V4h11v17M3 21h18M13 12h.01',
+  seat: 'M6 12V5M6 12h12v3M8 15v5M16 15v5M18 12V9',
+  walk: 'M13 4.5a1.8 1.8 0 1 0 0 .01zM10 21l2-6-2-3 1-4 3 2 2 3M8 12l2-4',
+  chat: 'M5 5h14v10H10l-5 4z',
 } as const
 
 export type IconName = keyof typeof PATHS

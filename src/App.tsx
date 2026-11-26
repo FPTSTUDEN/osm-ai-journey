@@ -18,6 +18,7 @@ import { usePlaceHighlight } from './hooks/usePlaceHighlight'
 import { useMapLook } from './hooks/useMapLook'
 import { useMapStyle } from './hooks/useMapStyle'
 import { placeFilterById } from './providers/placeFilters'
+import { availableDoActions, currentPlaceActivity } from './providers/journeyActions'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from './providers/config'
 import { PERSONA_SPRITES } from './providers/bundledPersonaSprites'
 import type { JourneyLeg, PersonaProfile, Place, PlacePhoto, WalkingRoute } from './types/domain'
@@ -94,7 +95,11 @@ function App() {
   const [routeState, setRouteState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [routeMessage, setRouteMessage] = useState('')
   const presentationMode = settings.storyPresentationMode ?? 'novel'
-  const storyOpening = storyMode && !selectedPlace && !messages.some((entry) => entry.role === 'user')
+  const narrationMode = settings.narrationMode ?? 'ai'
+  const canTalk = narrationMode === 'ai' && Boolean(settings.llmBaseUrl.trim() && settings.llmModel.trim())
+  const placeActivity = currentPlaceActivity(messages, selectedPlace?.id)
+  const doActions = availableDoActions(selectedPlace, placeActivity)
+  const storyOpening = storyMode && !selectedPlace && !messages.some((entry) => entry.role === 'user' || entry.role === 'action')
   const localPmtiles = useLocalPmtiles()
   const mapLook = useMapLook(settings, setSettings, motionEnabled, Boolean(localPmtiles.archive))
   const mapStyle = useMapStyle(settings, setSettings)
@@ -110,6 +115,10 @@ function App() {
     mediaQuery.addEventListener('change', update)
     return () => mediaQuery.removeEventListener('change', update)
   }, [])
+
+  useEffect(() => {
+    if (narrationMode === 'simple' && chat.llmState === 'loading') chat.cancel()
+  }, [chat, narrationMode])
 
   useEffect(() => {
     document.documentElement.dataset.motionPreference = motionPreference
@@ -244,6 +253,18 @@ function App() {
     void completeTransition(place, false)
   }
 
+  function doJourneyAction(action: (typeof doActions)[number]) {
+    const placeId = selectedPlace?.id
+    if (action.type === 'walk' && storyMode && !storyPanels.includes('map')) {
+      toggleStoryPanel('map')
+    }
+    chat.performAction({ type: action.type, text: action.text, placeId, requestsReply: action.requestsReply })
+  }
+
+  function sayToCompanion(prompt: string) {
+    if (canTalk) chat.send(prompt)
+  }
+
   function updateActivePersona(updates: Partial<PersonaProfile>) {
     setSettings((current) => ({
       ...current,
@@ -319,7 +340,7 @@ function App() {
   return (
     <>
       <StartupScreen state={journeyLoadState} stage={journeyLoadStage} error={journeyLoadError} onRetry={retryJourneyLoad} onContinue={continueWithoutSavedJourney} />
-      <main inert={journeyLoadState !== 'ready'} style={storyMode && settings.mapPanelWidth ? { '--map-width': `${settings.mapPanelWidth}px` } as CSSProperties : undefined} className={`app-shell presentation-${presentationMode} ${storyMode ? 'story-mode' : 'explore-mode'} ${storyOpening ? 'story-opening' : ''} ${storyMode && storyPanels.length === 0 && (Boolean(selectedPlace) || messages.some((entry) => entry.role === 'user')) ? 'story-no-side-panels' : ''} ${storyMode && storyPanels.includes('map') ? 'story-map-open' : ''} ${storyMode && storyPanels.includes('destination') ? 'story-destination-open' : ''} ${storyMode && storyPanels.includes('map') && storyPanels.includes('destination') ? 'story-map-and-destination' : ''} ${storyMode && storyPanels.includes('destination') && storyPanels.includes('travelogue') ? 'story-panels-stacked' : ''}`}>
+      <main inert={journeyLoadState !== 'ready'} style={storyMode && settings.mapPanelWidth ? { '--map-width': `${settings.mapPanelWidth}px` } as CSSProperties : undefined} className={`app-shell presentation-${presentationMode} ${storyMode ? 'story-mode' : 'explore-mode'} ${storyOpening ? 'story-opening' : ''}       ${storyMode && storyPanels.length === 0 && (Boolean(selectedPlace) || messages.some((entry) => entry.role === 'user' || entry.role === 'action')) ? 'story-no-side-panels' : ''} ${storyMode && storyPanels.includes('map') ? 'story-map-open' : ''} ${storyMode && storyPanels.includes('destination') ? 'story-destination-open' : ''} ${storyMode && storyPanels.includes('map') && storyPanels.includes('destination') ? 'story-map-and-destination' : ''} ${storyMode && storyPanels.includes('destination') && storyPanels.includes('travelogue') ? 'story-panels-stacked' : ''}`}>
       <header className="topbar">
         <div className="brand-lockup">
           <div className="brand-mark" aria-hidden="true"><Icon name="brand" size={16} /></div>
@@ -414,6 +435,11 @@ function App() {
           onDeleteConversation={removeConversation}
           animatedEntryId={animatedEntryId}
           motionEnabled={motionEnabled}
+          doActions={doActions}
+          onDoAction={doJourneyAction}
+          onSayAction={sayToCompanion}
+          narrationMode={narrationMode}
+          canTalk={canTalk}
         />
       </section>
 

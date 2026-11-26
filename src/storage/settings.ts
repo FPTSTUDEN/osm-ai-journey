@@ -10,6 +10,10 @@ export function normalizeStoryPresentationMode(value: unknown): NonNullable<User
   return value === 'visual-novel' || value === 'chat' ? value : 'novel'
 }
 
+export function normalizeNarrationMode(value: unknown): NonNullable<UserSettings['narrationMode']> {
+  return value === 'simple' ? 'simple' : 'ai'
+}
+
 export function normalizeMotionPreference(value: unknown): NonNullable<UserSettings['motionPreference']> {
   return value === 'on' || value === 'off' ? value : 'auto'
 }
@@ -47,6 +51,7 @@ export function loadSettings(availableSpriteIds: readonly string[] = [DEFAULT_PE
       ...DEFAULT_SETTINGS,
       ...saved,
       storyPresentationMode: normalizeStoryPresentationMode(saved.storyPresentationMode),
+      narrationMode: normalizeNarrationMode(saved.narrationMode),
       motionPreference: normalizeMotionPreference(saved.motionPreference),
       mapPanelWidth: normalizeMapPanelWidth(saved.mapPanelWidth),
       mapLook: normalizeMapLookChoices(saved.mapLook),

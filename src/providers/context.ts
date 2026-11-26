@@ -50,14 +50,15 @@ export function buildJourneyContext(input: ContextInput): ChatMessage[] {
   ].filter(Boolean).join('\n')
   const history = recent.map((entry) => {
     if (entry.role === 'event') return { role: 'assistant' as const, content: `[Narration] ${entry.text}` }
+    if (entry.role === 'action') return { role: 'user' as const, content: `[Action] ${entry.text}` }
     const earlier = earlierCompanion(entry)
     return { role: entry.role, content: earlier ? `[Earlier companion: ${earlier}] ${entry.text}` : entry.text }
   })
-  return [{ role: 'system', content: system }, ...history, { role: 'user', content: userMessage }]
+  return [{ role: 'system', content: system }, ...history, ...(userMessage ? [{ role: 'user' as const, content: userMessage }] : [])]
 }
 
 export function buildSummaryMessages(messages: ChatEntry[]): ChatMessage[] {
-  const speaker = (entry: ChatEntry) => entry.role === 'user' ? 'Traveler' : entry.role === 'event' ? 'Narration' : entry.persona?.name || 'Assistant'
+  const speaker = (entry: ChatEntry) => entry.role === 'user' ? 'Traveler' : entry.role === 'action' ? 'Traveler action' : entry.role === 'event' ? 'Narration' : entry.persona?.name || 'Assistant'
   return [
     { role: 'system', content: 'Summarize the established journey context for a future assistant. Preserve important people, entities, user preferences, unresolved threads, and commitments. Do not invent details. Use concise plain text.' },
     { role: 'user', content: messages.filter((entry) => entry.text !== STARTER_MESSAGE).map((entry) => `${speaker(entry)}: ${entry.text}`).join('\n') },

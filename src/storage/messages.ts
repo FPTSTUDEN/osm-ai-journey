@@ -14,7 +14,7 @@ export function starterEntries(): ChatEntry[] {
 function isEntry(value: unknown): value is ChatEntry {
   if (!value || typeof value !== 'object') return false
   const entry = value as Partial<ChatEntry>
-  return typeof entry.id === 'string' && typeof entry.text === 'string' && (entry.role === 'user' || entry.role === 'assistant' || entry.role === 'event')
+  return typeof entry.id === 'string' && typeof entry.text === 'string' && (entry.role === 'user' || entry.role === 'assistant' || entry.role === 'event' || entry.role === 'action')
 }
 
 function isStoryCheckpoint(value: unknown): value is StoryCheckpoint {
@@ -43,12 +43,18 @@ function normalizeEntry(entry: ChatEntry): ChatEntry {
     id: entry.id,
     role: entry.role,
     text: entry.text,
-    ...(entry.role === 'user' && isStoryCheckpoint(entry.checkpoint) ? { checkpoint: entry.checkpoint } : {}),
+    ...((entry.role === 'user' || entry.role === 'action') && isStoryCheckpoint(entry.checkpoint) ? { checkpoint: entry.checkpoint } : {}),
+    ...(entry.role === 'action' && isActionType(entry.actionType) ? { actionType: entry.actionType } : {}),
+    ...((entry.role === 'action' || entry.role === 'event') && typeof entry.placeId === 'string' ? { placeId: entry.placeId } : {}),
     createdAt: entry.createdAt,
   }
   const storyTurn = normalizeStoredStoryTurn(entry.storyTurn, entry.text, entry.id)
   const persona = normalizeEntryPersona(entry.persona)
   return { id: entry.id, role: entry.role, text: storyTurnToText(storyTurn), storyTurn, ...(persona ? { persona } : {}), createdAt: entry.createdAt }
+}
+
+function isActionType(value: unknown): value is NonNullable<ChatEntry['actionType']> {
+  return value === 'step-in' || value === 'step-out' || value === 'look-around' || value === 'sit-down' || value === 'stand-up' || value === 'walk'
 }
 
 /**

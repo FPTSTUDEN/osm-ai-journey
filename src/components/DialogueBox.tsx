@@ -7,6 +7,8 @@ import { StoryMessageList } from './StoryMessageList'
 import { Icon } from './Icon'
 import type { SpeakerResolver } from '../hooks/useEntrySpeakers'
 import { placeFilterById } from '../providers/placeFilters'
+import type { DoAction } from '../providers/journeyActions'
+import type { NarrationMode } from '../types/domain'
 
 type DialogueBoxProps = {
   entries: ChatEntry[]
@@ -37,11 +39,14 @@ type DialogueBoxProps = {
   motionEnabled: boolean
   /** Show the companion's suggested kind of place on the map. */
   onShowSuggestedPlaces: (filterId: string, suggestedBy: string, suggestedColor: string) => void
+  doActions: DoAction[]
+  onDoAction: (action: DoAction) => void
+  onSayAction: (prompt: string) => void
+  narrationMode: NarrationMode
+  canTalk: boolean
 }
 
-const suggestions = ['Look around', 'Ask a local', 'Walk somewhere else']
-
-type SkippedContent = { id: string; label: string; text: string; type: 'dialogue' | 'narration' | 'scene' | 'event' }
+type SkippedContent = { id: string; label: string; text: string; type: 'dialogue' | 'narration' | 'scene' | 'event' | 'action' }
 
 function skippedContent(entries: ChatEntry[], progress: StoryProgress | null): SkippedContent[] {
   if (!progress) return []
@@ -51,6 +56,10 @@ function skippedContent(entries: ChatEntry[], progress: StoryProgress | null): S
   entries.slice(startIndex).forEach((entry, relativeIndex) => {
     if (entry.role === 'event') {
       result.push({ id: entry.id, label: 'Journey event', text: entry.text, type: 'event' })
+      return
+    }
+    if (entry.role === 'action') {
+      result.push({ id: entry.id, label: 'Your action', text: entry.text, type: 'action' })
       return
     }
     if (entry.role === 'user') {
@@ -94,6 +103,11 @@ export function DialogueBox({
   animatedEntryId,
   motionEnabled,
   onShowSuggestedPlaces,
+  doActions,
+  onDoAction,
+  onSayAction,
+  narrationMode,
+  canTalk,
 }: DialogueBoxProps) {
   const [expanded, setExpanded] = useState(false)
   const [showConversationManager, setShowConversationManager] = useState(false)
@@ -192,7 +206,7 @@ export function DialogueBox({
     <section className="journey-panel dialogue-panel">
       <header className="dialogue-heading">
         <div className="dialogue-nameplate">
-          {activeEntry?.role !== 'event' && <>{activeSpeaker && <i className="persona-color-dot" style={{ backgroundColor: activeSpeaker.color }} aria-hidden="true" />}<strong>{activeEntry?.role === 'user' ? 'You' : activeSpeaker?.name}</strong><span className={activeEntry?.role === 'user' ? 'listener-tag' : 'companion-tag'}>{activeEntry?.role === 'user' ? 'LISTENER' : 'COMPANION'}</span></>}
+          {activeEntry?.role !== 'event' && activeEntry?.role !== 'action' && <>{activeSpeaker && <i className="persona-color-dot" style={{ backgroundColor: activeSpeaker.color }} aria-hidden="true" />}<strong>{activeEntry?.role === 'user' ? 'You' : activeSpeaker?.name}</strong><span className={activeEntry?.role === 'user' ? 'listener-tag' : 'companion-tag'}>{activeEntry?.role === 'user' ? 'LISTENER' : 'COMPANION'}</span></>}
         </div>
         <div className="dialogue-heading-actions">
           <span className="scene-tag">Scene {String(sceneNumber).padStart(2, '0')}</span>
@@ -227,17 +241,24 @@ export function DialogueBox({
       {llmState === 'error' && <div className="dialogue-error" role="alert"><p className="provider-error">{llmError}</p><button type="button" onClick={onRetry}>Retry</button></div>}
       {replyFinished && presentationMode !== 'chat' && <div className="dialogue-continue-row" aria-hidden="true"><span className="dialogue-continue" /></div>}
       {/* Re-keyed when a reply finishes, so the chips appear one after another instead of jumping while text streams. */}
-      <div key={replyFinished ? `ready:${latestEntry?.id}` : 'waiting'} className={`optional-suggestions ${replyFinished ? 'suggestions-ready' : ''} ${llmState === 'loading' ? 'suggestions-waiting' : ''}`} aria-label="Suggestions, optional">
-        <span>Suggestions · optional</span>
-        {replyFinished && suggestedFilter && latestEntry && <button type="button" className="suggestion-map" onClick={() => { const speaker = speakerFor(latestEntry); onShowSuggestedPlaces(suggestedFilter.id, speaker.name, speaker.color) }}><Icon name="map" size={13} />Show {suggestedFilter.noun} on the map</button>}
-        {suggestions.map((suggestion) => <button key={suggestion} type="button" disabled={llmState === 'loading'} onClick={() => onMessageChange(suggestion)}>{suggestion}</button>)}
+      <div className="dialogue-action-row">
+        <div className="dialogue-action-group" role="group" aria-label="Actions">
+          {doActions.map((action) => <button key={action.type} type="button" className="dialogue-action dialogue-action-do" onClick={() => onDoAction(action)}><Icon name={action.type === 'look-around' ? 'eye' : action.type === 'step-in' || action.type === 'step-out' ? 'door' : action.type === 'sit-down' || action.type === 'stand-up' ? 'seat' : 'walk'} size={15} />{action.label}</button>)}
+        </div>
+        {canTalk && <><span className="dialogue-action-divider" aria-hidden="true" /><div className="dialogue-action-group" role="group" aria-label="Talk">
+          <button type="button" className="dialogue-action dialogue-action-say" disabled={llmState === 'loading'} onClick={() => onSayAction(destinationName ? `Tell me about ${destinationName}.` : 'What should we do next?')}><Icon name="chat" size={15} />Ask {speakerFor(latestEntry).name}</button>
+          <button type="button" className="dialogue-action dialogue-action-say" disabled={llmState === 'loading'} onClick={() => onSayAction(destinationName ? `Ask a local about ${destinationName}.` : 'Ask a local for a suggestion.')}><Icon name="chat" size={15} />Ask a local</button>
+        </div></>}
       </div>
-      <form className="composer" onSubmit={(event) => onSubmit(event, presentationMode === 'visual-novel' ? progress : null)}>
+      {canTalk && replyFinished && suggestedFilter && latestEntry && <div className="optional-suggestions" aria-label="Suggestions, optional">
+        <button type="button" className="suggestion-map" onClick={() => { const speaker = speakerFor(latestEntry); onShowSuggestedPlaces(suggestedFilter.id, speaker.name, speaker.color) }}><Icon name="map" size={13} />Show {suggestedFilter.noun} on the map</button>
+      </div>}
+      {canTalk ? <form className="composer" onSubmit={(event) => onSubmit(event, presentationMode === 'visual-novel' ? progress : null)}>
         <textarea ref={composerInputRef} disabled={llmState === 'loading'} value={message} onChange={(event) => onMessageChange(event.target.value)} placeholder={llmState === 'loading' ? 'The companion is thinking…' : 'Speak freely. Ask for a scene, a direction, or a different world.'} rows={2} />
         {llmState === 'loading'
           ? <button key="stop" className="send-button send-button-stop" type="button" onClick={onCancel} aria-label="Stop" title="Stop"><Icon name="stop" size={16} /></button>
           : <button key="send" className="send-button" type="submit" aria-label="Send message" title="Send"><Icon name="send" /></button>}
-      </form>
+      </form> : <p className="narration-mode-note" role="status">{narrationMode === 'simple' ? 'Simple narration · map-based story, no AI calls.' : 'Set up a model in Settings to talk with a companion.'}</p>}
       <div className="journey-footer"><span>{destinationName ? `At ${destinationName}` : 'No destination selected'}</span><span>{destinationCount} destination{destinationCount === 1 ? '' : 's'} · {routesEnabled ? 'Walking routes on' : 'Routes optional'}</span></div>
       {showConversationManager && createPortal(<div className="skip-summary-backdrop conversation-manager-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setShowConversationManager(false) }}>
         <section className="skip-summary-panel conversation-manager-panel" role="dialog" aria-modal="true" aria-labelledby="conversation-manager-title">

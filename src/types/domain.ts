@@ -54,6 +54,8 @@ export type PlacePhoto = {
 
 export type StoryPresentationMode = 'novel' | 'visual-novel' | 'chat'
 export type MotionPreference = 'on' | 'auto' | 'off'
+export type NarrationMode = 'ai' | 'simple'
+export type JourneyActionType = 'step-in' | 'step-out' | 'look-around' | 'sit-down' | 'stand-up' | 'walk'
 
 export type PersonaSpriteId = string
 
@@ -67,6 +69,7 @@ export type PersonaProfile = {
 
 export type UserSettings = {
   storyPresentationMode?: StoryPresentationMode
+  narrationMode?: NarrationMode
   motionPreference?: MotionPreference
   /** Map column width in px set with the divider; undefined uses the layout default. */
   mapPanelWidth?: number
@@ -158,9 +161,11 @@ export type EntryPersona = {
 
 export type ChatEntry = {
   id: string
-  /** `event` entries are app-generated narration (e.g. arrivals); they are never sent to the model as a user turn. */
-  role: 'user' | 'assistant' | 'event'
+  /** `event` entries are app-generated narration; `action` entries record traveller actions. */
+  role: 'user' | 'assistant' | 'event' | 'action'
   text: string
+  actionType?: JourneyActionType
+  placeId?: string
   storyTurn?: StoryTurn
   checkpoint?: StoryCheckpoint
   /** Assistant entries only. Missing on entries saved before this field existed: those fall back to the active persona. */

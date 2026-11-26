@@ -13,6 +13,7 @@ export const DEFAULT_PERSONA: PersonaProfile = {
 
 export const DEFAULT_SETTINGS: UserSettings = {
   storyPresentationMode: 'novel',
+  narrationMode: 'ai',
   motionPreference: 'auto',
   personaProfiles: [DEFAULT_PERSONA],
   llmProvider: 'ollama',

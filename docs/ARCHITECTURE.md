@@ -1,5 +1,13 @@
 # Architecture
 
+## Story actions and narration
+
+- `UserSettings.narrationMode` is a browser setting with AI as the default and Simple as the offline, no-model path. Simple mode hides chat controls and prevents chat and summary requests.
+- `ChatEntry.role === 'action'` stores traveller choices separately from user messages and app-generated arrival events. Each action may carry its action type, place id, and checkpoint; normalization preserves these fields in stored journeys and exports.
+- Inside/sitting state is derived from action entries after the latest place-arrival event, so reloads, conversation history, and timeline branches agree without a second copy of that state.
+- `buildJourneyContext` converts action entries into user-side `[Action] …` notes. Actions themselves are appended before any companion reply, and pending action replies are coalesced into a follow-up request rather than disabling Do controls or overlapping an in-flight stream.
+- `providers/journeyActions.ts` keeps place-type eligibility and deterministic action copy independent of React and the model. The walk action opens the existing map workflow; free street walking is a later implementation phase.
+
 ## Offline zone cache and search index
 
 - `offlineZones.ts` persists the active zone and a zone-ID manifest in IndexedDB. Bounds or max-zoom edits clear the zone's cached tile references and index generation.
