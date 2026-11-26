@@ -37,5 +37,5 @@ jobs:
         #   CUSTOM_LLM_API_KEY: ${{ secrets.CUSTOM_LLM_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         with:
-          model: nim/qwen/qwen3-coder-480b-a35b-instruct
+          model: nim/nvidia/nemotron-3.5-super-vl-120b-a12b
           use_github_token: true
