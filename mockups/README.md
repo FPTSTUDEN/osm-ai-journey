@@ -15,6 +15,12 @@ responsive rules. For the spec and the mockup-to-build mapping, see
 | `04-visual-novel.html` | Mid-story, Visual novel mode, Field notes open | Presentation selector and left-side sprite stage match current controls; illustration remains a mock placeholder |
 | `05-two-characters.html` | Speaker swap | Phase 2 preview, needs a speaker model |
 | `06-map-and-destination-panels.html` | Map and Place panels open together | Panels built; dialogue box offsets not built |
+| `07-scene-control.html` | Scene panel open; banner and chips on the photo (click the scene label, or open with `#closed`) | Not built. Spec: `TODO-gameplay.md` 4.0b, 4.1, 4.4 |
+| `08-walk-mode.html` | Walk mode with hints, junction chevrons and a hint card | Not built. Spec: `TODO-gameplay.md` 4.2, 4.4 |
+
+07 and 08 use the same shared styles as 01–06 and were checked at 1440×900, 1000×800 and 390×844. Grey "placeholder"
+thumbnails stand in for Commons photos, and the map in 08 is a drawing. Where a mockup and `TODO-gameplay.md` disagree,
+the TODO wins.
 
 Corrections from the original 01–06: panels never overlap the dialogue box; every photo screen carries
 "Illustrative photo · not a live view · source"; real `@media` rules at 1100 / 900 / 520; SVG icons instead of

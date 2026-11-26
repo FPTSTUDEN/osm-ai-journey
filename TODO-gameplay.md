@@ -42,7 +42,7 @@ The chat is for talking to the companion, not the way to move through the journe
 - [ ] **Chips on the scene.** Show the top 3–4 scene tag chips (see 4.1) as a thin row along the bottom edge of the photo, so changing the scene takes one click. A "More" chip opens the Scene panel. The row has a dark gradient behind it for contrast, hides while a dialogue line is typing out, and stays clear of the photo attribution.
 - [ ] **Banners from what's happening, not only typing.** Scene banners ("Sunset soon · Show sunset look · Stay") come from the time phase, weather changes, the place type and map actions (stepping in, arriving). Keywords typed in the chat stay as one extra source, not the main one.
 - [ ] **Waiting (later batch).** "Wait until sunset" (and dawn, night, morning) is a Do action that moves the story clock forward. The time tint and the scene follow, and the log adds "You wait as the light turns gold." It's offered from the *Sunset* chip's menu and the Do row. Rewinding undoes it. Until this ships, time chips change the photo only (see 4.1).
-- [ ] **Test:** a browser test with no model set up that never focuses the chat box. It arrives at a place, picks a scene chip, steps in, sits down, walks to another place and steps in there. Check that the log has an entry for each action, the scene changed each time, and no network request went to a model endpoint.
+- [ ] **Test:** a browser test with no model set up that never focuses the chat box. It arrives at a place, picks a tag chip on the photo, steps in, sits down, walks to another place and steps in there. Check that the log has an entry for each action, the scene changed each time, and no network request went to a model endpoint.
 
 ## 4.1 Scene control
 
@@ -76,7 +76,7 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
 
 ### Scene panel (UI)
 
-- [ ] **Scene chip.** Add a small chip in the scene area, next to the existing Scene / Conversations / Log buttons. It summarises the current scene in words, for example "Outside · Hôtel de Ville · Night". Clicking it opens the Scene panel. A lock icon appears on the chip when the scene is locked.
+- [ ] **Scene label.** Replace the static "Scene 03" tag in the dialogue heading (`.scene-tag` in `DialogueBox.tsx`) with a button that summarises the scene, for example "Scene 03 · Outside · Night". Clicking it opens and closes the Scene panel (`aria-expanded`). A lock icon appears in the label when the scene is locked. "Scene label" always means this button; "chips" always means the tag chips. See mockup `07-scene-control.html`.
 - [ ] **Scene panel layout.** A panel in the same style as the Conversations and Log panels, from top to bottom:
   1. **Current photo:** a thumbnail with its title, distance ("Taken 240 m away") and attribution.
   2. **Tag chips:** up to 6 chips plus "More" (see "Tag chips" below).
@@ -90,7 +90,7 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
   - "{Companion} suggests" (model tag, in the companion's colour from section 3.2)
   - "Fits the weather" or "Fits the time"
   
-  Only show a card when a usable photo already exists for it: fetch the photos first and render the card after. Never show a card that leads to "no photos found". Limit fetching to 3 searches per scene change, and when offline only suggest scenes that are already cached.
+  Only show a card when a usable photo already exists for it: fetch the photos first and render the card after. Never show a card that leads to "no photos found". Fetching follows the request budget in 4.4 (one broad fetch, then at most 2 targeted searches per scene change). When offline, only suggest scenes that are already cached.
 - [ ] **Suggestion vocabulary per place type.** Each place type lists its settings and details. For example:
 
   | Place type | Settings | Details |
@@ -112,27 +112,27 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
     2. **The place type's vocabulary** (the table above).
     3. **The photos themselves:** Commons categories of the photos found near the place. If 3 or more photos share a category such as "Fountains in …", offer the matching detail word (*Fountain*). Map category words to vocabulary words with a small lookup table; categories that don't match a vocabulary word are ignored.
     4. **The model, if on:** up to 2 chips from the fixed lists, shown with a small dot in the companion's colour.
-  - **Only useful chips.** Show a chip only if at least one usable photo matches it, with the count ("Sunset · 4"). Don't show greyed-out chips; a chip with no results is simply not shown. Counts come from the same search results, so showing chips costs no extra requests beyond the 3-search limit.
+  - **Only useful chips.** Show a chip only if at least one usable photo matches it, with the count ("Sunset · 4"). Don't show greyed-out chips; a chip with no results is simply not shown. Counts are worked out locally from the broad fetch described in 4.4, so showing chips costs no extra requests.
   - **Order and limit.** Context first, then the place vocabulary, then words from photos, then the model's chips. Show at most 6; "More" shows the rest in the panel.
   - **Combining.** Chips of different kinds combine: *Interior + Night* searches for both. Within one kind (time, weather, season, setting), picking a chip replaces the other one: *Sunrise* replaces *Sunset*. Up to two detail chips can be picked at once. Selected chips are lime with a check icon, not only a colour change.
   - **Updating.** Picking a chip reruns the search. Cards cross-fade to the new results within about a second (instant with motion off), and the counts on the other chips update. While loading, keep the previous cards visible and dimmed, with a small spinner in the chip that was picked.
   - **Choosing.** Picking a chip only refines the cards; the photo changes when the user picks a card. Exception: a chip on the photo itself (4.0b) switches straight to its best photo, because that row is meant for one-click changes.
   - **Keyboard and screen readers.** Chips are toggle buttons (`aria-pressed`) named with the count, such as "Sunset, 4 photos". The result count change is announced politely ("6 scenes").
-- [ ] **Time chips change the photo only.** Picking *Sunset* at noon shows a sunset photo, and the scene chip says "Sunset look". The story clock, the time-of-day tint and the narration's sense of time don't change. Moving the clock is the separate "Wait until…" action in 4.0b (later batch).
-- [ ] **Describe a scene.** A text field with a placeholder like "e.g. rooftop view, rainy street". As the user types, suggest matching tag words from the lists. On submit, run the search chain with the typed words as keywords and show up to 12 results in a grid. Choosing one sets it as the scene and locks it. Free text that matches no list words is still searched as plain keywords, but then the scene chip says "Custom: {words}".
+- [ ] **Time chips change the photo only.** Picking *Sunset* at noon shows a sunset photo, and the scene label says "Sunset look". The story clock, the time-of-day tint and the narration's sense of time don't change. Moving the clock is the separate "Wait until…" action in 4.0b (later batch).
+- [ ] **Describe a scene.** A text field with a placeholder like "e.g. rooftop view, rainy street". As the user types, suggest matching tag words from the lists. On submit, run the search chain with the typed words as keywords and show up to 12 results in a grid. Choosing one sets it as the scene and locks it. Free text that matches no list words is still searched as plain keywords, but then the scene label says "Custom: {words}".
 - [ ] **Scope.** A segmented control above the results: "Here" (≤500 m), "Nearby" (≤2 km) or "Anywhere in {city}". Photos from beyond 500 m show "Similar place, not this one" on the photo label.
 - [ ] **Another photo.** Shows the next result for the same tag, cycling back to the first.
 - [ ] **Not this one.** Hides that file for this place from now on, and shows the next result. Store the hidden file ids per place id on the device, capped at 200 entries. Include an "Undo" in a short notice ("Hidden for this place · Undo").
 - [ ] **Lock scene.** While locked, nothing changes the photo automatically: not keywords, not the model, not the clock. Moving to a new place unlocks it, with a notice ("New place, scene unlocked"). Locking is also set automatically when the user picks a photo by hand.
 - [ ] **Scene changes.** A segmented control in the panel and in Settings:
   - **Automatic:** sources 2–5 change the scene straight away.
-  - **Ask me:** the default. Sources 3–5 show a suggestion banner over the photo instead of changing it, for example "Step inside? · Show inside · Stay here". The banner disappears after 12 s or on the next message. Actions (source 2) still change the scene, because the user asked for them.
+  - **Ask me:** the default. Sources 3–5 show a suggestion banner over the photo instead of changing it, for example "Step inside? · Show inside · Stay here". The banner disappears after 12 s or on the next action, scene pick or message, whichever comes first. Actions (source 2) still change the scene, because the user asked for them.
   - **Only when I choose:** only sources 1 and 2 change the scene.
   
   Arriving at a new place always picks a fresh photo with the rules above, unless "Only when I choose" is set; then it picks the nearest photo, as today.
 - [ ] **Story state.** The current scene tag and photo id belong to the journey: save them with each checkpoint, so rewinding or switching timelines restores the scene that was showing. Hidden photos and the "Scene changes" choice are device settings, not story state.
 - [ ] **Transitions.** Changing the scene cross-fades the photo over 400ms (opacity only), or switches instantly with motion off. Keep the old photo visible until the new one has loaded, and if loading fails, keep the old one and show "Couldn't load that photo".
-- [ ] **Phone.** The Scene panel opens as a sheet that ends above the dialogue box, and the suggestion cards scroll horizontally. The chip stays one line and truncates the place name first.
+- [ ] **Phone.** The Scene panel opens as a sheet that ends above the dialogue box, and the suggestion cards scroll horizontally. The scene label stays one line and drops the scene words first, keeping "Scene 03".
 - [ ] **Accessibility.**
   - Cards are buttons named with their label and source ("Inside the café, nearby").
   - Photos use their Commons description as alt text, falling back to the title.
@@ -168,7 +168,7 @@ The user walks the traveller freely along real streets. Places along the way sho
   - In Novel mode, `DialogueBox` uses the left and right arrow keys to step through the story. While walk mode is on, the arrows walk instead; story stepping stays on its buttons.
   - `DialogueBox` finishes the typing animation on any keypress. While walk mode is on, the walk keys must not do that.
 - [ ] **Junctions.** When a junction is within 30 m ahead, show small chevrons on the map for each branch, labelled with street names when known. The branch picked with A or D is highlighted in lime. With nothing picked, the traveller continues on the straightest branch. At a dead end, the traveller stops with a soft bump (a 4px nudge, none with motion off).
-- [ ] **Phones and touch.** Tap anywhere on a street and the traveller walks there along the shortest path on the street graph. Tap a hint to walk to it and open its card. A "Stop" button replaces Esc. There's no on-screen joystick. Tapping the map while walking cancels the current walk and starts a new one.
+- [ ] **Phones and touch.** Tap anywhere on a street and the traveller walks there along the shortest path on the street graph. Tap a hint to walk to it and open its card. On phones the Walk button in the map header turns into a 44px "Stop" button while walking, replacing Esc. There's no on-screen joystick. Tapping the map while walking cancels the current walk and starts a new one.
 - [ ] **Mouse on desktop.** Tap-to-walk works with a click too, so walk mode is usable without the keyboard.
 - [ ] **Speed.** The traveller moves at a walking pace with time compressed, so a 10-minute walk takes about 30 s (20×). Shift doubles it. Add a "Walking speed" choice in Settings: Stroll (10×), Normal (20×) and Brisk (40×). The story clock shown in the scene advances by real walking time (5 km/h).
 
@@ -193,7 +193,7 @@ The user walks the traveller freely along real streets. Places along the way sho
 - [ ] **What becomes a hint.** Places within 40 m of the traveller ahead or to either side, from the loaded places and the local place index. Saved "Want to go" places get a gold outline and appear from 80 m. Places already visited get a small tick. Show at most 5 hints at once, closest first.
 - [ ] **How hints look.** A small bubble with the place's icon and name, attached to the place. Only the focused hint (the closest, or the one picked with Q) shows the key prompt: "Café Marlette · E to step in". On touch devices the prompt says "Tap to step in". Hints fade in over 150ms (opacity only).
 - [ ] **Hints beyond the screen.** "Want to go" places off-screen within 1 km show as small arrows at the map edge pointing toward them, with name and distance: "Musée Picasso · 450 m". Clicking an arrow turns the traveller toward it and shows the route as a faint line, without walking.
-- [ ] **Hint card.** E (or a tap) opens a small card on the place with: name, type and opening hours (from the place data), and the buttons below. Focus moves to the first button. Esc or walking on closes it.
+- [ ] **Hint card.** E (or a tap) opens a small card (sizes and placement in 4.4) with: name, type and opening hours (from the place data), and the buttons below. Focus moves to the first button. Esc or walking on closes it.
   - **Step in:** records a visit (see below), sets the scene to inside with the scene rules in 4.1, and pauses walking. Pressing W again steps back out (scene: outside).
   - **Look around:** sets the scene to outside at this place without recording a visit.
   - **Ask {companion}:** sends "Tell me about {place}" to the chat. Hidden in Simple narration.
@@ -237,3 +237,87 @@ The user walks the traveller freely along real streets. Places along the way sho
   - Simple narration making no model calls.
 - [ ] Screenshots for each PR: desktop and phone, walking with 3D on and off, a hint card, the Scene panel with suggestions, and motion off.
 - [ ] Check on one real phone and in Safari and Firefox before marking each part done.
+
+## 4.4 Decisions, component specs and build order
+
+These settle questions the sections above leave open. If anything above disagrees with this section, this section wins. The mockups `mockups/07-scene-control.html` and `mockups/08-walk-mode.html` show the layout; if a mockup and this file disagree, this file wins.
+
+### Decisions
+
+- [ ] **Photo request budget.** Each scene change makes one broad fetch: a Commons geosearch (1 km, up to 50 files) with `prop=imageinfo|coordinates|categories` and `iiprop=url|extmetadata|mime`. Chip counts, card choices and filtering are all worked out locally from that batch. A targeted keyword search (the search chain in 4.1) runs only when the picked chips leave fewer than 3 usable photos, at most 2 per scene change. Cache the broad batch per place, the same as the photo cache today.
+- [ ] **The scene between places.** While walking, the traveller usually isn't at a place.
+  - The scene shows a street photo: the nearest usable photo within 300 m of the traveller, taken from the same broad fetch, centred on the traveller.
+  - It refreshes when the street name changes or after 150 m of walking, but at most once every 30 s. It changes automatically, because walking is the user's own action, unless the scene is locked.
+  - The scene title at the top reads "Walking" with the street name. The scene label reads "Scene 04 · Street".
+  - The Place panel shows the focused hint's place, or "Walking on {street}" if there's no hint.
+- [ ] **Which Do actions appear where.**
+
+  | Place type | Step in | Sit down shows | Look around |
+  |---|---|---|---|
+  | café, restaurant, bar | yes | terrace, or window seat if there are no terrace photos | yes |
+  | museum, gallery, library, theatre, cinema | yes | not offered | yes |
+  | church, mosque, temple, synagogue | yes | not offered | yes |
+  | shop, covered market, station, mall | yes | not offered | yes |
+  | park, garden, square, fountain | no | bench, lawn or rim (detail chip if there are photos, otherwise the outside photo) | yes |
+  | monument, viewpoint, bridge, street | no | not offered | yes |
+
+  - Step out replaces Step in while inside. Stand up replaces Sit down while sitting.
+  - Walk is always shown while the map is available.
+  - Place types come from `Place.category` and `Place.subcategory`. Unknown types get Look around and Walk only.
+- [ ] **How action entries reach the model.** Action entries are a new `ChatEntry` role, `'action'`, next to the existing `'event'` role that arrivals already use (`src/types/domain.ts`). They are not user messages. Unlike `event` entries, which are never sent to the model, actions are sent. With AI narration:
+  - They go into the conversation as short user-side notes, `[Action] You step into Café Marlette.`, so the model knows what happened.
+  - Step in, Step out, Sit down, Look around and Wait each ask the companion for a reply. Walk and stand up don't.
+  - If a reply is already in progress, new actions are added to the next request instead of starting another.
+  - In Simple narration, nothing is sent.
+- [ ] **Lock and banners.** While the scene is locked, no banners appear. Picks the user makes (a card, a chip on the photo, a search result) still work and keep the scene locked. Moving to a new place unlocks it, as before.
+- [ ] **Banner timing.** One banner at a time, at most one every 2 minutes, never during a typing animation. It disappears after 12 s, or on the next action, scene pick or message. It's hidden while the Scene panel is open, because the panel shows the same suggestion as a card.
+- [ ] **Sunrise and sunset times.** Work out sunrise and sunset from the date and the place's coordinates with a standard solar formula (the NOAA approximation, no network). "Sunset soon" means within 30 minutes before sunset.
+  - Map look's day phase (`dayPhase` in `providers/mapLook.ts`) switches from fixed hours to these times: dawn is from 30 minutes before sunrise to 1 hour after, and dusk is from 1 hour before sunset to 30 minutes after. This way the time tint and the time chips always agree.
+  - Polar day and night fall back to the fixed hours.
+- [ ] **Walk mode on desktop and tablet.** The map panel stays at its current size; walk mode doesn't resize it, and the expand button still works. From 521px to 1100px, the dialogue box stays beside the map while walking, instead of going full width under it.
+- [ ] **Walk mode on phones (≤520px).**
+  - The map panel runs from below the header (96px) to above a collapsed dialogue box (236px from the bottom).
+  - The collapsed box shows only the latest line (one line, ellipsis) and the action row. The free-text bar is hidden; "Ask {companion}" opens it.
+  - Tapping the collapsed line expands the dialogue box and pauses walking. Collapsing it again resumes walking.
+- [ ] **The hint card never covers the traveller.**
+  - Above 1100px, it floats next to its hint, on the side away from the traveller.
+  - At 1100px and below, it docks to the bottom edge of the map, full width, 10px inset.
+  - When docked, the map pans so the traveller stays at least 24px above the card.
+- [ ] **Hints and edge arrows don't overlap.** Hint bubbles use collision avoidance: a bubble that would overlap another, or an edge arrow, is hidden, unless it's the focused hint. The focused hint is always shown.
+
+### Component specs
+
+All sizes are CSS pixels. Colours use the existing tokens: lime `#c5e3a4` / `#d5ef9a`, muted lime `#9cbd83`, amber `#e3c48a`, hairline `rgba(150,180,155,.26)`. Font sizes use the app's existing sans, serif and mono stacks. Every element follows the motion rules in 4.0.
+
+| Component | Where | Size and look | Behaviour |
+|---|---|---|---|
+| Scene label | Dialogue heading, right, replacing "Scene 03" | 28px tall, 10px mono uppercase, 8px radius, hairline border; lime border while the panel is open | Toggles the Scene panel; lock icon when locked |
+| Scene panel | Right panel slot (where Place and Journal open) | 340px wide; above 1100px from 84px below the top to 22px above the bottom; at 1100px and below, height-limited to stay above the dialogue box | Scrolls inside; the "Hidden · Undo" notice is a row fixed at the bottom of the panel, not floating over content |
+| Tag chip (panel) | Scene panel, "Refine" | 32px tall pill, 12px text, 10px mono count; selected: lime fill, dark text and a check icon | Toggle button; up to 6 plus "More" |
+| Tag chip (on photo) | 10px above the speaker nameplate, left-aligned with the dialogue box | 30px tall pill, dark glass background with blur, white 12px text with shadow | Hidden while the Scene panel is open, while a line is typing out, and in walk mode on phones |
+| Suggestion card | Scene panel | 2 columns, 8px gap; 4:3 thumbnail; 13px serif label; 9px mono source line | Whole card is one button; on phones the cards scroll sideways, 46% wide |
+| Describe a scene | Scene panel | Search field 36px tall; a three-way segmented control under it, 30px | Enter runs the search |
+| Banner | Centred under the scene title, 84px from the top (96px on phones, full width minus 14px each side) | 40px tall pill, max 460px wide, amber border; amber primary button, plain secondary | See "Banner timing" |
+| Do button | Action row, left group | 36px tall, 12px text, icon first, lime outline on a light lime fill; stronger fill while active (sitting, walking) | Never disabled while the model replies |
+| Say button | Action row, right group after a 1px divider | 36px tall, neutral hairline border | Hidden in Simple narration |
+| Action entry | Dialogue box and Log, above the companion's line | Italic serif, 15px, faint colour, starts with "— ", no speaker | — |
+| Walk button | Map header, left of the Layers button | 30px tall (44px on phones); shows "Walking" with a label while on; on phones shows "Stop" with a stop icon and a red-brown border | Toggles walk mode |
+| Status pill | Top centre of the map, 10px from the top | 32px tall, dark glass; key caps 18px | Hides after 6 s; on phones says "Walking · tap a street to walk there" |
+| Traveller (walking) | Map | 26px; direction arrow rotates with the bearing | Moved with transforms only |
+| Companion token | Map, about 12px behind the traveller | 26px circle, 2px border in the companion colour, initial or sprite crop | Follows 150ms behind |
+| Junction chevrons | Map, at the junction | 32px circle with an arrow per branch; the picked branch in lime, 3px stroke; street name label next to it in a small dark tag | Shown when a junction is within 30 m |
+| Hint bubble | Map, anchored above the place | 28px tall pill, icon plus name, 11px; focused: lime border plus the key prompt; Want to go: amber border | Max 5; collision rules above |
+| Edge arrow | Map edge, 8px inset | At least 44px tall; name and distance; amber border with an arrowhead pointing outwards | Clicking turns the traveller toward the place |
+| Hint card | Next to the hint, or docked (see above) | 240px wide when floating; 15px serif name, 10px mono details; 36px buttons in the order Step in, Look around, Ask {companion}, Want to go (icon button) | Focus moves to Step in; Esc or walking on closes it |
+
+### Build order
+
+#15 (themed map settings, sections 3.1–3.4) is merged, so walk mode can reuse its traveller marker, companion token, route style and walked roads.
+
+1. **PR A: Play without the chat.** The Narration setting, Do and Say rows, the Do action table, action entries (`role: 'action'`) and how they reach the model. No new photo search yet: Step in and Look around use today's photos. Includes the no-chat browser test, limited to what exists.
+2. **PR B: Scene control.** The scene tag, broad fetch and request budget, keyword lists and vocabulary, tag chips (panel and photo), cards, the Scene panel and scene label, Describe a scene, Another photo, Not this one, Lock, Scene changes, banners, and the solar times change to `dayPhase`.
+3. **PR C: Walk mode, movement.** The street graph, keys and tap-to-walk, the follow camera, the walking traveller and companion, the walked path, position on the journey, and the street scene between places.
+4. **PR D: Walk mode, hints.** Hint bubbles, edge arrows, the hint card, visits recorded as legs, event narration and pacing, and the screen reader announcements.
+5. **PR E: Waiting.** "Wait until…" and moving the story clock.
+
+Each PR updates the docs and adds its tests and screenshots as listed in 4.3, and ticks its boxes in this file.
