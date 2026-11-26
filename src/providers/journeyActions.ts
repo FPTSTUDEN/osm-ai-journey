@@ -28,7 +28,7 @@ function hasType(place: Place, types: Set<string>) {
   return placeTypes(place).some((value) => types.has(value))
 }
 
-export function availableDoActions(place: Place | null, state: { inside: boolean; sitting: boolean }): DoAction[] {
+export function availableDoActions(place: Place | null, state: { inside: boolean; sitting: boolean; mapClosed?: boolean }): DoAction[] {
   const actions: DoAction[] = []
 
   if (place) {
@@ -52,7 +52,9 @@ export function availableDoActions(place: Place | null, state: { inside: boolean
     }
   }
 
-  actions.push({ type: 'walk', label: 'Walk', text: 'You set out on foot.', requestsReply: false })
+  // Until walk mode exists (TODO-gameplay.md 4.2), Walk only opens the map to choose where to go. It adds no story
+  // entry, because nothing has happened yet, and it is offered only when the map is closed in story mode.
+  if (state.mapClosed) actions.push({ type: 'walk', label: 'Walk', text: '', requestsReply: false })
   return actions
 }
 

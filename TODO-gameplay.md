@@ -11,7 +11,7 @@ Both work without the chat: actions and scene picks move the story forward on th
 
 ## 4.0 Rules for both features
 
-- [ ] **Nothing depends on the model.** Every feature has a rule-based version built from map data, place facts, the clock, the weather and what the user does. If a model is configured, it adds wording and suggestions on top, but a slow, failed or missing reply never blocks or changes what the user can do.
+- [~] **Nothing depends on the model.** Every feature has a rule-based version built from map data, place facts, the clock, the weather and what the user does. If a model is configured, it adds wording and suggestions on top, but a slow, failed or missing reply never blocks or changes what the user can do. (Do actions and Simple narration work without a model; scene control and walk mode are not built yet.)
 - [ ] **The user decides, the story follows.** Whatever scene the user picks is sent to the model as context (`[Scene: inside, café, night]`), so the narration matches the photo. The model never overrides a scene the user chose.
 - [x] **Narration setting.** Add "Narration" to Settings with two choices: "AI" (the default when a model is set up) and "Simple" (templates and rules only, even when a model is set up). Help text: "Simple uses map data only. No AI calls, works offline."
 - [ ] **Honesty.** Photos keep the "Illustrative · not a live view" label and their attribution. When a photo is from somewhere else, say so (see 4.1).
@@ -23,7 +23,7 @@ Both work without the chat: actions and scene picks move the story forward on th
 
 The chat is for talking to the companion, not the way to move through the journey. A whole session with the model off and the chat box never used must be possible and still feel like a story.
 
-- [ ] **Split actions into "do" and "say".** Replace today's quick buttons under the dialogue ("Look around", "Ask a local", "Walk somewhere else" in `DialogueBox.tsx`, which all send chat messages and are disabled while the model replies) with two groups:
+- [x] **Split actions into "do" and "say".** Replace today's quick buttons under the dialogue ("Look around", "Ask a local", "Walk somewhere else" in `DialogueBox.tsx`, which all send chat messages and are disabled while the model replies) with two groups: (Wait until… is in the later batch. Until walk mode exists, Walk only opens the map to choose a place, adds no story entry and is hidden while the map is open.)
   - **Do** actions run straight away, by rules, and are never disabled while the model is replying:
     - Step in or Step out (at a place that can be entered);
     - Look around (an outside scene at this place);
@@ -33,7 +33,7 @@ The chat is for talking to the companion, not the way to move through the journe
   - **Say** actions go to the companion: "Ask {companion}" and "Ask a local". They are hidden in Simple narration and when no model is set up.
   - Show the two groups in one row, with Do on the left and Say on the right, separated by a thin divider. Each group has a small label for screen readers ("Actions", "Talk"). Only show Do actions that make sense for the current place and scene; for example, Step in only where the place type can be entered, and Step out only when inside.
   - On phones, the row scrolls horizontally, with Do actions first.
-- [ ] **Choices become story entries.** Each Do action and each scene pick adds a line to the story log straight away, built from a template:
+- [~] **Choices become story entries.** Each Do action and each scene pick adds a line to the story log straight away, built from a template: (Do actions add entries with the 30 s merge and are kept with checkpoints like other entries; scene picks will add entries once scene control exists.)
   - "You step into Café Marlette."
   - "You sit by the Medici Fountain."
   - "You look around the square."
@@ -42,7 +42,7 @@ The chat is for talking to the companion, not the way to move through the journe
 - [ ] **Chips on the scene.** Show the top 3–4 scene tag chips (see 4.1) as a thin row along the bottom edge of the photo, so changing the scene takes one click. A "More" chip opens the Scene panel. The row has a dark gradient behind it for contrast, hides while a dialogue line is typing out, and stays clear of the photo attribution.
 - [ ] **Banners from what's happening, not only typing.** Scene banners ("Sunset soon · Show sunset look · Stay") come from the time phase, weather changes, the place type and map actions (stepping in, arriving). Keywords typed in the chat stay as one extra source, not the main one.
 - [ ] **Waiting (later batch).** "Wait until sunset" (and dawn, night, morning) is a Do action that moves the story clock forward. The time tint and the scene follow, and the log adds "You wait as the light turns gold." It's offered from the *Sunset* chip's menu and the Do row. Rewinding undoes it. Until this ships, time chips change the photo only (see 4.1).
-- [ ] **Test:** a browser test with no model set up that never focuses the chat box. It arrives at a place, picks a tag chip on the photo, steps in, sits down, walks to another place and steps in there. Check that the log has an entry for each action, the scene changed each time, and no network request went to a model endpoint.
+- [~] **Test:** a browser test with no model set up that never focuses the chat box. It arrives at a place, picks a tag chip on the photo, steps in, sits down, walks to another place and steps in there. Check that the log has an entry for each action, the scene changed each time, and no network request went to a model endpoint. (`tests/gameplay.spec.mjs` covers Simple narration with no model calls, Walk opening the map, and Step in / Step out at a museum. Scene chips, Sit down and a second place follow with scene control.)
 
 ## 4.1 Scene control
 
@@ -250,7 +250,7 @@ These settle questions the sections above leave open. If anything above disagree
   - It refreshes when the street name changes or after 150 m of walking, but at most once every 30 s. It changes automatically, because walking is the user's own action, unless the scene is locked.
   - The scene title at the top reads "Walking" with the street name. The scene label reads "Scene 04 · Street".
   - The Place panel shows the focused hint's place, or "Walking on {street}" if there's no hint.
-- [ ] **Which Do actions appear where.**
+- [~] **Which Do actions appear where.** (Buttons follow the table in `src/providers/journeyActions.ts`; what Sit down *shows* depends on scene control.)
 
   | Place type | Step in | Sit down shows | Look around |
   |---|---|---|---|
@@ -264,7 +264,7 @@ These settle questions the sections above leave open. If anything above disagree
   - Step out replaces Step in while inside. Stand up replaces Sit down while sitting.
   - Walk is always shown while the map is available.
   - Place types come from `Place.category` and `Place.subcategory`. Unknown types get Look around and Walk only.
-- [ ] **How action entries reach the model.** Action entries are a new `ChatEntry` role, `'action'`, next to the existing `'event'` role that arrivals already use (`src/types/domain.ts`). They are not user messages. Unlike `event` entries, which are never sent to the model, actions are sent. With AI narration:
+- [x] **How action entries reach the model.** Action entries are a new `ChatEntry` role, `'action'`, next to the existing `'event'` role that arrivals already use (`src/types/domain.ts`). They are not user messages. Unlike `event` entries, which are never sent to the model, actions are sent. With AI narration: (`src/providers/context.ts` sends `[Action] …`; replies queue in `useChat.performAction`.)
   - They go into the conversation as short user-side notes, `[Action] You step into Café Marlette.`, so the model knows what happened.
   - Step in, Step out, Sit down, Look around and Wait each ask the companion for a reply. Walk and stand up don't.
   - If a reply is already in progress, new actions are added to the next request instead of starting another.
@@ -314,10 +314,15 @@ All sizes are CSS pixels. Colours use the existing tokens: lime `#c5e3a4` / `#d5
 
 #15 (themed map settings, sections 3.1–3.4) is merged, so walk mode can reuse its traveller marker, companion token, route style and walked roads.
 
-1. **PR A: Play without the chat.** The Narration setting, Do and Say rows, the Do action table, action entries (`role: 'action'`) and how they reach the model. No new photo search yet: Step in and Look around use today's photos. Includes the no-chat browser test, limited to what exists.
-2. **PR B: Scene control.** The scene tag, broad fetch and request budget, keyword lists and vocabulary, tag chips (panel and photo), cards, the Scene panel and scene label, Describe a scene, Another photo, Not this one, Lock, Scene changes, banners, and the solar times change to `dayPhase`.
-3. **PR C: Walk mode, movement.** The street graph, keys and tap-to-walk, the follow camera, the walking traveller and companion, the walked path, position on the journey, and the street scene between places.
-4. **PR D: Walk mode, hints.** Hint bubbles, edge arrows, the hint card, visits recorded as legs, event narration and pacing, and the screen reader announcements.
-5. **PR E: Waiting.** "Wait until…" and moving the story clock.
+The work is split into two PRs, each with one commit per section so it can be reviewed commit by commit.
+
+1. **PR #16: plan, play without the chat, and scene control.** This PR. It holds the plan and mockups, then:
+   - **A, play without the chat** (done in `47e0d50`): the Narration setting, the Do and Say rows, the Do action table, action entries (`role: 'action'`) and how they reach the model.
+   - **B, scene control** (next): the scene tag, broad fetch and request budget, keyword lists and vocabulary, tag chips (panel and photo), cards, the Scene panel and scene label, Describe a scene, Another photo, Not this one, Lock, Scene changes, banners, and the solar times change to `dayPhase`. Finish the no-chat browser test from 4.0b here.
+2. **Walk mode PR, from `main` after #16 merges:**
+   - **C, movement:** the street graph, keys and tap-to-walk, the follow camera, the walking traveller and companion, the walked path, position on the journey, and the street scene between places. The Walk button switches from opening the map to starting walk mode.
+   - **D, hints:** hint bubbles, edge arrows, the hint card, visits recorded as legs, event narration and pacing, and the screen reader announcements.
+
+**E, waiting** ("Wait until…" and moving the story clock) goes into whichever PR is open when it's built, or a small PR of its own.
 
 Each PR updates the docs and adds its tests and screenshots as listed in 4.3, and ticks its boxes in this file.

@@ -411,11 +411,14 @@ test('journey prompt keeps concise roleplay boundaries', () => {
 
 test('Do actions depend on the place type and current place state', () => {
   const cafe = { ...place('cafe', 'Café Marlette', 'food_and_drink'), subcategory: 'cafe' }
-  assert.deepEqual(availableDoActions(cafe, { inside: false, sitting: false }).map((action) => action.type), ['step-in', 'look-around', 'sit-down', 'walk'])
-  assert.deepEqual(availableDoActions(cafe, { inside: true, sitting: true }).map((action) => action.type), ['step-out', 'look-around', 'stand-up', 'walk'])
+  assert.deepEqual(availableDoActions(cafe, { inside: false, sitting: false, mapClosed: true }).map((action) => action.type), ['step-in', 'look-around', 'sit-down', 'walk'])
+  assert.deepEqual(availableDoActions(cafe, { inside: true, sitting: true, mapClosed: true }).map((action) => action.type), ['step-out', 'look-around', 'stand-up', 'walk'])
 
   const unknown = place('unknown', 'Unclassified place', 'unknown')
-  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false }).map((action) => action.type), ['look-around', 'walk'])
+  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, mapClosed: true }).map((action) => action.type), ['look-around', 'walk'])
+  // Walk only opens the map until walk mode exists, so it is hidden while the map is open.
+  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, mapClosed: false }).map((action) => action.type), ['look-around'])
+  assert.deepEqual(availableDoActions(null, { inside: false, sitting: false }).map((action) => action.type), [])
   const fountain = { ...place('fountain', 'Medici Fountain', 'leisure'), subcategory: 'fountain' }
   assert.match(availableDoActions(fountain, { inside: false, sitting: false }).find((action) => action.type === 'sit-down')?.text ?? '', /sit by Medici Fountain/)
 })

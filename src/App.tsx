@@ -98,7 +98,7 @@ function App() {
   const narrationMode = settings.narrationMode ?? 'ai'
   const canTalk = narrationMode === 'ai' && Boolean(settings.llmBaseUrl.trim() && settings.llmModel.trim())
   const placeActivity = currentPlaceActivity(messages, selectedPlace?.id)
-  const doActions = availableDoActions(selectedPlace, placeActivity)
+  const doActions = availableDoActions(selectedPlace, { ...placeActivity, mapClosed: storyMode && !storyPanels.includes('map') })
   const storyOpening = storyMode && !selectedPlace && !messages.some((entry) => entry.role === 'user' || entry.role === 'action')
   const localPmtiles = useLocalPmtiles()
   const mapLook = useMapLook(settings, setSettings, motionEnabled, Boolean(localPmtiles.archive))
@@ -255,8 +255,9 @@ function App() {
 
   function doJourneyAction(action: (typeof doActions)[number]) {
     const placeId = selectedPlace?.id
-    if (action.type === 'walk' && storyMode && !storyPanels.includes('map')) {
-      toggleStoryPanel('map')
+    if (action.type === 'walk') {
+      if (storyMode && !storyPanels.includes('map')) toggleStoryPanel('map')
+      return
     }
     chat.performAction({ type: action.type, text: action.text, placeId, requestsReply: action.requestsReply })
   }
