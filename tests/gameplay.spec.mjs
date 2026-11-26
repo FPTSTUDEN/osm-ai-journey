@@ -34,3 +34,33 @@ test('Simple narration records Do actions without calling a model', async ({ pag
   await expect(actions.getByRole('button', { name: 'Step out', exact: true })).toBeVisible()
   expect(modelRequests).toBe(0)
 })
+
+test('scene control shows the chosen scene in the label without a model', async ({ page }) => {
+  let modelRequests = 0
+  await page.route('**/v1/chat/completions', async (route) => {
+    modelRequests += 1
+    await route.abort()
+  })
+  await page.route('https://nominatim.openstreetmap.org/search**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([place]) }))
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  await page.getByRole('radio', { name: 'Simple' }).check()
+  await page.getByRole('button', { name: 'Close settings' }).click()
+
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
+
+  const search = page.getByPlaceholder('Search places')
+  await search.fill('test destination')
+  await page.getByRole('button', { name: 'Search online' }).click()
+  await page.getByRole('button', { name: /Test Destination/ }).click()
+
+  await actions.getByRole('button', { name: 'Step in', exact: true }).click()
+  await expect(page.getByText('You step into Test Destination.').first()).toBeVisible()
+
+  // The scene label summarises the scene chosen by the step-in action.
+  await expect(page.getByRole('button', { name: /Scene 02 · Inside/ })).toBeVisible()
+  expect(modelRequests).toBe(0)
+})

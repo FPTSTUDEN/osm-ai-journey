@@ -8,6 +8,10 @@ import { weatherLabel } from '../src/providers/weather'
 import { createOverpassQuery, parseOverpassResponse } from '../src/providers/overpass'
 import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
+import { filterUsablePhotos, isUsablePhoto, scorePhoto, photoMatchesTime } from '../src/providers/photos'
+import { dayPhaseFor } from '../src/providers/mapLook'
+import { SCENE_KEYWORDS, PLACE_VOCABULARY, tagFromKeywords, tagFromPlaceFacts, mergeTags, sceneLabel, vocabularyForPlace } from '../src/providers/sceneTags'
+import { normalizeSceneChanges } from '../src/storage/settings'
 import { revealedTextLength } from '../src/components/typewriter'
 import { partialPath, travelArrivalMs, travelKind, travelLabel, travelPath } from '../src/components/journeyMotion'
 import { shouldSummarize } from '../src/hooks/chat'
@@ -957,4 +961,106 @@ test('partial journey paths grow by length and end on an interpolated head', () 
   assert.deepEqual(partialPath(path, 0.5), [[0, 0], [1, 0], [1, 1]])
   assert.deepEqual(partialPath(path, 1), path)
   assert.deepEqual(partialPath(path, 2), path)
+})
+
+test('keyword matching finds whole phrases in the user message', () => {
+  assert.ok(tagFromKeywords("let's go inside").setting === 'inside')
+  assert.ok(tagFromKeywords('wait until tonight').time === 'night')
+  assert.equal(tagFromKeywords('hello world').detail, undefined)
+  assert.deepEqual(tagFromKeywords('hello world'), {})
+})
+
+test('place vocabulary lists settings and details per place type', () => {
+  const cafe = vocabularyForPlace({ category: 'food_and_drink', subcategory: 'cafe' })
+  assert.ok(cafe.settings.includes('inside'))
+  assert.ok(cafe.details.includes('coffee'))
+  const unknown = vocabularyForPlace({ category: 'unknown', subcategory: 'unknown' })
+  assert.deepEqual(unknown.settings, ['outside', 'view'])
+  assert.deepEqual(unknown.details, [])
+})
+
+test('tag from place facts combines place type, day phase, weather and season', () => {
+  const tag = tagFromPlaceFacts({ category: 'food_and_drink', subcategory: 'cafe' }, 'sunset', 'rain', 'autumn')
+  assert.equal(tag.setting, 'inside')
+  assert.equal(tag.subject, 'cafe')
+  assert.equal(tag.time, 'sunset')
+  assert.equal(tag.weather, 'rain')
+  assert.equal(tag.season, 'autumn')
+})
+
+test('merge tags keeps the highest priority source for each field', () => {
+  const merged = mergeTags(
+    { time: 'day', weather: 'clear' },
+    { time: 'night', setting: 'inside' },
+    { detail: ['coffee'] },
+  )
+  assert.equal(merged.time, 'day')
+  assert.equal(merged.weather, 'clear')
+  assert.equal(merged.setting, 'inside')
+  assert.deepEqual(merged.detail, ['coffee'])
+})
+
+test('scene label summarises a tag', () => {
+  assert.equal(sceneLabel({ setting: 'inside', time: 'night' }), 'Inside · Night')
+  assert.equal(sceneLabel(undefined), 'Outside · Day')
+  assert.equal(sceneLabel({ setting: 'outside', time: 'sunset', weather: 'rain' }), 'Outside · Sunset · Rain')
+})
+
+test('photos filter out non-images, small files, and maps or diagrams', () => {
+  const base = (overrides: Record<string, unknown> = {}): PlacePhoto => ({
+    id: '1',
+    title: 'File:Photo.jpg',
+    imageUrl: 'https://images.test/1600px-Photo.jpg',
+    thumbnailUrl: 'https://images.test/640px-Photo.jpg',
+    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Photo.jpg',
+    source: 'wikimedia-commons',
+    ...overrides,
+  })
+  assert.ok(isUsablePhoto(base()))
+  assert.ok(!isUsablePhoto(base({ title: 'File:City map.jpg' })))
+  assert.ok(!isUsablePhoto(base({ title: 'File:Plan.svg', imageUrl: 'https://images.test/1600px-Plan.svg', thumbnailUrl: 'https://images.test/640px-Plan.svg' })))
+
+  const usable = filterUsablePhotos([
+    base({ thumbnailUrl: 'https://images.test/200px-Small.jpg' }),
+    base({ thumbnailUrl: 'https://images.test/1600px-Large.jpg' }),
+    base({ title: 'File:Diagram.png', thumbnailUrl: 'https://images.test/1600px-Diagram.png' }),
+  ])
+  assert.deepEqual(usable.map((p) => p.id), ['1'])
+})
+
+test('photo scoring prefers keyword matches and boosts night captures at night', () => {
+  const base = (overrides: Record<string, unknown> = {}): PlacePhoto => ({
+    id: '1', title: 'File:Coffee shop interior.jpg', description: 'Espresso at the counter.',
+    imageUrl: 'https://images.test/1600px-Coffee.jpg', thumbnailUrl: 'https://images.test/640px-Coffee.jpg',
+    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Coffee.jpg', source: 'wikimedia-commons',
+    ...overrides,
+  })
+  const day = scorePhoto(base({ publishedAt: '2026-01-01T10:00:00Z' }), { time: 'day', setting: 'inside', detail: ['coffee'] })
+  const night = scorePhoto(base({ publishedAt: '2026-01-01T22:00:00Z' }), { time: 'night' })
+  assert.ok(night > day)
+})
+
+test('photoMatchesTime checks the capture hour against the time tag', () => {
+  const nightPhoto = { publishedAt: '2026-01-01T22:00:00Z' } as unknown as PlacePhoto
+  const dayPhoto = { publishedAt: '2026-01-01T10:00:00Z' } as unknown as PlacePhoto
+  assert.ok(photoMatchesTime(nightPhoto, 'night'))
+  assert.ok(!photoMatchesTime(dayPhoto, 'night'))
+  assert.ok(photoMatchesTime(dayPhoto, 'day'))
+  assert.ok(photoMatchesTime({} as PlacePhoto, 'night'))
+})
+
+test('solar day phase switches at sunrise and sunset', () => {
+  const paris: [number, number] = [2.35, 48.85]
+  const noon = new Date(2026, 5, 21, 12, 0)
+  assert.equal(dayPhaseFor(noon, paris), 'day')
+  const midnight = new Date(2026, 5, 21, 22, 0)
+  assert.equal(dayPhaseFor(midnight, paris), 'night')
+})
+
+test('sceneChanges setting normalizes and defaults to ask-me', () => {
+  assert.equal(normalizeSceneChanges('automatic'), 'automatic')
+  assert.equal(normalizeSceneChanges('only-when-i-choose'), 'only-when-i-choose')
+  assert.equal(normalizeSceneChanges('ask-me'), 'ask-me')
+  assert.equal(normalizeSceneChanges(undefined), 'ask-me')
+  assert.equal(normalizeSceneChanges('bogus'), 'ask-me')
 })

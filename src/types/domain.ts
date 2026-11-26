@@ -57,6 +57,22 @@ export type MotionPreference = 'on' | 'auto' | 'off'
 export type NarrationMode = 'ai' | 'simple'
 export type JourneyActionType = 'step-in' | 'step-out' | 'look-around' | 'sit-down' | 'stand-up' | 'walk'
 
+export type SceneSetting = string
+export type SceneTime = 'dawn' | 'sunrise' | 'day' | 'sunset' | 'dusk' | 'night'
+export type SceneWeather = 'clear' | 'rain' | 'snow'
+export type SceneSeason = 'spring' | 'summer' | 'autumn' | 'winter'
+
+export type SceneTag = {
+  setting?: SceneSetting
+  subject?: string
+  time?: SceneTime
+  weather?: SceneWeather
+  season?: SceneSeason
+  detail?: string[]
+}
+
+export type SceneChanges = 'automatic' | 'ask-me' | 'only-when-i-choose'
+
 export type PersonaSpriteId = string
 
 export type PersonaProfile = {
@@ -91,6 +107,8 @@ export type UserSettings = {
   weatherBaseUrl: string
   overpassApiUrl: string
   companionImage: boolean
+  /** How automatic scene sources change the photo: "automatic", "ask-me" (the default) or "only-when-i-choose". */
+  sceneChanges?: SceneChanges
 }
 
 export type NarrativeEvent = {
@@ -132,6 +150,8 @@ export type JourneyTimeline = {
   mapViewport?: MapViewport | null
   destinationHistory: Place[]
   currentScene: number
+  sceneTag?: SceneTag
+  scenePhotoId?: string
   messages: ChatEntry[]
   knownPeople: string[]
   knownEntities: string[]

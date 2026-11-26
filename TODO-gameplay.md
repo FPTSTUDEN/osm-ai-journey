@@ -4,14 +4,14 @@ This is section 4 of the plan. It is kept in its own file while section 3 (theme
 
 Two features make the app feel more like a game:
 
-- **Scene control:** the user steers what the scene shows (outside, inside, night, a terrace) through suggestions instead of getting the nearest photo.
+- **Scene control:** the user steers what the scene shows (outside, inside, night, a terrace) through suggestions instead of getting the nearest photo. Done in this PR (part B).
 - **Walk mode:** the user walks the traveller freely along real streets with WASD or by tapping, with hints on the map for places to step into.
 
 Both work without the chat: actions and scene picks move the story forward on their own (4.0b).
 
 ## 4.0 Rules for both features
 
-- [~] **Nothing depends on the model.** Every feature has a rule-based version built from map data, place facts, the clock, the weather and what the user does. If a model is configured, it adds wording and suggestions on top, but a slow, failed or missing reply never blocks or changes what the user can do. (Do actions and Simple narration work without a model; scene control and walk mode are not built yet.)
+- [~] **Nothing depends on the model.** Every feature has a rule-based version built from map data, place facts, the clock, the weather and what the user does. If a model is configured, it adds wording and suggestions on top, but a slow, failed or missing reply never blocks or changes what the user can do. (Do actions, Simple narration and scene control work without a model; walk mode is not built yet.)
 - [ ] **The user decides, the story follows.** Whatever scene the user picks is sent to the model as context (`[Scene: inside, café, night]`), so the narration matches the photo. The model never overrides a scene the user chose.
 - [x] **Narration setting.** Add "Narration" to Settings with two choices: "AI" (the default when a model is set up) and "Simple" (templates and rules only, even when a model is set up). Help text: "Simple uses map data only. No AI calls, works offline."
 - [ ] **Honesty.** Photos keep the "Illustrative · not a live view" label and their attribution. When a photo is from somewhere else, say so (see 4.1).
@@ -328,7 +328,7 @@ The work is split into two PRs, each with one commit per section so it can be re
 
 1. **PR #16: plan, play without the chat, and scene control.** This PR. It holds the plan and mockups, then:
    - **A, play without the chat** (done in `47e0d50`): the Narration setting, the Do and Say rows, the Do action table, action entries (`role: 'action'`) and how they reach the model.
-   - **B, scene control** (next): the scene tag, broad fetch and request budget, keyword lists and vocabulary, tag chips (panel and photo), cards, the Scene panel and scene label, Describe a scene, Another photo, Not this one, Lock, Scene changes, banners, and the solar times change to `dayPhase`. Finish the no-chat browser test from 4.0b here.
+   - **B, scene control** (done): the scene tag, broad fetch and request budget, keyword lists and vocabulary, tag chips (panel and photo), cards, the Scene panel and scene label, Describe a scene stub, Another photo, Not this one with Undo, Lock, Scene changes, banners, and the solar times change to `dayPhase`. Finishes the no-chat browser test from 4.0b here.
 2. **Walk mode PR, from `main` after #16 merges:**
    - **C, movement:** the street graph, keys and tap-to-walk, the follow camera, the walking traveller and companion, the walked path, position on the journey, and the street scene between places. The Walk button switches from opening the map to starting walk mode.
    - **D, hints:** hint bubbles, edge arrows, the hint card, visits recorded as legs, event narration and pacing, and the screen reader announcements.

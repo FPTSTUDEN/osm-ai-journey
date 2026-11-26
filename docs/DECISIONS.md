@@ -45,3 +45,7 @@ Conversation entries store explicit `user`, `assistant`, or `event` roles with s
 ## Browser-local companion art
 
 Uploaded companion illustrations are stored as image Blobs in IndexedDB and never uploaded. The feature is off by default, uses a dedicated store, and accepts only JPEG, PNG, and WebP files.
+
+## Scene control is rule-based
+
+Scene control never depends on the model. Every scene tag is built from fixed keyword lists, place-type vocabulary, the clock, the weather and what the user does. A model only adds up to two suggestion chips and banner wording when it is set up and replies in time. One broad Commons fetch (50 files, coordinates and categories) serves a whole scene change; chip counts and scoring are worked out locally, with at most two targeted searches after that. The scene tag and photo are journey state saved with checkpoints; hidden photos and the Scene changes preference are device settings.

@@ -13,18 +13,25 @@ import { useLocalPmtiles } from './hooks/useLocalPmtiles'
 import { useJourneyManagement } from './hooks/useJourneyManagement'
 import { useJourney, newJourneyEvent } from './hooks/useJourney'
 import { useChat } from './hooks/useChat'
+import { newEntry } from './storage/messages'
 import { useEntrySpeakers } from './hooks/useEntrySpeakers'
+import { useScene } from './hooks/useScene'
 import { usePlaceHighlight } from './hooks/usePlaceHighlight'
 import { useMapLook } from './hooks/useMapLook'
 import { useMapStyle } from './hooks/useMapStyle'
 import { placeFilterById } from './providers/placeFilters'
-import { availableDoActions, currentPlaceActivity } from './providers/journeyActions'
+import { availableDoActions, currentPlaceActivity, recordJourneyAction } from './providers/journeyActions'
+import { fetchScenePhotos, scorePhoto } from './providers/photos'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from './providers/config'
 import { PERSONA_SPRITES } from './providers/bundledPersonaSprites'
-import type { JourneyLeg, PersonaProfile, Place, PlacePhoto, WalkingRoute } from './types/domain'
+import type { JourneyLeg, PersonaProfile, Place, PlacePhoto, SceneChanges, SceneTag, WalkingRoute } from './types/domain'
 import './styles/app.css'
 import { Icon } from './components/Icon'
 import { SceneArt } from './components/SceneArt'
+import { SceneLabel } from './components/SceneLabel'
+import { ScenePanel } from './components/ScenePanel'
+import { SceneBanner } from './components/SceneBanner'
+import { PhotoChips } from './components/PhotoChips'
 import { transitionIntoScene } from './components/sceneTransition'
 import { ARRIVAL_CARD_MS, ARRIVAL_CARD_WITH_STRIP_MS, type ArrivalCardState } from './components/ArrivalCard'
 import { travelArrivalMs, travelKind } from './components/journeyMotion'
@@ -37,7 +44,7 @@ function App() {
   const composerInputRef = useRef<HTMLTextAreaElement>(null)
   const {
     selectedPlace, setSelectedPlace, personaId, setPersonaId, mapViewport, setMapViewport, messages, setMessages,
-    destinationHistory, setDestinationHistory, currentScene, setCurrentScene, narrativeEvents,
+    destinationHistory, setDestinationHistory, currentScene, setCurrentScene, sceneTag, setSceneTag, scenePhotoId, setScenePhotoId, narrativeEvents,
     setNarrativeEvents, knownPeople, setKnownPeople, knownEntities, setKnownEntities, userFacts,
     setUserFacts, conversationSummary, setConversationSummary, summaryMessageCount,
     setSummaryMessageCount, journeyReady, journeyLoadState, journeyLoadStage, journeyLoadError,
@@ -51,6 +58,7 @@ function App() {
   const { settings, setSettings, connectionState, connectionMessage, checkLlmConnection, changeProvider, companionImageUrl, companionArtError, uploadCompanionArt, removeCompanionArt } = appSettings
   const motionPreference = settings.motionPreference ?? 'auto'
   const motionEnabled = motionPreference === 'on' || (motionPreference === 'auto' && !systemReducedMotion)
+  const sceneChanges = settings.sceneChanges ?? 'ask-me'
   const personaProfiles = settings.personaProfiles ?? [DEFAULT_PERSONA]
   const activePersona = personaProfiles.find((profile) => profile.id === personaId) ?? personaProfiles[0] ?? DEFAULT_PERSONA
   const activePersonaId = personaProfiles.some((profile) => profile.id === personaId) ? personaId : DEFAULT_PERSONA_ID
@@ -71,11 +79,13 @@ function App() {
     if (photo && source) void transitionIntoScene(source, photo.sceneUrl ?? photo.imageUrl, motionEnabled, apply)
     else apply()
   }
-  const scenePhoto = selectedPhoto ?? (photosState === 'ready' ? destinationPhotos[0] ?? null : null)
+  const scenePhoto = selectedPhoto
+    ?? (scenePhotoId ? destinationPhotos.find((photo) => photo.id === scenePhotoId) : null)
+    ?? (photosState === 'ready' ? destinationPhotos[0] ?? null : null)
   const chat = useChat({
     entries: messages,
     setEntries: setMessages,
-    journey: { personaId, destinationHistory, currentScene, knownPeople, knownEntities, userFacts, conversationSummary },
+    journey: { personaId, destinationHistory, currentScene, sceneTag, knownPeople, knownEntities, userFacts, conversationSummary },
     place: selectedPlace,
     placeData,
     selectedPhoto,
@@ -106,6 +116,7 @@ function App() {
   const [arrivalCard, setArrivalCard] = useState<ArrivalCardState | null>(null)
   // The scene label at the top waits while a move is animating and while the chapter card is up.
   const [sceneLabelHeld, setSceneLabelHeld] = useState(false)
+  const [scenePanelOpen, setScenePanelOpen] = useState(false)
   const importInputRef = useRef<HTMLInputElement>(null)
   const arrivalTimer = useRef<number | undefined>(undefined)
 
@@ -259,11 +270,35 @@ function App() {
       if (storyMode && !storyPanels.includes('map')) toggleStoryPanel('map')
       return
     }
+    const sceneByAction: Record<string, SceneTag> = {
+      'step-in': { setting: 'inside' },
+      'step-out': { setting: 'outside' },
+      'look-around': { setting: 'outside' },
+      'sit-down': { setting: 'inside', detail: ['window seat'] },
+    }
+    const tag = sceneByAction[action.type]
+    if (tag) pickScene(tag)
     chat.performAction({ type: action.type, text: action.text, placeId, requestsReply: action.requestsReply })
   }
 
   function sayToCompanion(prompt: string) {
     if (canTalk) chat.send(prompt)
+  }
+
+  function pickScene(tag: SceneTag, photoId?: string) {
+    const label = tag.setting ? `${tag.setting.replace(/-/g, ' ')}` : 'scene'
+    const entry = { ...newEntry('action', `You set the scene to ${label}.`, checkpoint()), actionType: 'look-around' as const, ...(selectedPlace ? { placeId: selectedPlace.id } : {}) }
+    setMessages((current) => recordJourneyAction(current, entry))
+    setSceneTag(tag)
+    if (photoId) setScenePhotoId(photoId)
+  }
+
+  function setSceneChangesPreference(value: SceneChanges) {
+    setSettings((current) => ({ ...current, sceneChanges: value }))
+  }
+
+  function toggleScenePanel() {
+    setScenePanelOpen((open) => !open)
   }
 
   function updateActivePersona(updates: Partial<PersonaProfile>) {
@@ -370,6 +405,11 @@ function App() {
       <section className="workspace">
         {storyOpening && <OpeningScreen query={mapSearch.query} onQueryChange={mapSearch.updateQuery} onSearchLoadedPlaces={mapSearch.openMapForSearch} onOnlineShortcut={mapSearch.searchOnlineShortcut} />}
         <SceneArt photo={scenePhoto} />
+        {storyMode && selectedPlace && scenePhoto && !scenePanelOpen && (
+          <div className="photo-chips-wrap" style={{ position: 'fixed', zIndex: 14, top: 92, left: 24, pointerEvents: 'none' }}>
+            <PhotoChips sceneTag={sceneTag} setSceneTag={setSceneTag} setScenePhotoId={setScenePhotoId} selectedPlace={selectedPlace} photos={destinationPhotos} scenePhotoId={scenePhotoId} />
+          </div>
+        )}
         {storyMode && selectedPlace && !sceneLabelHeld && <div className="scene-label" key={`${currentScene}:${selectedPlace.id}`} aria-hidden="true"><span>Scene {String(currentScene).padStart(2, '0')}</span>{selectedPlace.name}</div>}
         {storyMode && storyPanels.includes('map') && !scenePhoto && <p className="stage-hint" aria-hidden="true">{selectedPlace ? (photosState === 'loading' ? `Looking for a photo of ${selectedPlace.name}…` : `No nearby photo of ${selectedPlace.name}. The scene stays ambient.`) : 'Pick a place on the map to set the scene.'}</p>}
         <StoryPanels
@@ -441,9 +481,41 @@ function App() {
           onSayAction={sayToCompanion}
           narrationMode={narrationMode}
           canTalk={canTalk}
+          sceneTag={sceneTag}
+          scenePhotoId={scenePhotoId}
+          sceneLocked={false}
+          scenePanelOpen={scenePanelOpen}
+          onToggleScenePanel={toggleScenePanel}
         />
       </section>
 
+      {selectedPlace && (
+        <SceneBanner
+          message="Step inside?"
+          primaryLabel="Show inside"
+          secondaryLabel="Stay here"
+          onPrimary={() => pickScene({ setting: 'inside' }, scenePhoto?.id ?? undefined)}
+          onSecondary={() => {}}
+          visible={sceneChanges === 'ask-me' && !scenePanelOpen}
+          onDismiss={() => {}}
+        />
+      )}
+      {scenePanelOpen && selectedPlace && (
+        <ScenePanel
+          open={scenePanelOpen}
+          onClose={toggleScenePanel}
+          sceneNumber={currentScene}
+          sceneTag={sceneTag}
+          scenePhotoId={scenePhotoId}
+          setSceneTag={setSceneTag}
+          setScenePhotoId={setScenePhotoId}
+          selectedPlace={selectedPlace}
+          photos={destinationPhotos}
+          sceneChanges={sceneChanges}
+          onSceneChangesChange={setSceneChangesPreference}
+          onPickPhoto={(photo) => pickScene({}, photo.id)}
+        />
+      )}
       <JourneySettingsPanel
         open={showSettings}
         onClose={() => setShowSettings(false)}

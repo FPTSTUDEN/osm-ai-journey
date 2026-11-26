@@ -8,7 +8,8 @@ import { Icon } from './Icon'
 import type { SpeakerResolver } from '../hooks/useEntrySpeakers'
 import { placeFilterById } from '../providers/placeFilters'
 import type { DoAction } from '../providers/journeyActions'
-import type { NarrationMode } from '../types/domain'
+import type { NarrationMode, SceneTag } from '../types/domain'
+import { SceneLabel } from './SceneLabel'
 
 type DialogueBoxProps = {
   entries: ChatEntry[]
@@ -44,6 +45,11 @@ type DialogueBoxProps = {
   onSayAction: (prompt: string) => void
   narrationMode: NarrationMode
   canTalk: boolean
+  sceneTag: SceneTag | undefined
+  scenePhotoId: string | undefined
+  sceneLocked: boolean
+  scenePanelOpen: boolean
+  onToggleScenePanel: () => void
 }
 
 type SkippedContent = { id: string; label: string; text: string; type: 'dialogue' | 'narration' | 'scene' | 'event' | 'action' }
@@ -108,6 +114,11 @@ export function DialogueBox({
   onSayAction,
   narrationMode,
   canTalk,
+  sceneTag,
+  scenePhotoId,
+  sceneLocked,
+  scenePanelOpen,
+  onToggleScenePanel,
 }: DialogueBoxProps) {
   const [expanded, setExpanded] = useState(false)
   const [showConversationManager, setShowConversationManager] = useState(false)
@@ -209,7 +220,7 @@ export function DialogueBox({
           {activeEntry?.role !== 'event' && activeEntry?.role !== 'action' && <>{activeSpeaker && <i className="persona-color-dot" style={{ backgroundColor: activeSpeaker.color }} aria-hidden="true" />}<strong>{activeEntry?.role === 'user' ? 'You' : activeSpeaker?.name}</strong><span className={activeEntry?.role === 'user' ? 'listener-tag' : 'companion-tag'}>{activeEntry?.role === 'user' ? 'LISTENER' : 'COMPANION'}</span></>}
         </div>
         <div className="dialogue-heading-actions">
-          <span className="scene-tag">Scene {String(sceneNumber).padStart(2, '0')}</span>
+          <SceneLabel sceneNumber={sceneNumber} sceneTag={sceneTag} scenePhotoId={scenePhotoId} locked={sceneLocked} panelOpen={scenePanelOpen} onToggle={onToggleScenePanel} />
           {branches.length > 0 && <select className="branch-select" aria-label="Switch timeline" value="" onChange={(event) => onSwitchBranch(event.target.value)}>
             <option value="">Alternate timelines ({branches.length})</option>
             {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.label}</option>)}

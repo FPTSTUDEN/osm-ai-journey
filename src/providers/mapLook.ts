@@ -61,3 +61,41 @@ export function dayPhase(hour: number): DayPhase {
   if (hour >= 17 && hour < 20) return 'dusk'
   return 'night'
 }
+
+/** NOAA solar approximation: sunrise/sunset (local minutes from midnight) for a date and coordinates. */
+function solarTimes(date: Date, coordinates: [number, number]): { sunrise: number; sunset: number } | null {
+  const [longitude, latitude] = coordinates
+  const dayOfYear = Math.floor((date.getTime() - new Date(date.getFullYear(), 0, 0).getTime()) / 86400000)
+  const hourAngle = 0.01720279239 * (dayOfYear - 1 + (12 - longitude / 15) / 24)
+  const meanAnomaly = 0.0334236 * Math.sin(hourAngle - 0.048869)
+  const eclipticLongitude = hourAngle + 0.0334236 * Math.sin(hourAngle - 0.048869) + 0.0034907 * Math.sin(2 * hourAngle - 0.057625)
+  const declination = Math.asin(0.39779 * Math.sin(eclipticLongitude - 0.0034907 * Math.sin(2 * hourAngle - 0.057625)))
+  const equationOfTime = 0.00286 - 0.04849 * Math.cos(hourAngle) - 0.003839 * Math.sin(hourAngle) - 0.002042 * Math.cos(2 * hourAngle) - 0.000823 * Math.sin(2 * hourAngle)
+  const solarNoon = 720 - 4 * longitude - equationOfTime * 229.18
+  const hourAngleSunrise = Math.acos(-Math.tan((latitude * Math.PI) / 180) * Math.tan(declination)) * (180 / Math.PI)
+  const isPolar = Number.isNaN(hourAngleSunrise)
+  if (isPolar) return null
+  const sunrise = solarNoon - hourAngleSunrise * 4
+  const sunset = solarNoon + hourAngleSunrise * 4
+  return { sunrise, sunset }
+}
+
+/**
+ * Day phase from the local date and coordinates, using sunrise/sunset. Dawn starts 30 minutes before
+ * sunrise and ends 1 hour after; dusk starts 1 hour before sunset and ends 30 minutes after. Polar day
+ * and night fall back to fixed hours.
+ */
+export function dayPhaseFor(date: Date, coordinates: [number, number]): DayPhase {
+  const [longitude] = coordinates
+  const times = solarTimes(date, coordinates)
+  if (!times) return dayPhase(date.getHours())
+  const minutes = date.getHours() * 60 + date.getMinutes()
+  const dawnStart = times.sunrise - 30
+  const dawnEnd = times.sunrise + 60
+  const duskStart = times.sunset - 60
+  const duskEnd = times.sunset + 30
+  if (minutes >= dawnStart && minutes < dawnEnd) return 'dawn'
+  if (minutes >= dawnEnd && minutes < duskStart) return 'day'
+  if (minutes >= duskStart && minutes < duskEnd) return 'dusk'
+  return 'night'
+}
