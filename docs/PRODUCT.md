@@ -6,7 +6,14 @@ Story actions such as looking around, stepping into a place, and sitting are det
 
 ## Scene control
 
-The traveller steers what the scene shows through the scene label and tag chips instead of getting the nearest photo. A scene tag combines setting, subject, time, weather, season and detail from fixed lists, built from the highest-priority source that applies: the user's pick, a Do action, keywords typed in the chat, the model's tag, place facts, then the nearest photo as fallback. Tag chips refine the scene and only appear when at least one usable photo matches, with counts worked out locally from one broad Commons fetch per scene change. The Scene panel opens from the scene label and shows suggestion cards, a Describe a scene field, Another photo / Not this one (with Undo), Lock scene, and the Scene changes choice (Automatic, Ask me — the default — or Only when I choose). The scene tag and photo are saved with checkpoints so rewinding restores the scene. Sunrise and sunset are worked out from the date and coordinates with a solar formula, so time chips and the map's day phase always agree.
+The traveller steers what the scene shows instead of getting the nearest photo.
+
+- **Scene label.** The dialogue heading shows the scene, for example "Scene 02 · Inside · Night", with a lock icon when locked. It opens the Scene panel.
+- **Chips on the photo.** Up to four chips above the dialogue box (such as Night, Inside, Terrace, Coffee) switch straight to their best photo. Only chips with matching photos appear.
+- **Scene panel.** Shows the current photo, chips to refine with photo counts, up to four suggestion cards that each already have a photo, "Describe a scene" (a keyword search in a chosen area: Here, Nearby or Wider area), Another photo, Not this one (with Undo) and Lock.
+- **Scene changes.** Ask me (the default) shows a suggestion over the photo, such as "Show terrace?" after "let's sit on the terrace", or "Sunset in 20 min". Automatic changes the scene straight away. Only when I choose leaves it to the traveller's picks and actions. Suggestions close after 12 seconds or on the next action, pick or message, and appear at most every two minutes.
+- **Actions.** Step in, Look around and Sit down change the scene too; if no fitting photo exists nearby, the photo stays and a short notice says so.
+- **Story.** Each scene pick adds a line to the story ("The scene: terrace at Café Marlette.") and is saved with checkpoints, so rewinding restores it. Choosing a sunset photo at noon changes only the photo ("Sunset look"), not the story clock.
 
 ## Offline map zones
 
