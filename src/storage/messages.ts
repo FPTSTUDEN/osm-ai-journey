@@ -54,7 +54,7 @@ function normalizeEntry(entry: ChatEntry): ChatEntry {
 }
 
 function isActionType(value: unknown): value is NonNullable<ChatEntry['actionType']> {
-  return value === 'step-in' || value === 'step-out' || value === 'look-around' || value === 'sit-down' || value === 'stand-up' || value === 'walk'
+  return value === 'step-in' || value === 'step-out' || value === 'look-around' || value === 'sit-down' || value === 'stand-up' || value === 'walk' || value === 'set-scene'
 }
 
 /**

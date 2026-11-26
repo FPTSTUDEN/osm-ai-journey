@@ -1,6 +1,6 @@
 import { readCachedValue, writeCachedValue } from '../storage/geocoderCache'
-import type { Place, PlacePhoto, SceneTag, SceneTime } from '../types/domain'
-import { SCENE_KEYWORDS } from './sceneTags'
+import type { Place, PlacePhoto } from '../types/domain'
+import { matchesPhrase } from './sceneTags'
 
 type WikimediaMetadata = {
   ImageDescription?: { value?: string }
@@ -21,6 +21,7 @@ type WikimediaPage = {
     extmetadata?: WikimediaMetadata
   }>
   coordinates?: Array<{ lat: number; lon: number }>
+  categories?: Array<{ title?: string }>
 }
 
 type WikimediaResponse = {
@@ -31,15 +32,11 @@ const CACHE_TTL = 7 * 24 * 60 * 60 * 1000
 const SCENE_FETCH_LIMIT = 50
 const SCENE_FETCH_RADIUS = 1000
 const MIN_PHOTO_WIDTH = 800
-const MAP_TITLE_WORDS = ['map', 'plan', 'diagram']
+const MAP_TITLE_WORDS = ['map', 'plan', 'diagram', 'floor plan', 'chart']
+const SEARCH_LIMIT = 12
 
 function cacheKey(place: Place) {
-  return `photos:v3:${place.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim()}:${place.coordinates.map((coordinate) => coordinate.toFixed(3)).join(':')}`
-}
-
-function sceneCacheKey(place: Place, tag: SceneTag) {
-  const tagKey = JSON.stringify(tag)
-  return `scene:v1:${cacheKey(place)}:${encodeURIComponent(tagKey)}`
+  return `photos:v4:${place.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim()}:${place.coordinates.map((coordinate) => coordinate.toFixed(3)).join(':')}`
 }
 
 function cleanHtml(value?: string) {
@@ -86,6 +83,7 @@ export function parseWikimediaPhotos(payload: WikimediaResponse, place: Place): 
     }
 
     const sceneUrl = info.thumburl
+    const categories = (page.categories ?? []).map((category) => category.title?.replace(/^Category:/, '').trim()).filter((title): title is string => Boolean(title))
     return [{
       id: String(page.pageid),
       title: page.title.replace(/^File:/, ''),
@@ -102,6 +100,7 @@ export function parseWikimediaPhotos(payload: WikimediaResponse, place: Place): 
       source: 'wikimedia-commons',
       distanceMeters,
       photoCoordinates,
+      ...(categories.length ? { categories } : {}),
     }]
   })
 
@@ -133,7 +132,9 @@ export async function fetchPlacePhotos(place: Place, force = false): Promise<{ p
     prop: 'imageinfo|coordinates|categories',
     iiprop: 'url|extmetadata|mime',
     iiurlwidth: '1600',
-    cllimit: '50',
+    // cllimit counts categories across the whole batch, not per file; hidden maintenance categories are skipped.
+    cllimit: 'max',
+    clshow: '!hidden',
     format: 'json',
     origin: '*',
   })
@@ -145,12 +146,11 @@ export async function fetchPlacePhotos(place: Place, force = false): Promise<{ p
   return { photos, cached: false }
 }
 
-/** A photo is usable for the scene when it is an image of a usable size and not a map or diagram. */
+/** A photo is usable for the scene when it is a JPEG, PNG or WebP and not a map, plan or diagram (whole words only). */
 export function isUsablePhoto(photo: PlacePhoto): boolean {
-  const mime = (photo.imageUrl.match(/\.(jpg|jpeg|png|webp)(\?|$)/i) ?? []).length > 0
-  if (!mime) return false
-  const title = (photo.title + ' ' + (photo.description ?? '')).toLocaleLowerCase()
-  return !MAP_TITLE_WORDS.some((word) => title.includes(word))
+  if (!/\.(jpe?g|png|webp)(\?|$)/i.test(photo.imageUrl)) return false
+  const text = `${photo.title} ${photo.description ?? ''}`
+  return !MAP_TITLE_WORDS.some((word) => matchesPhrase(text, word))
 }
 
 function photoWidthFromUrl(url: string): number | undefined {
@@ -158,72 +158,56 @@ function photoWidthFromUrl(url: string): number | undefined {
   return match ? Number(match[1]) : undefined
 }
 
-/** Drop files under 800 px wide when the width can be read from the thumbnail URL. */
+/**
+ * Drop files under 800 px wide when the width can be read from the scene image URL. Commons returns a 1600 px
+ * rendition, or the original when it is smaller; the 640 px thumbnail says nothing about the file's size.
+ */
 export function filterUsablePhotos(photos: PlacePhoto[]): PlacePhoto[] {
   return photos.filter((photo) => {
     if (!isUsablePhoto(photo)) return false
-    const width = photoWidthFromUrl(photo.thumbnailUrl) ?? photoWidthFromUrl(photo.imageUrl)
+    const width = photoWidthFromUrl(photo.sceneUrl ?? photo.imageUrl)
     return width === undefined || width >= MIN_PHOTO_WIDTH
   })
 }
 
-function countKeywordMatches(text: string, keywords: string[]): number {
-  const lowered = text.toLocaleLowerCase()
-  return keywords.filter((keyword) => lowered.includes(keyword.toLocaleLowerCase())).length
+export type SceneSearchScope = 'here' | 'nearby' | 'area'
+
+export const SCENE_SEARCH_RADIUS: Record<SceneSearchScope, number> = { here: 500, nearby: 2000, area: 15000 }
+
+/** The Commons search text for words near a place, e.g. "cafe interior nearcoord:500m,48.85,2.35". */
+export function sceneSearchQuery(words: string, place: Place, scope: SceneSearchScope): string {
+  const [longitude, latitude] = place.coordinates
+  const radius = SCENE_SEARCH_RADIUS[scope]
+  const distance = radius >= 1000 ? `${radius / 1000}km` : `${radius}m`
+  return `${words.trim()} nearcoord:${distance},${latitude.toFixed(5)},${longitude.toFixed(5)}`
 }
 
-/** Score a photo for a scene tag: keyword matches in title/description, plus capture time for time tags. */
-export function scorePhoto(photo: PlacePhoto, tag: SceneTag): number {
-  const text = (photo.title + ' ' + (photo.description ?? '')).toLocaleLowerCase()
-  let score = 0
-  if (tag.setting) score += countKeywordMatches(text, SCENE_KEYWORDS[tag.setting] ?? []) * 3
-  if (tag.subject) score += countKeywordMatches(text, [tag.subject]) * 3
-  if (tag.time) score += countKeywordMatches(text, SCENE_KEYWORDS[tag.time] ?? []) * 2
-  if (tag.weather) score += countKeywordMatches(text, SCENE_KEYWORDS[tag.weather] ?? []) * 2
-  if (tag.season) score += countKeywordMatches(text, SCENE_KEYWORDS[tag.season] ?? []) * 2
-  for (const detail of tag.detail ?? []) score += countKeywordMatches(text, SCENE_KEYWORDS[detail] ?? []) * 2
-  if (tag.time === 'night') {
-    const hour = captureHour(photo)
-    if (hour !== undefined && (hour >= 20 || hour < 5)) score += 5
-    else if (hour !== undefined) score -= 3
-  }
-  return score
-}
-
-function captureHour(photo: PlacePhoto): number | undefined {
-  const value = photo.publishedAt
-  if (!value) return undefined
-  const match = value.match(/(\d{2}):(\d{2}):(\d{2})/)
-  if (!match) return undefined
-  return Number(match[1])
-}
-
-/** Check whether a photo's capture time fits a time tag (night = local 20:00–05:00). */
-export function photoMatchesTime(photo: PlacePhoto, time: SceneTime): boolean {
-  const hour = captureHour(photo)
-  if (hour === undefined) return true
-  if (time === 'night') return hour >= 20 || hour < 5
-  if (time === 'sunrise') return hour >= 5 && hour < 7
-  if (time === 'sunset') return hour >= 18 && hour < 21
-  if (time === 'dawn') return hour >= 4 && hour < 7
-  if (time === 'dusk') return hour >= 17 && hour < 20
-  if (time === 'day') return hour >= 7 && hour < 17
-  return true
-}
-
-/** Fetch and score photos for a scene tag, returning the best matches first. Results are cached per place and tag. */
-export async function fetchScenePhotos(place: Place, tag: SceneTag, force = false): Promise<{ photos: PlacePhoto[]; cached: boolean }> {
-  const key = sceneCacheKey(place, tag)
-  if (!force) {
-    const cached = await readCachedValue<PlacePhoto[]>(key)
-    if (cached) return { photos: cached, cached: true }
-  }
-
-  const { photos } = await fetchPlacePhotos(place, force)
-  const usable = filterUsablePhotos(photos)
-  const scored = usable.map((photo) => ({ photo, score: scorePhoto(photo, tag) })).filter((item) => item.score > 0)
-  scored.sort((a, b) => b.score - a.score || (a.photo.distanceMeters ?? 0) - (b.photo.distanceMeters ?? 0))
-  const result = scored.map((item) => item.photo)
-  await writeCachedValue(key, result, Date.now() + CACHE_TTL)
-  return { photos: result, cached: false }
+/**
+ * One targeted Commons keyword search near a place, used by "Describe a scene" and when the chips leave fewer than
+ * three photos. Results are cached per place, words and scope, like the broad photo fetch.
+ */
+export async function searchScenePhotos(place: Place, words: string, scope: SceneSearchScope): Promise<{ photos: PlacePhoto[]; cached: boolean }> {
+  const query = sceneSearchQuery(words, place, scope)
+  const key = `scene-search:v1:${cacheKey(place)}:${scope}:${encodeURIComponent(words.trim().toLocaleLowerCase())}`
+  const cached = await readCachedValue<PlacePhoto[]>(key)
+  if (cached) return { photos: cached, cached: true }
+  const params = new URLSearchParams({
+    action: 'query',
+    generator: 'search',
+    gsrsearch: query,
+    gsrnamespace: '6',
+    gsrlimit: String(SEARCH_LIMIT),
+    prop: 'imageinfo|coordinates|categories',
+    iiprop: 'url|extmetadata|mime',
+    iiurlwidth: '1600',
+    cllimit: 'max',
+    clshow: '!hidden',
+    format: 'json',
+    origin: '*',
+  })
+  const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params}`)
+  if (!response.ok) throw new Error(`Wikimedia Commons returned HTTP ${response.status}`)
+  const photos = filterUsablePhotos(parseWikimediaPhotos(await response.json() as WikimediaResponse, place))
+  await writeCachedValue(key, photos, Date.now() + CACHE_TTL)
+  return { photos, cached: false }
 }

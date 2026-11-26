@@ -62,40 +62,55 @@ export function dayPhase(hour: number): DayPhase {
   return 'night'
 }
 
-/** NOAA solar approximation: sunrise/sunset (local minutes from midnight) for a date and coordinates. */
-function solarTimes(date: Date, coordinates: [number, number]): { sunrise: number; sunset: number } | null {
+/**
+ * Sunrise and sunset for a date and place, in minutes after midnight UTC (NOAA approximation, no network).
+ * Returns null during polar day or night. Values can fall outside 0–1440; callers compare them on a 24-hour circle.
+ */
+export function solarTimes(date: Date, coordinates: [number, number]): { sunrise: number; sunset: number } | null {
   const [longitude, latitude] = coordinates
-  const dayOfYear = Math.floor((date.getTime() - new Date(date.getFullYear(), 0, 0).getTime()) / 86400000)
-  const hourAngle = 0.01720279239 * (dayOfYear - 1 + (12 - longitude / 15) / 24)
-  const meanAnomaly = 0.0334236 * Math.sin(hourAngle - 0.048869)
-  const eclipticLongitude = hourAngle + 0.0334236 * Math.sin(hourAngle - 0.048869) + 0.0034907 * Math.sin(2 * hourAngle - 0.057625)
-  const declination = Math.asin(0.39779 * Math.sin(eclipticLongitude - 0.0034907 * Math.sin(2 * hourAngle - 0.057625)))
-  const equationOfTime = 0.00286 - 0.04849 * Math.cos(hourAngle) - 0.003839 * Math.sin(hourAngle) - 0.002042 * Math.cos(2 * hourAngle) - 0.000823 * Math.sin(2 * hourAngle)
-  const solarNoon = 720 - 4 * longitude - equationOfTime * 229.18
-  const hourAngleSunrise = Math.acos(-Math.tan((latitude * Math.PI) / 180) * Math.tan(declination)) * (180 / Math.PI)
-  const isPolar = Number.isNaN(hourAngleSunrise)
-  if (isPolar) return null
-  const sunrise = solarNoon - hourAngleSunrise * 4
-  const sunset = solarNoon + hourAngleSunrise * 4
-  return { sunrise, sunset }
+  const startOfYear = Date.UTC(date.getUTCFullYear(), 0, 0)
+  const dayOfYear = Math.floor((date.getTime() - startOfYear) / 86_400_000)
+  const gamma = (2 * Math.PI / 365) * (dayOfYear - 1 + (date.getUTCHours() - 12) / 24)
+  const equationOfTime = 229.18 * (0.000075 + 0.001868 * Math.cos(gamma) - 0.032077 * Math.sin(gamma) - 0.014615 * Math.cos(2 * gamma) - 0.040849 * Math.sin(2 * gamma))
+  const declination = 0.006918 - 0.399912 * Math.cos(gamma) + 0.070257 * Math.sin(gamma) - 0.006758 * Math.cos(2 * gamma) + 0.000907 * Math.sin(2 * gamma) - 0.002697 * Math.cos(3 * gamma) + 0.00148 * Math.sin(3 * gamma)
+  const latitudeRad = latitude * Math.PI / 180
+  const cosHourAngle = Math.cos(90.833 * Math.PI / 180) / (Math.cos(latitudeRad) * Math.cos(declination)) - Math.tan(latitudeRad) * Math.tan(declination)
+  if (cosHourAngle < -1 || cosHourAngle > 1) return null
+  const hourAngle = Math.acos(cosHourAngle) * 180 / Math.PI
+  const solarNoon = 720 - 4 * longitude - equationOfTime
+  return { sunrise: solarNoon - 4 * hourAngle, sunset: solarNoon + 4 * hourAngle }
+}
+
+/** Minutes from `from` forward to `to` on a 24-hour circle (0 to 1439). */
+function minutesUntil(from: number, to: number) {
+  return (((to - from) % 1440) + 1440) % 1440
+}
+
+function utcMinutes(date: Date) {
+  return date.getUTCHours() * 60 + date.getUTCMinutes() + date.getUTCSeconds() / 60
+}
+
+/** Minutes until sunset at the place, or null in polar day or night. */
+export function minutesToSunset(date: Date, coordinates: [number, number]): number | null {
+  const times = solarTimes(date, coordinates)
+  return times ? minutesUntil(utcMinutes(date), times.sunset) : null
 }
 
 /**
- * Day phase from the local date and coordinates, using sunrise/sunset. Dawn starts 30 minutes before
- * sunrise and ends 1 hour after; dusk starts 1 hour before sunset and ends 30 minutes after. Polar day
- * and night fall back to fixed hours.
+ * Day phase at a place from its sunrise and sunset. Dawn runs from 30 minutes before sunrise to 1 hour after; dusk
+ * from 1 hour before sunset to 30 minutes after. The comparison is in UTC, so it is right for any device time zone.
+ * Polar day and night fall back to the fixed hours of the device clock.
  */
 export function dayPhaseFor(date: Date, coordinates: [number, number]): DayPhase {
-  const [longitude] = coordinates
   const times = solarTimes(date, coordinates)
   if (!times) return dayPhase(date.getHours())
-  const minutes = date.getHours() * 60 + date.getMinutes()
-  const dawnStart = times.sunrise - 30
-  const dawnEnd = times.sunrise + 60
-  const duskStart = times.sunset - 60
-  const duskEnd = times.sunset + 30
-  if (minutes >= dawnStart && minutes < dawnEnd) return 'dawn'
-  if (minutes >= dawnEnd && minutes < duskStart) return 'day'
-  if (minutes >= duskStart && minutes < duskEnd) return 'dusk'
+  const now = utcMinutes(date)
+  const sinceDawn = minutesUntil(times.sunrise - 30, now)
+  const dawnLength = 90
+  const dayLength = minutesUntil(times.sunrise + 60, times.sunset - 60)
+  const duskLength = 90
+  if (sinceDawn < dawnLength) return 'dawn'
+  if (sinceDawn < dawnLength + dayLength) return 'day'
+  if (sinceDawn < dawnLength + dayLength + duskLength) return 'dusk'
   return 'night'
 }

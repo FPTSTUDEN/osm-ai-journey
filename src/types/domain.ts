@@ -50,12 +50,15 @@ export type PlacePhoto = {
   source: 'wikimedia-commons'
   distanceMeters?: number
   photoCoordinates?: Coordinates
+  /** Commons categories without the "Category:" prefix, used for scene chips. */
+  categories?: string[]
 }
 
 export type StoryPresentationMode = 'novel' | 'visual-novel' | 'chat'
 export type MotionPreference = 'on' | 'auto' | 'off'
 export type NarrationMode = 'ai' | 'simple'
-export type JourneyActionType = 'step-in' | 'step-out' | 'look-around' | 'sit-down' | 'stand-up' | 'walk'
+/** `set-scene` records a scene the user picked (a card, a chip on the photo or a search result). It asks for no reply. */
+export type JourneyActionType = 'step-in' | 'step-out' | 'look-around' | 'sit-down' | 'stand-up' | 'walk' | 'set-scene'
 
 export type SceneSetting = string
 export type SceneTime = 'dawn' | 'sunrise' | 'day' | 'sunset' | 'dusk' | 'night'
@@ -69,6 +72,12 @@ export type SceneTag = {
   weather?: SceneWeather
   season?: SceneSeason
   detail?: string[]
+  /** Values the user or an action asked for. Photos must show these; the other values are preferences. */
+  pinned?: string[]
+  /** The place this scene belongs to; a new place starts a new scene, a restored one keeps it. */
+  placeId?: string
+  /** Free words from "Describe a scene" that matched no list word; shown as "Custom: …". */
+  custom?: string
 }
 
 export type SceneChanges = 'automatic' | 'ask-me' | 'only-when-i-choose'

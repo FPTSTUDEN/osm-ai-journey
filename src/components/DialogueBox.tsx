@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { ChatEntry, JourneyConversation, StoryBranch, StoryPresentationMode, StoryProgress } from '../types/domain'
 import { latestStoryStop, storyStopIndex, storyStops } from '../providers/storyFormat'
@@ -8,7 +8,7 @@ import { Icon } from './Icon'
 import type { SpeakerResolver } from '../hooks/useEntrySpeakers'
 import { placeFilterById } from '../providers/placeFilters'
 import type { DoAction } from '../providers/journeyActions'
-import type { NarrationMode, SceneTag } from '../types/domain'
+import type { NarrationMode } from '../types/domain'
 import { SceneLabel } from './SceneLabel'
 
 type DialogueBoxProps = {
@@ -45,9 +45,11 @@ type DialogueBoxProps = {
   onSayAction: (prompt: string) => void
   narrationMode: NarrationMode
   canTalk: boolean
-  sceneTag: SceneTag | undefined
-  scenePhotoId: string | undefined
+  /** Scene summary for the scene label, e.g. "Outside · Night". */
+  sceneLabelText: string
   sceneLocked: boolean
+  /** Tag chips shown along the photo, just above the dialogue box. */
+  sceneChips?: ReactNode
   scenePanelOpen: boolean
   onToggleScenePanel: () => void
 }
@@ -114,9 +116,9 @@ export function DialogueBox({
   onSayAction,
   narrationMode,
   canTalk,
-  sceneTag,
-  scenePhotoId,
+  sceneLabelText,
   sceneLocked,
+  sceneChips,
   scenePanelOpen,
   onToggleScenePanel,
 }: DialogueBoxProps) {
@@ -215,12 +217,13 @@ export function DialogueBox({
 
   return (
     <section className="journey-panel dialogue-panel">
+      {sceneChips && <div className="dialogue-scene-chips">{sceneChips}</div>}
       <header className="dialogue-heading">
         <div className="dialogue-nameplate">
           {activeEntry?.role !== 'event' && activeEntry?.role !== 'action' && <>{activeSpeaker && <i className="persona-color-dot" style={{ backgroundColor: activeSpeaker.color }} aria-hidden="true" />}<strong>{activeEntry?.role === 'user' ? 'You' : activeSpeaker?.name}</strong><span className={activeEntry?.role === 'user' ? 'listener-tag' : 'companion-tag'}>{activeEntry?.role === 'user' ? 'LISTENER' : 'COMPANION'}</span></>}
         </div>
         <div className="dialogue-heading-actions">
-          <SceneLabel sceneNumber={sceneNumber} sceneTag={sceneTag} scenePhotoId={scenePhotoId} locked={sceneLocked} panelOpen={scenePanelOpen} onToggle={onToggleScenePanel} />
+          <SceneLabel sceneNumber={sceneNumber} label={sceneLabelText} locked={sceneLocked} panelOpen={scenePanelOpen} onToggle={onToggleScenePanel} />
           {branches.length > 0 && <select className="branch-select" aria-label="Switch timeline" value="" onChange={(event) => onSwitchBranch(event.target.value)}>
             <option value="">Alternate timelines ({branches.length})</option>
             {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.label}</option>)}

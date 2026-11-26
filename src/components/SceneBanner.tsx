@@ -1,36 +1,32 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { Icon } from './Icon'
+import type { SceneBannerState } from '../hooks/useScene'
 
 type SceneBannerProps = {
-  message: string
-  primaryLabel: string
-  secondaryLabel: string
-  onPrimary: () => void
-  onSecondary: () => void
-  visible: boolean
+  banner: SceneBannerState | null
+  /** True while the Scene panel is open or a line is typing out: the banner waits and its timer does not run. */
+  held: boolean
+  onAccept: () => void
   onDismiss: () => void
 }
 
-export function SceneBanner({ message, primaryLabel, secondaryLabel, onPrimary, onSecondary, visible, onDismiss }: SceneBannerProps) {
-  const [dismissTimer, setDismissTimer] = useState<number | null>(null)
-
+/** One scene suggestion at a time. It closes after 12 s, on the next action, scene pick or message, or with Stay. */
+export function SceneBanner({ banner, held, onAccept, onDismiss }: SceneBannerProps) {
+  const visible = Boolean(banner) && !held
   useEffect(() => {
     if (!visible) return
     const timer = window.setTimeout(onDismiss, 12_000)
-    setDismissTimer(timer)
     return () => window.clearTimeout(timer)
-  }, [visible, onDismiss])
-
-  if (!visible) return null
+  }, [banner?.id, onDismiss, visible])
 
   return (
-    <div className="scene-banner" role="status" aria-live="polite" aria-atomic="true">
-      <p className="scene-banner-message">{message}</p>
-      <div className="scene-banner-actions">
-        <button type="button" className="scene-banner-button scene-banner-button-primary" onClick={() => { onPrimary(); onDismiss() }}>{primaryLabel}</button>
-        <button type="button" className="scene-banner-button scene-banner-button-secondary" onClick={() => { onSecondary(); onDismiss() }}>{secondaryLabel}</button>
-        <button type="button" className="scene-banner-button scene-banner-button-dismiss" onClick={onDismiss} aria-label="Dismiss"><Icon name="stop" size={14} aria-hidden="true" /></button>
-      </div>
+    <div className="scene-banner-region" aria-live="polite" aria-atomic="true">
+      {visible && banner && <div className="scene-banner">
+        <Icon name={banner.icon} size={16} className="scene-banner-icon" />
+        <span className="scene-banner-message">{banner.message}</span>
+        <button type="button" className="scene-banner-accept" onClick={onAccept}>{banner.acceptLabel}</button>
+        <button type="button" className="scene-banner-stay" onClick={onDismiss}>Stay</button>
+      </div>}
     </div>
   )
 }

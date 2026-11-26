@@ -1,8 +1,9 @@
 import type { ChatMessage } from './llm'
+import { sceneContextLine } from './sceneTags'
 import type { PlaceContext } from './enrichment'
 import { STARTER_MESSAGE } from '../storage/messages'
 import { SUGGESTIBLE_HIGHLIGHTS } from './storyFormat'
-import type { ChatEntry, JourneyState, Place, PlacePhoto, UserSettings } from '../types/domain'
+import type { ChatEntry, JourneyState, Place, PlacePhoto, SceneTag, UserSettings } from '../types/domain'
 
 /** With a summary available, only this many recent entries are sent verbatim. */
 export const RECENT_ENTRY_WINDOW = 12
@@ -11,7 +12,7 @@ const CONTEXT_SUMMARY_LIMIT = 1200
 type ContextInput = {
   settings: UserSettings
   selectedPlace: Place | null
-  journey: Pick<JourneyState, 'personaId' | 'destinationHistory' | 'currentScene' | 'knownPeople' | 'knownEntities' | 'userFacts' | 'conversationSummary'>
+  journey: Pick<JourneyState, 'personaId' | 'destinationHistory' | 'currentScene' | 'knownPeople' | 'knownEntities' | 'userFacts' | 'conversationSummary'> & { sceneTag?: SceneTag }
   messages: ChatEntry[]
   userMessage: string
   liveWeather?: string
@@ -34,6 +35,8 @@ export function buildJourneyContext(input: ContextInput): ChatMessage[] {
     'Return each response as one JSON object with a "blocks" array and no markdown. Preserve content order. Blocks use type "narration" or "scene" with a "text" string, or type "dialogue" with a "speaker" and "text" string. Use narration for descriptive prose, dialogue for spoken words, and scene only for an explicit scene transition. Keep all response wording inside block text.',
     `If the traveler asks for, or would clearly be helped by, a kind of nearby place, you may add a top-level "highlight" field with one of: ${SUGGESTIBLE_HIGHLIGHTS.join(', ')}. The app then highlights real places of that kind from map data. Do not name specific nearby businesses or give addresses you were not given.`,
     `Current scene: ${journey.currentScene}. Current destination: ${location}.`,
+    // The scene the user chose (or an action set). Narration should match it and never override it.
+    ...(sceneContextLine(journey.sceneTag) ? [`${sceneContextLine(journey.sceneTag)} The traveller chose this scene; describe it and do not change it.`] : []),
     `Visited destinations: ${journey.destinationHistory.map((place) => place.name).join(', ') || 'none'}.`,
     `User-created memory — known people: ${journey.knownPeople.join(', ') || 'none'}. Known entities: ${journey.knownEntities.join(', ') || 'none'}. User-created facts: ${journey.userFacts.join('; ') || 'none'}. Do not present user-created memory as source-backed fact.`,
     journey.conversationSummary ? `Summary of earlier conversation: ${journey.conversationSummary}` : '',

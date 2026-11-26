@@ -1,140 +1,131 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { TagChip } from './TagChip'
-import { SceneBanner } from './SceneBanner'
-import { useScene } from '../hooks/useScene'
-import type { Place, PlacePhoto, SceneChanges, SceneTag } from '../types/domain'
+import type { SceneState } from '../hooks/useScene'
+import type { Place, SceneChanges } from '../types/domain'
+import { SCENE_KEYWORDS } from '../providers/sceneTags'
+import type { SceneSearchScope } from '../providers/photos'
 
 type ScenePanelProps = {
-  open: boolean
-  onClose: () => void
+  scene: SceneState
+  place: Place
   sceneNumber: number
-  sceneTag: SceneTag | undefined
-  scenePhotoId: string | undefined
-  setSceneTag: (tag: SceneTag | undefined) => void
-  setScenePhotoId: (id: string | undefined) => void
-  selectedPlace: Place | null
-  photos: PlacePhoto[]
   sceneChanges: SceneChanges
   onSceneChangesChange: (value: SceneChanges) => void
-  onPickPhoto: (photo: PlacePhoto) => void
+  onClose: () => void
+  companionName: string
 }
 
-export function ScenePanel({ open, onClose, sceneNumber, sceneTag, scenePhotoId, setSceneTag, setScenePhotoId, selectedPlace, photos, sceneChanges, onSceneChangesChange, onPickPhoto }: ScenePanelProps) {
-  const { locked, chips, pickScene, pickChip, lockScene, unlockScene, hidePhoto, unhidePhoto, hiddenCount, isHidden } = useScene({
-    sceneTag,
-    scenePhotoId,
-    setSceneTag,
-    setScenePhotoId,
-    selectedPlace,
-    photos,
-    sceneChanges,
-    onSceneChangesChange: () => {},
-  })
-  const [searchQuery, setSearchQuery] = useState('')
-  const [scope, setScope] = useState<'here' | 'nearby' | 'city'>('here')
-  const [undo, setUndo] = useState<{ placeId: string; photoId: string; title: string } | null>(null)
-  const [suggestions, setSuggestions] = useState<{ label: string; source: string; photo: PlacePhoto }[]>([])
-  const panelRef = useRef<HTMLDivElement>(null)
+const VISIBLE_CHIPS = 6
+const SCOPES: Array<{ value: SceneSearchScope; label: string }> = [
+  { value: 'here', label: 'Here' },
+  { value: 'nearby', label: 'Nearby' },
+  { value: 'area', label: 'Wider area' },
+]
+const SCENE_CHANGES: Array<{ value: SceneChanges; label: string }> = [
+  { value: 'automatic', label: 'Automatic' },
+  { value: 'ask-me', label: 'Ask me' },
+  { value: 'only-when-i-choose', label: 'Only when I choose' },
+]
+const SCENE_WORDS = Object.keys(SCENE_KEYWORDS)
 
+function distanceText(meters: number | undefined) {
+  if (meters === undefined) return 'Distance unknown'
+  if (meters > 500) return `Similar place, ${meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`} away`
+  return `Taken ${Math.round(meters)} m away`
+}
+
+/** The Scene panel in the right panel slot: current photo, chips, suggestion cards, search and controls. */
+export function ScenePanel({ scene, place, sceneNumber, sceneChanges, onSceneChangesChange, onClose, companionName }: ScenePanelProps) {
+  const [showAllChips, setShowAllChips] = useState(false)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { headingRef.current?.focus() }, [])
+  // Escape closes this panel first (capture phase, before the story panels' own Escape handler), and focus goes
+  // back to the scene label that opened it.
   useEffect(() => {
-    if (!open) return
-    panelRef.current?.focus()
-  }, [open])
-
-  const placeId = selectedPlace?.id ?? ''
-  const currentPhoto = photos.find((photo) => photo.id === scenePhotoId) ?? photos[0]
-
-  const handlePickPhoto = useCallback((photo: PlacePhoto) => {
-    const tag: SceneTag = {}
-    setSceneTag(tag)
-    setScenePhotoId(photo.id)
-    lockScene()
-    onPickPhoto(photo)
-  }, [setSceneTag, setScenePhotoId, lockScene, onPickPhoto])
-
-  const handleNotThisOne = useCallback((photo: PlacePhoto) => {
-    hidePhoto(placeId, photo.id)
-    setUndo({ placeId, photoId: photo.id, title: photo.title })
-    const next = photos.find((p) => p.id !== photo.id && !isHidden(placeId, p.id))
-    if (next) handlePickPhoto(next)
-  }, [placeId, hidePhoto, isHidden, photos, handlePickPhoto])
-
-  const handleSceneChanges = useCallback((value: SceneChanges) => onSceneChangesChange(value), [onSceneChangesChange])
-
-  const dismissUndo = useCallback(() => setUndo(null), [])
-
-  if (!open) return null
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.stopImmediatePropagation()
+      onClose()
+      window.requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.scene-label-button')?.focus())
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [onClose])
+  const chips = showAllChips ? scene.chips : scene.chips.slice(0, VISIBLE_CHIPS)
+  const current = scene.photo
+  const number = String(sceneNumber).padStart(2, '0')
 
   return (
-    <section ref={panelRef} className="scene-panel" role="region" aria-label="Scene" aria-modal="true">
-      <header className="scene-panel-header">
-        <button type="button" className="scene-panel-close" onClick={onClose} aria-label="Close scene panel"><Icon name="stop" size={15} aria-hidden="true" /></button>
-        <h2 className="scene-panel-title">Scene {String(sceneNumber).padStart(2, '0')}</h2>
-      </header>
+    <aside id="scene-panel" className="story-dock-panel destination-dock-panel scene-panel story-panel-open" role="complementary" aria-labelledby="scene-panel-heading">
+      <div className="story-dock-header">
+        <div><p className="eyebrow">Scene {number} · {place.name}</p><h3 id="scene-panel-heading" ref={headingRef} tabIndex={-1}>Scene</h3></div>
+        <button className="scene-lock-button" type="button" aria-pressed={scene.locked} onClick={scene.toggleLock} title={scene.locked ? 'Unlock scene' : 'Lock scene'} aria-label={scene.locked ? 'Unlock scene' : 'Lock scene'}><Icon name="lock" size={15} /></button>
+        <button className="close-button" type="button" onClick={onClose} aria-label="Close scene panel">×</button>
+      </div>
 
-      {currentPhoto && (
-        <div className="scene-panel-current">
-          <img className="scene-panel-thumb" src={currentPhoto.thumbnailUrl} alt={currentPhoto.description ?? currentPhoto.title} />
-          <div className="scene-panel-current-info">
-            <div className="scene-panel-current-title">{currentPhoto.title}</div>
-            {currentPhoto.distanceMeters != null && <div className="scene-panel-current-distance">Taken {currentPhoto.distanceMeters} m away</div>}
-            <div className="scene-panel-current-attribution">{currentPhoto.author ?? 'Wikimedia Commons'} · {currentPhoto.license ?? ''}</div>
+      <div className="scene-panel-body">
+        {current ? <div className="scene-now">
+          <img src={current.thumbnailUrl} alt={current.description ?? current.title} />
+          <div>
+            <b>{current.title.replace(/\.(jpe?g|png|webp)$/i, '')}</b>
+            <small>{distanceText(current.distanceMeters)} · <a href={current.sourceUrl} target="_blank" rel="noreferrer">source</a></small>
           </div>
-          <button type="button" className="scene-panel-another" onClick={() => { const next = photos.find((p) => p.id !== scenePhotoId && !isHidden(placeId, p.id)); if (next) handlePickPhoto(next) }} aria-label="Another photo"><Icon name="map" size={14} /> Another photo</button>
-        </div>
-      )}
+        </div> : <p className="scene-panel-empty">No nearby photos yet. Describe a scene below to search for one.</p>}
 
-      <div className="scene-panel-chips">
-        <span className="scene-panel-chips-label">Refine</span>
-        <div className="scene-panel-chips-list">
-          {chips.map((chip) => (
-            <TagChip key={`${chip.kind}-${chip.value}`} kind={chip.kind} value={chip.value} label={chip.label} count={chip.count} selected={chip.selected} onSelect={pickChip} />
-          ))}
-          <button type="button" className="tag-chip tag-chip-more" onClick={onClose} aria-label="More scenes">More</button>
+        {scene.chips.length > 0 && <>
+          <p className="eyebrow scene-panel-heading">Refine</p>
+          <div className="scene-chips" role="group" aria-label="Scene tags">
+            {chips.map((chip) => <TagChip key={`${chip.kind}-${chip.value}`} chip={chip} onSelect={(selected) => scene.toggleRefine(selected.value)} />)}
+            {scene.chips.length > VISIBLE_CHIPS && <button type="button" className="tag-chip tag-chip-more" aria-expanded={showAllChips} onClick={() => setShowAllChips((open) => !open)}>{showAllChips ? 'Fewer' : `More (${scene.chips.length - VISIBLE_CHIPS})`}</button>}
+          </div>
+        </>}
+
+        {scene.cards.length > 0 && <>
+          <p className="eyebrow scene-panel-heading">Suggestions <span className="scene-panel-count" aria-live="polite">{scene.cards.length} {scene.cards.length === 1 ? 'scene' : 'scenes'}</span></p>
+          <div className="scene-cards">
+            {scene.cards.map((card) => (
+              <button key={card.photo.id} type="button" className="scene-card" onClick={() => scene.pickCard(card)} aria-label={`${card.label}, ${card.source.toLocaleLowerCase()}`}>
+                <img src={card.photo.thumbnailUrl} alt="" loading="lazy" />
+                <b>{card.label}</b>
+                <small>{card.source}</small>
+              </button>
+            ))}
+          </div>
+        </>}
+
+        <p className="eyebrow scene-panel-heading"><label htmlFor="scene-describe">Describe a scene</label></p>
+        <form className="scene-describe" onSubmit={(event) => { event.preventDefault(); void scene.describe() }}>
+          <Icon name="search" size={15} />
+          <input id="scene-describe" list="scene-words" value={scene.searchQuery} onChange={(event) => scene.setSearchQuery(event.target.value)} placeholder="e.g. rooftop view, rainy street" />
+          <datalist id="scene-words">{SCENE_WORDS.map((word) => <option key={word} value={word} />)}</datalist>
+          <button type="submit" disabled={!scene.searchQuery.trim() || scene.search.state === 'loading'}>Search</button>
+        </form>
+        <div className="scene-segmented" role="radiogroup" aria-label="Search area">
+          {SCOPES.map((scope) => <button key={scope.value} type="button" role="radio" aria-checked={scene.searchScope === scope.value} onClick={() => scene.setSearchScope(scope.value)}>{scope.label}</button>)}
         </div>
+        {scene.search.state !== 'idle' && <div className="scene-results">
+          {scene.search.state === 'loading' && <p className="scene-panel-empty" role="status">Searching Wikimedia Commons…</p>}
+          {scene.search.message && <p className="scene-panel-empty" role="status">{scene.search.message}</p>}
+          {scene.search.state === 'ready' && !scene.search.results.length && <p className="scene-panel-empty" role="status">No photos for “{scene.search.words}”. Try a wider area.</p>}
+          {scene.search.results.length > 0 && <div className="scene-result-grid">
+            {scene.search.results.map((photo) => <button key={photo.id} type="button" onClick={() => scene.pickSearchResult(photo)} aria-label={`${photo.title}, ${distanceText(photo.distanceMeters)}`}><img src={photo.thumbnailUrl} alt="" loading="lazy" /></button>)}
+          </div>}
+        </div>}
+
+        <div className="scene-controls">
+          <button type="button" onClick={scene.anotherPhoto} disabled={scene.pool.length < 2}><Icon name="refresh" size={14} />Another photo</button>
+          <button type="button" onClick={scene.hideCurrent} disabled={!current}><Icon name="eyeoff" size={14} />Not this one</button>
+        </div>
+
+        <p className="eyebrow scene-panel-heading" id="scene-changes-label">Scene changes</p>
+        <div className="scene-segmented" role="radiogroup" aria-labelledby="scene-changes-label">
+          {SCENE_CHANGES.map((option) => <button key={option.value} type="button" role="radio" aria-checked={sceneChanges === option.value} onClick={() => onSceneChangesChange(option.value)}>{option.label}</button>)}
+        </div>
+        <p className="scene-panel-note">{sceneChanges === 'automatic' ? `Your messages, the clock and the weather change the scene straight away. ${companionName} follows your choice.` : sceneChanges === 'ask-me' ? 'Suggestions appear over the photo; nothing changes until you choose.' : 'Only your picks and actions change the scene.'}</p>
       </div>
 
-      <div className="scene-panel-suggestions">
-        <span className="scene-panel-chips-label">Suggestions</span>
-        <div className="scene-panel-suggestion-list">
-          {suggestions.map((suggestion, index) => (
-            <button key={index} type="button" className="scene-panel-suggestion" onClick={() => handlePickPhoto(suggestion.photo)} aria-label={`${suggestion.label} · ${suggestion.source}`}>
-              <img className="scene-panel-suggestion-thumb" src={suggestion.photo.thumbnailUrl} alt="" />
-              <div className="scene-panel-suggestion-text">
-                <div className="scene-panel-suggestion-label">{suggestion.label}</div>
-                <div className="scene-panel-suggestion-source">{suggestion.source}</div>
-              </div>
-            </button>
-          ))}
-          {suggestions.length === 0 && <p className="scene-panel-empty">No suggestions yet. Pick a chip or describe a scene.</p>}
-        </div>
-      </div>
-
-      <div className="scene-panel-describe">
-        <label className="scene-panel-describe-label">Describe a scene</label>
-        <input className="scene-panel-describe-input" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="e.g. rooftop view, rainy street" />
-        <div className="scene-panel-scope">
-          <button type="button" className={`scene-panel-scope-btn ${scope === 'here' ? 'scene-panel-scope-btn-selected' : ''}`} onClick={() => setScope('here')}>Here (≤500 m)</button>
-          <button type="button" className={`scene-panel-scope-btn ${scope === 'nearby' ? 'scene-panel-scope-btn-selected' : ''}`} onClick={() => setScope('nearby')}>Nearby (≤2 km)</button>
-          <button type="button" className={`scene-panel-scope-btn ${scope === 'city' ? 'scene-panel-scope-btn-selected' : ''}`} onClick={() => setScope('city')}>Anywhere in city</button>
-        </div>
-      </div>
-
-      <div className="scene-panel-controls">
-        <button type="button" className="scene-panel-button" onClick={locked ? unlockScene : lockScene} aria-pressed={locked}>{locked ? 'Unlock scene' : 'Lock scene'}</button>
-        <button type="button" className="scene-panel-button scene-panel-button-secondary" onClick={() => handleSceneChanges('automatic')}>Automatic</button>
-        <button type="button" className={`scene-panel-button scene-panel-button-secondary ${sceneChanges === 'ask-me' ? 'scene-panel-button-selected' : ''}`} onClick={() => handleSceneChanges('ask-me')}>Ask me</button>
-        <button type="button" className={`scene-panel-button scene-panel-button-secondary ${sceneChanges === 'only-when-i-choose' ? 'scene-panel-button-selected' : ''}`} onClick={() => handleSceneChanges('only-when-i-choose')}>Only when I choose</button>
-      </div>
-
-      {undo && (
-        <div className="scene-panel-undo">
-          Hidden “{undo.title}” for this place.
-          <button type="button" className="scene-panel-undo-button" onClick={() => { unhidePhoto(undo.placeId, undo.photoId); dismissUndo() }}>Undo</button>
-          <button type="button" className="scene-panel-undo-dismiss" onClick={dismissUndo} aria-label="Dismiss"><Icon name="stop" size={14} aria-hidden="true" /></button>
-        </div>
-      )}
-    </section>
+      {scene.undo && <div className="scene-undo" role="status">Hidden for this place · <button type="button" onClick={scene.undoHide}>Undo</button><button type="button" className="scene-undo-close" aria-label="Dismiss" onClick={scene.clearUndo}>×</button></div>}
+    </aside>
   )
 }

@@ -154,6 +154,16 @@ export function SettingsDrawer({
         </div>
         <p className="settings-note">Simple uses map data only. No AI calls, works offline.</p>
       </fieldset>
+      <fieldset className="narration-mode-control">
+        <legend>Scene changes</legend>
+        <div className="narration-mode-options" role="radiogroup" aria-label="Scene changes">
+          {([['automatic', 'Automatic'], ['ask-me', 'Ask me'], ['only-when-i-choose', 'Only when I choose']] as const).map(([value, label]) => <label key={value} className={(settings.sceneChanges ?? 'ask-me') === value ? 'selected' : ''}>
+            <input type="radio" name="sceneChanges" value={value} checked={(settings.sceneChanges ?? 'ask-me') === value} onChange={() => onSettingsChange({ sceneChanges: value })} />
+            <span>{label}</span>
+          </label>)}
+        </div>
+        <p className="settings-note">How your messages, the clock and the weather change the scene photo. Your own picks and actions always do.</p>
+      </fieldset>
       <label>LLM provider<select value={settings.llmProvider} onChange={(event) => onProviderChange(event.target.value as UserSettings['llmProvider'])}><option value="ollama">Ollama</option><option value="openai">OpenAI</option><option value="lmstudio">LM Studio</option><option value="vllm">vLLM</option><option value="custom">Custom compatible server</option></select></label>
       <label>LLM base URL<input value={settings.llmBaseUrl} onChange={(event) => onSettingsChange({ llmProvider: 'custom', llmBaseUrl: event.target.value })} /></label>
       <label>Model<input value={settings.llmModel} onChange={(event) => onSettingsChange({ llmModel: event.target.value })} /></label>

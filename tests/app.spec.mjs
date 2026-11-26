@@ -996,7 +996,8 @@ test('opening screen makes no provider request until an explicit shortcut is sel
 
   await page.getByRole('button', { name: 'Trevi Fountain' }).click()
   await expect.poll(() => providerRequests.some((url) => url.includes('nominatim.openstreetmap.org/search'))).toBe(true)
-  await expect(page.getByRole('status')).toContainText('You arrive at Test Destination')
+  // Other status messages (a scene notice or suggestion) can appear too; this checks the arrival card's.
+  await expect(page.locator('.arrival-card')).toContainText('You arrive at Test Destination')
 })
 
 test('creates, switches, deletes, and restores separate conversations', async ({ page }) => {
