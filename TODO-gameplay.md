@@ -238,6 +238,16 @@ The user walks the traveller freely along real streets. Places along the way sho
 - [ ] Screenshots for each PR: desktop and phone, walking with 3D on and off, a hint card, the Scene panel with suggestions, and motion off.
 - [ ] Check on one real phone and in Safari and Firefox before marking each part done.
 
+### Test timing (low priority)
+
+Some browser tests depend on how fast the machine runs. One example is the map close animation test fixed in this PR: it tried to catch a 220 ms animation while it was playing. This isn't urgent and shouldn't block feature work. Pick it up when the suite gets flaky again, or when a PR is already touching these tests.
+
+- [ ] **Motion off by default in tests.** Make the shared `resetBrowser` helper in `tests/app.spec.mjs` set motion to Off. Only the tests that are about animation turn it on.
+- [ ] **Check the result, not the animation while it plays.** Change the 4 `animationName` checks to state checks: the panel's `aria-hidden`, its open or closing class, and that it's removed afterwards. Where a test must confirm which animation is attached, check it with animations paused or by reading the CSS rule.
+- [ ] **Replace fixed waits.** Change the 4 `waitForTimeout` calls to waits for a specific state, or to Playwright's fake clock (`page.clock.install()` and `fastForward`).
+- [ ] **Layout tolerance.** Allow a small margin (2 px) in the "do not overlap" layout checks. "Opening hero, dialogue, and mobile dock do not overlap" fails by 1.6 px on machines with different fonts.
+- [ ] **New timers.** Where it's easy, keep timing rules in plain functions that take the current time as an argument, as `recordJourneyAction` does for the 30 s merge. Examples are the banner timeout and limits, narration pacing, the status pill and street photo refreshes. They can then be unit-tested without waiting. Browser tests for them use the fake clock rather than real waits.
+
 ## 4.4 Decisions, component specs and build order
 
 These settle questions the sections above leave open. If anything above disagrees with this section, this section wins. The mockups `mockups/07-scene-control.html` and `mockups/08-walk-mode.html` show the layout; if a mockup and this file disagree, this file wins.
