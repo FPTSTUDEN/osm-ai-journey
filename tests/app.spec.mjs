@@ -996,7 +996,8 @@ test('opening screen makes no provider request until an explicit shortcut is sel
 
   await page.getByRole('button', { name: 'Trevi Fountain' }).click()
   await expect.poll(() => providerRequests.some((url) => url.includes('nominatim.openstreetmap.org/search'))).toBe(true)
-  await expect(page.getByRole('status')).toContainText('You arrive at Test Destination')
+  // Other status messages (a scene notice or suggestion) can appear too; this checks the arrival card's.
+  await expect(page.locator('.arrival-card')).toContainText('You arrive at Test Destination')
 })
 
 test('creates, switches, deletes, and restores separate conversations', async ({ page }) => {
@@ -1215,10 +1216,15 @@ test('desktop story layouts adapt by presentation and side panels animate out ac
   const mapRegion = page.locator('#story-map-panel')
   await expect(mapRegion).toHaveClass(/story-panel-open/)
   await expect.poll(() => mapRegion.evaluate((element) => getComputedStyle(element).animationName)).toBe('story-map-enter')
+  // The exit animation lasts 220ms and the panel unmounts right after, so record it when it starts instead of
+  // polling for it: on a slow runner the poll can land after it has already finished.
+  await mapRegion.evaluate((element) => {
+    window.__mapAnimations = []
+    element.addEventListener('animationstart', (event) => { if (event.target === element) window.__mapAnimations.push(event.animationName) })
+  })
   await mapToggle.click()
   await expect(mapRegion).toHaveAttribute('aria-hidden', 'true')
-  await expect(mapRegion).toHaveClass(/story-panel-closing/)
-  await expect.poll(() => mapRegion.evaluate((element) => getComputedStyle(element).animationName)).toBe('story-map-exit')
+  await expect.poll(() => page.evaluate(() => window.__mapAnimations)).toContain('story-map-exit')
   await expect(page.locator('.map-panel')).toHaveCount(0)
 })
 

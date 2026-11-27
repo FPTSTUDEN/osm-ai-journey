@@ -50,10 +50,37 @@ export type PlacePhoto = {
   source: 'wikimedia-commons'
   distanceMeters?: number
   photoCoordinates?: Coordinates
+  /** Commons categories without the "Category:" prefix, used for scene chips. */
+  categories?: string[]
 }
 
 export type StoryPresentationMode = 'novel' | 'visual-novel' | 'chat'
 export type MotionPreference = 'on' | 'auto' | 'off'
+export type NarrationMode = 'ai' | 'simple'
+/** `set-scene` records a scene the user picked (a card, a chip on the photo or a search result). It asks for no reply. */
+export type JourneyActionType = 'step-in' | 'step-out' | 'look-around' | 'sit-down' | 'stand-up' | 'walk' | 'set-scene'
+
+export type SceneSetting = string
+export type SceneTime = 'dawn' | 'sunrise' | 'day' | 'sunset' | 'dusk' | 'night'
+export type SceneWeather = 'clear' | 'rain' | 'snow'
+export type SceneSeason = 'spring' | 'summer' | 'autumn' | 'winter'
+
+export type SceneTag = {
+  setting?: SceneSetting
+  subject?: string
+  time?: SceneTime
+  weather?: SceneWeather
+  season?: SceneSeason
+  detail?: string[]
+  /** Values the user or an action asked for. Photos must show these; the other values are preferences. */
+  pinned?: string[]
+  /** The place this scene belongs to; a new place starts a new scene, a restored one keeps it. */
+  placeId?: string
+  /** Free words from "Describe a scene" that matched no list word; shown as "Custom: …". */
+  custom?: string
+}
+
+export type SceneChanges = 'automatic' | 'ask-me' | 'only-when-i-choose'
 
 export type PersonaSpriteId = string
 
@@ -67,6 +94,7 @@ export type PersonaProfile = {
 
 export type UserSettings = {
   storyPresentationMode?: StoryPresentationMode
+  narrationMode?: NarrationMode
   motionPreference?: MotionPreference
   /** Map column width in px set with the divider; undefined uses the layout default. */
   mapPanelWidth?: number
@@ -88,6 +116,8 @@ export type UserSettings = {
   weatherBaseUrl: string
   overpassApiUrl: string
   companionImage: boolean
+  /** How automatic scene sources change the photo: "automatic", "ask-me" (the default) or "only-when-i-choose". */
+  sceneChanges?: SceneChanges
 }
 
 export type NarrativeEvent = {
@@ -129,6 +159,8 @@ export type JourneyTimeline = {
   mapViewport?: MapViewport | null
   destinationHistory: Place[]
   currentScene: number
+  sceneTag?: SceneTag
+  scenePhotoId?: string
   messages: ChatEntry[]
   knownPeople: string[]
   knownEntities: string[]
@@ -158,9 +190,11 @@ export type EntryPersona = {
 
 export type ChatEntry = {
   id: string
-  /** `event` entries are app-generated narration (e.g. arrivals); they are never sent to the model as a user turn. */
-  role: 'user' | 'assistant' | 'event'
+  /** `event` entries are app-generated narration; `action` entries record traveller actions. */
+  role: 'user' | 'assistant' | 'event' | 'action'
   text: string
+  actionType?: JourneyActionType
+  placeId?: string
   storyTurn?: StoryTurn
   checkpoint?: StoryCheckpoint
   /** Assistant entries only. Missing on entries saved before this field existed: those fall back to the active persona. */

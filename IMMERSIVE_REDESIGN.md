@@ -1,5 +1,7 @@
 # Immersive / Visual-Novel Redesign
 
+> **Historical record.** The principles, layout contract and patterns now live in [`docs/DESIGN.md`](docs/DESIGN.md), which wins where they differ. Core move 2 ("nearest available photo") has been replaced by scene control: the traveller picks the scene (see `docs/PRODUCT.md`).
+
 Status: **implemented.** This document records the shipped presentation direction;
 the static HTML mockups remain visual references. The mockups use placeholder
 gradients for the map and Unsplash images for destination photos.

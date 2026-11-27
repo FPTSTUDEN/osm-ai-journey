@@ -13,17 +13,27 @@ import { useLocalPmtiles } from './hooks/useLocalPmtiles'
 import { useJourneyManagement } from './hooks/useJourneyManagement'
 import { useJourney, newJourneyEvent } from './hooks/useJourney'
 import { useChat } from './hooks/useChat'
+import { newEntry } from './storage/messages'
 import { useEntrySpeakers } from './hooks/useEntrySpeakers'
+import { useScene } from './hooks/useScene'
 import { usePlaceHighlight } from './hooks/usePlaceHighlight'
 import { useMapLook } from './hooks/useMapLook'
 import { useMapStyle } from './hooks/useMapStyle'
 import { placeFilterById } from './providers/placeFilters'
+import { availableDoActions, currentPlaceActivity, recordJourneyAction } from './providers/journeyActions'
+import { filterUsablePhotos } from './providers/photos'
+import { sceneEntryText, seasonFor, weatherFromCode, type SceneContext } from './providers/sceneTags'
+import { usePlacePhase } from './hooks/useMapLook'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from './providers/config'
 import { PERSONA_SPRITES } from './providers/bundledPersonaSprites'
-import type { JourneyLeg, PersonaProfile, Place, PlacePhoto, WalkingRoute } from './types/domain'
+import type { JourneyLeg, PersonaProfile, Place, PlacePhoto, SceneChanges, SceneTag, WalkingRoute } from './types/domain'
 import './styles/app.css'
 import { Icon } from './components/Icon'
 import { SceneArt } from './components/SceneArt'
+import { SceneLabel } from './components/SceneLabel'
+import { ScenePanel } from './components/ScenePanel'
+import { SceneBanner } from './components/SceneBanner'
+import { PhotoChips } from './components/PhotoChips'
 import { transitionIntoScene } from './components/sceneTransition'
 import { ARRIVAL_CARD_MS, ARRIVAL_CARD_WITH_STRIP_MS, type ArrivalCardState } from './components/ArrivalCard'
 import { travelArrivalMs, travelKind } from './components/journeyMotion'
@@ -31,12 +41,12 @@ import { travelArrivalMs, travelKind } from './components/journeyMotion'
 function App() {
   const [systemReducedMotion, setSystemReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const storyPanelState = useStoryPanels()
-  const { storyMode, storyPanels, settingsOpen: showSettings, setSettingsOpen: setShowSettings, toggleStoryPanel, closeAllPanels, toggleMode, settingsButton } = storyPanelState
+  const { storyMode, storyPanels, settingsOpen: showSettings, setSettingsOpen: setShowSettings, toggleStoryPanel, closeStoryPanel, closeAllPanels, toggleMode, settingsButton } = storyPanelState
   const companionArtInputRef = useRef<HTMLInputElement>(null)
   const composerInputRef = useRef<HTMLTextAreaElement>(null)
   const {
     selectedPlace, setSelectedPlace, personaId, setPersonaId, mapViewport, setMapViewport, messages, setMessages,
-    destinationHistory, setDestinationHistory, currentScene, setCurrentScene, narrativeEvents,
+    destinationHistory, setDestinationHistory, currentScene, setCurrentScene, sceneTag, setSceneTag, scenePhotoId, setScenePhotoId, narrativeEvents,
     setNarrativeEvents, knownPeople, setKnownPeople, knownEntities, setKnownEntities, userFacts,
     setUserFacts, conversationSummary, setConversationSummary, summaryMessageCount,
     setSummaryMessageCount, journeyReady, journeyLoadState, journeyLoadStage, journeyLoadError,
@@ -50,6 +60,7 @@ function App() {
   const { settings, setSettings, connectionState, connectionMessage, checkLlmConnection, changeProvider, companionImageUrl, companionArtError, uploadCompanionArt, removeCompanionArt } = appSettings
   const motionPreference = settings.motionPreference ?? 'auto'
   const motionEnabled = motionPreference === 'on' || (motionPreference === 'auto' && !systemReducedMotion)
+  const sceneChanges = settings.sceneChanges ?? 'ask-me'
   const personaProfiles = settings.personaProfiles ?? [DEFAULT_PERSONA]
   const activePersona = personaProfiles.find((profile) => profile.id === personaId) ?? personaProfiles[0] ?? DEFAULT_PERSONA
   const activePersonaId = personaProfiles.some((profile) => profile.id === personaId) ? personaId : DEFAULT_PERSONA_ID
@@ -62,22 +73,45 @@ function App() {
   const [message, setMessage] = useState('')
   const placeData = usePlaceData(selectedPlace, settings)
   const { context: placeContext, contextState, contextCached, photos: destinationPhotos, photosState, photosCached, weather, weatherState, weatherError, loadWeather } = placeData
+  const placePhase = usePlacePhase(selectedPlace?.coordinates)
+  const usablePhotos = useMemo(() => filterUsablePhotos(destinationPhotos), [destinationPhotos])
+  const sceneWeather = weatherFromCode(weather?.data.weatherCode)
+  const sceneContext = useMemo<SceneContext>(() => ({
+    time: placePhase.phase,
+    ...(sceneWeather ? { weather: sceneWeather } : {}),
+    ...(selectedPlace ? { season: seasonFor(new Date(), selectedPlace.coordinates[1]) } : {}),
+  }), [placePhase.phase, sceneWeather, selectedPlace])
+  const scene = useScene({
+    place: selectedPlace,
+    photos: usablePhotos,
+    sceneTag,
+    setSceneTag,
+    scenePhotoId,
+    setScenePhotoId,
+    sceneChanges,
+    context: sceneContext,
+    minutesToSunset: placePhase.minutesToSunset,
+    // A scene the user picked is a story entry, sent to the model as context; it asks for no reply.
+    onScenePicked: (tag: SceneTag) => chat.performAction({ type: 'set-scene', text: sceneEntryText(tag, selectedPlace?.name, placePhase.phase), placeId: selectedPlace?.id, requestsReply: false }),
+  })
+  // The photo opened in the Place panel's detail view previews as the scene until the user goes back; it does not
+  // change the stored scene (that is the Scene panel's job). With a source thumbnail, the thumbnail grows into the
+  // scene (View Transitions); otherwise SceneArt crossfades.
   const [photoSelection, setPhotoSelection] = useState<{ place: Place | null; photo: PlacePhoto | null }>({ place: null, photo: null })
   const selectedPhoto = photoSelection.place === selectedPlace ? photoSelection.photo : null
-  // With a source thumbnail, the thumbnail grows into the scene (View Transitions); otherwise SceneArt crossfades.
   const setSelectedPhoto = (photo: PlacePhoto | null, source?: HTMLElement | null) => {
     const apply = () => setPhotoSelection({ place: selectedPlace, photo })
     if (photo && source) void transitionIntoScene(source, photo.sceneUrl ?? photo.imageUrl, motionEnabled, apply)
     else apply()
   }
-  const scenePhoto = selectedPhoto ?? (photosState === 'ready' ? destinationPhotos[0] ?? null : null)
+  const scenePhoto = selectedPhoto ?? scene.photo
   const chat = useChat({
     entries: messages,
     setEntries: setMessages,
-    journey: { personaId, destinationHistory, currentScene, knownPeople, knownEntities, userFacts, conversationSummary },
+    journey: { personaId, destinationHistory, currentScene, sceneTag, knownPeople, knownEntities, userFacts, conversationSummary },
     place: selectedPlace,
     placeData,
-    selectedPhoto,
+    selectedPhoto: scenePhoto,
     settings: chatSettings,
     journeyReady,
     summaryMessageCount,
@@ -94,13 +128,18 @@ function App() {
   const [routeState, setRouteState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [routeMessage, setRouteMessage] = useState('')
   const presentationMode = settings.storyPresentationMode ?? 'novel'
-  const storyOpening = storyMode && !selectedPlace && !messages.some((entry) => entry.role === 'user')
+  const narrationMode = settings.narrationMode ?? 'ai'
+  const canTalk = narrationMode === 'ai' && Boolean(settings.llmBaseUrl.trim() && settings.llmModel.trim())
+  const placeActivity = currentPlaceActivity(messages, selectedPlace?.id)
+  const doActions = availableDoActions(selectedPlace, { ...placeActivity, mapClosed: storyMode && !storyPanels.includes('map') })
+  const storyOpening = storyMode && !selectedPlace && !messages.some((entry) => entry.role === 'user' || entry.role === 'action')
   const localPmtiles = useLocalPmtiles()
-  const mapLook = useMapLook(settings, setSettings, motionEnabled, Boolean(localPmtiles.archive))
+  const mapLook = useMapLook(settings, setSettings, motionEnabled, Boolean(localPmtiles.archive), placePhase.phase)
   const mapStyle = useMapStyle(settings, setSettings)
   const [arrivalCard, setArrivalCard] = useState<ArrivalCardState | null>(null)
   // The scene label at the top waits while a move is animating and while the chapter card is up.
   const [sceneLabelHeld, setSceneLabelHeld] = useState(false)
+  const [scenePanelOpen, setScenePanelOpen] = useState(false)
   const importInputRef = useRef<HTMLInputElement>(null)
   const arrivalTimer = useRef<number | undefined>(undefined)
 
@@ -110,6 +149,10 @@ function App() {
     mediaQuery.addEventListener('change', update)
     return () => mediaQuery.removeEventListener('change', update)
   }, [])
+
+  useEffect(() => {
+    if (narrationMode === 'simple' && chat.llmState === 'loading') chat.cancel()
+  }, [chat, narrationMode])
 
   useEffect(() => {
     document.documentElement.dataset.motionPreference = motionPreference
@@ -164,7 +207,6 @@ function App() {
 
   useEffect(() => () => { window.clearTimeout(arrivalTimer.current) }, [])
 
-  useEffect(() => setSelectedPhoto(null), [selectedPlace])
 
   async function completeTransition(place: Place, withRoute: boolean) {
     const origin = selectedPlace
@@ -244,6 +286,44 @@ function App() {
     void completeTransition(place, false)
   }
 
+  function doJourneyAction(action: (typeof doActions)[number]) {
+    const placeId = selectedPlace?.id
+    if (action.type === 'walk') {
+      if (storyMode && !storyPanels.includes('map')) toggleStoryPanel('map')
+      return
+    }
+    scene.notifyActivity()
+    void scene.applyAction(action.type)
+    chat.performAction({ type: action.type, text: action.text, placeId, requestsReply: action.requestsReply })
+  }
+
+  function sayToCompanion(prompt: string) {
+    scene.notifyActivity()
+    if (canTalk) chat.send(prompt)
+  }
+
+  function setSceneChangesPreference(value: SceneChanges) {
+    setSettings((current) => ({ ...current, sceneChanges: value }))
+  }
+
+  function toggleScenePanel() {
+    // The Scene panel takes the right-hand slot, so it replaces the Place and Journal panels while open.
+    if (!scenePanelOpen) {
+      closeStoryPanel('destination')
+      closeStoryPanel('travelogue')
+    }
+    setScenePanelOpen(!scenePanelOpen)
+  }
+
+  useEffect(() => {
+    if (storyPanels.includes('destination') || storyPanels.includes('travelogue')) setScenePanelOpen(false)
+  }, [storyPanels])
+
+  useEffect(() => {
+    if (!selectedPlace || !storyMode) setScenePanelOpen(false)
+  }, [selectedPlace, storyMode])
+
+
   function updateActivePersona(updates: Partial<PersonaProfile>) {
     setSettings((current) => ({
       ...current,
@@ -276,6 +356,9 @@ function App() {
     if (!trimmed) return
     setMessage('')
     chat.send(trimmed, false, presentationMode === 'visual-novel' ? rewindTo : null)
+    // A message closes any scene banner; keywords in it may suggest (or, in Automatic, set) a new scene.
+    scene.notifyActivity()
+    scene.noteMessage(trimmed)
   }
 
   function switchStoryBranch(branchId: string) {
@@ -319,7 +402,7 @@ function App() {
   return (
     <>
       <StartupScreen state={journeyLoadState} stage={journeyLoadStage} error={journeyLoadError} onRetry={retryJourneyLoad} onContinue={continueWithoutSavedJourney} />
-      <main inert={journeyLoadState !== 'ready'} style={storyMode && settings.mapPanelWidth ? { '--map-width': `${settings.mapPanelWidth}px` } as CSSProperties : undefined} className={`app-shell presentation-${presentationMode} ${storyMode ? 'story-mode' : 'explore-mode'} ${storyOpening ? 'story-opening' : ''} ${storyMode && storyPanels.length === 0 && (Boolean(selectedPlace) || messages.some((entry) => entry.role === 'user')) ? 'story-no-side-panels' : ''} ${storyMode && storyPanels.includes('map') ? 'story-map-open' : ''} ${storyMode && storyPanels.includes('destination') ? 'story-destination-open' : ''} ${storyMode && storyPanels.includes('map') && storyPanels.includes('destination') ? 'story-map-and-destination' : ''} ${storyMode && storyPanels.includes('destination') && storyPanels.includes('travelogue') ? 'story-panels-stacked' : ''}`}>
+      <main inert={journeyLoadState !== 'ready'} style={storyMode && settings.mapPanelWidth ? { '--map-width': `${settings.mapPanelWidth}px` } as CSSProperties : undefined} className={`app-shell presentation-${presentationMode} ${storyMode ? 'story-mode' : 'explore-mode'} ${storyOpening ? 'story-opening' : ''}       ${storyMode && storyPanels.length === 0 && !scenePanelOpen && (Boolean(selectedPlace) || messages.some((entry) => entry.role === 'user' || entry.role === 'action')) ? 'story-no-side-panels' : ''} ${storyMode && storyPanels.includes('map') ? 'story-map-open' : ''} ${storyMode && (storyPanels.includes('destination') || scenePanelOpen) ? 'story-destination-open' : ''} ${storyMode && storyPanels.includes('map') && (storyPanels.includes('destination') || scenePanelOpen) ? 'story-map-and-destination' : ''} ${storyMode && storyPanels.includes('destination') && storyPanels.includes('travelogue') ? 'story-panels-stacked' : ''}`}>
       <header className="topbar">
         <div className="brand-lockup">
           <div className="brand-mark" aria-hidden="true"><Icon name="brand" size={16} /></div>
@@ -414,9 +497,21 @@ function App() {
           onDeleteConversation={removeConversation}
           animatedEntryId={animatedEntryId}
           motionEnabled={motionEnabled}
+          doActions={doActions}
+          onDoAction={doJourneyAction}
+          onSayAction={sayToCompanion}
+          narrationMode={narrationMode}
+          canTalk={canTalk}
+          sceneLabelText={scene.label}
+          sceneLocked={scene.locked}
+          sceneChips={storyMode && selectedPlace && !scenePanelOpen && llmState !== 'loading' ? <PhotoChips scene={scene} onMore={toggleScenePanel} /> : null}
+          scenePanelOpen={scenePanelOpen}
+          onToggleScenePanel={toggleScenePanel}
         />
+        {storyMode && <SceneBanner banner={scene.banner} held={scenePanelOpen || llmState === 'loading'} onAccept={scene.acceptBanner} onDismiss={scene.dismissBanner} />}
       </section>
 
+      {storyMode && scenePanelOpen && selectedPlace && <ScenePanel scene={scene} place={selectedPlace} sceneNumber={currentScene} sceneChanges={sceneChanges} onSceneChangesChange={setSceneChangesPreference} onClose={toggleScenePanel} companionName={activePersona.name} />}
       <JourneySettingsPanel
         open={showSettings}
         onClose={() => setShowSettings(false)}

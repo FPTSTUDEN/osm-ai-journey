@@ -8,12 +8,18 @@ import { weatherLabel } from '../src/providers/weather'
 import { createOverpassQuery, parseOverpassResponse } from '../src/providers/overpass'
 import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
+import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
+import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
+import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
+import { matchesPhrase, mergeTags, sceneContextLine, sceneEntryText, sceneLabel, seasonFor, tagFromKeywords, tagFromPlaceFacts, tagsForAction, vocabularyForPlace, weatherFromCode, withValue } from '../src/providers/sceneTags'
+import { normalizeSceneChanges } from '../src/storage/settings'
 import { revealedTextLength } from '../src/components/typewriter'
 import { partialPath, travelArrivalMs, travelKind, travelLabel, travelPath } from '../src/components/journeyMotion'
 import { shouldSummarize } from '../src/hooks/chat'
 import { journeyJson, parseJourneyJson } from '../src/storage/journeyTransfer'
 import { normalizeMessages } from '../src/storage/messages'
-import { normalizeMotionPreference, normalizePersonaProfiles, normalizeStoryPresentationMode } from '../src/storage/settings'
+import { normalizeMotionPreference, normalizeNarrationMode, normalizePersonaProfiles, normalizeStoryPresentationMode } from '../src/storage/settings'
+import { availableDoActions, currentPlaceActivity, recordJourneyAction } from '../src/providers/journeyActions'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from '../src/providers/config'
 import { DEFAULT_MAP_STYLE, normalizeMapStyleChoices, resolveMapStyle, routeLineAppearance, travellerMarkerBearing } from '../src/providers/mapStyle'
 import { MAP_STYLE_THEMES } from '../src/providers/mapStyleThemes'
@@ -408,6 +414,84 @@ test('journey prompt keeps concise roleplay boundaries', () => {
   assert.match(system, /leave the next action open/)
 })
 
+test('Do actions depend on the place type and current place state', () => {
+  const cafe = { ...place('cafe', 'Café Marlette', 'food_and_drink'), subcategory: 'cafe' }
+  assert.deepEqual(availableDoActions(cafe, { inside: false, sitting: false, mapClosed: true }).map((action) => action.type), ['step-in', 'look-around', 'sit-down', 'walk'])
+  assert.deepEqual(availableDoActions(cafe, { inside: true, sitting: true, mapClosed: true }).map((action) => action.type), ['step-out', 'look-around', 'stand-up', 'walk'])
+
+  const unknown = place('unknown', 'Unclassified place', 'unknown')
+  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, mapClosed: true }).map((action) => action.type), ['look-around', 'walk'])
+  // Walk only opens the map until walk mode exists, so it is hidden while the map is open.
+  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, mapClosed: false }).map((action) => action.type), ['look-around'])
+  assert.deepEqual(availableDoActions(null, { inside: false, sitting: false }).map((action) => action.type), [])
+  const fountain = { ...place('fountain', 'Medici Fountain', 'leisure'), subcategory: 'fountain' }
+  assert.match(availableDoActions(fountain, { inside: false, sitting: false }).find((action) => action.type === 'sit-down')?.text ?? '', /sit by Medici Fountain/)
+})
+
+test('the same immediately repeated action replaces its last story entry for 30 seconds', () => {
+  const first = { ...entry('action', 'You look around the square.'), actionType: 'look-around' as const, placeId: 'square' }
+  const repeated = { ...first, id: 'new-id', text: 'You look around the square again.', createdAt: '2026-01-01T00:00:20.000Z' }
+  const replaced = recordJourneyAction([first], repeated)
+  assert.equal(replaced.length, 1)
+  assert.equal(replaced[0].id, first.id)
+  assert.equal(replaced[0].text, repeated.text)
+
+  const later = { ...repeated, createdAt: '2026-01-01T00:00:31.000Z' }
+  assert.equal(recordJourneyAction([first], later).length, 2)
+})
+
+test('place activity restores from journey entries and resets on arrival', () => {
+  const arrival = { ...entry('event', 'You arrive at Café Marlette.'), placeId: 'cafe' }
+  const stepIn = { ...entry('action', 'You step into Café Marlette.'), actionType: 'step-in' as const, placeId: 'cafe' }
+  const sit = { ...entry('action', 'You sit down at Café Marlette.'), actionType: 'sit-down' as const, placeId: 'cafe' }
+  assert.deepEqual(currentPlaceActivity([arrival, stepIn, sit], 'cafe'), { inside: true, sitting: true })
+  assert.deepEqual(currentPlaceActivity([arrival, stepIn, sit, { ...arrival, id: 'next-arrival' }], 'cafe'), { inside: false, sitting: false })
+  assert.deepEqual(currentPlaceActivity([arrival, stepIn], 'other-place'), { inside: false, sitting: false })
+})
+
+test('action entries become user-side context notes without a synthetic empty turn', () => {
+  const out = buildJourneyContext({
+    settings,
+    selectedPlace: null,
+    journey,
+    userMessage: '',
+    messages: [entry('action', 'You sit by the fountain.')],
+  })
+  assert.deepEqual(out.slice(1), [{ role: 'user', content: '[Action] You sit by the fountain.' }])
+})
+
+test('narration mode normalizes to AI by default and supports Simple', () => {
+  assert.equal(normalizeNarrationMode(undefined), 'ai')
+  assert.equal(normalizeNarrationMode('simple'), 'simple')
+  assert.equal(normalizeNarrationMode('invalid'), 'ai')
+})
+
+test('stored action entries retain their action type, place and checkpoint', () => {
+  const checkpoint = {
+    personaId: DEFAULT_PERSONA_ID,
+    currentDestination: place('cafe', 'Café Marlette'),
+    mapViewport: null,
+    destinationHistory: [],
+    currentScene: 1,
+    knownPeople: [],
+    knownEntities: [],
+    userFacts: [],
+    narrativeEvents: [],
+    conversationSummary: '',
+    legs: [],
+  }
+  const restored = normalizeMessages([{
+    ...entry('action', 'You step into Café Marlette.'),
+    actionType: 'step-in',
+    placeId: 'cafe',
+    checkpoint,
+  }])![0]
+  assert.equal(restored.role, 'action')
+  assert.equal(restored.actionType, 'step-in')
+  assert.equal(restored.placeId, 'cafe')
+  assert.equal(restored.checkpoint?.currentDestination?.id, 'cafe')
+})
+
 test('legacy string messages migrate with the old role alternation and arrival lines become events', () => {
   const entries = normalizeMessages(['Start', 'hi', 'hello there', 'You arrive at Louvre. Continuing without a walking route.', 'again', 'sure'])!
   assert.deepEqual(entries.map((item) => item.role), ['assistant', 'user', 'assistant', 'event', 'user', 'assistant'])
@@ -615,7 +699,8 @@ test('Wikimedia photo parsing filters unsupported MIME types and sorts by distan
   assert.equal(photos[0].license, 'CC BY-SA 4.0')
   assert.equal(photos[0].licenseUrl, 'https://creativecommons.org/licenses/by-sa/4.0/')
   assert.equal(photos[0].attributionRequired, true)
-  assert.match(photos[0].thumbnailUrl, /640px-Near\.jpg/)
+  // 1600 px is not a served Commons width, so the 500 px preview is derived and stays below the source width.
+  assert.match(photos[0].thumbnailUrl, /500px-Near\.jpg/)
 })
 
 test('offline zone defaults from viewport and contains points inside its bounds', () => {
@@ -878,4 +963,180 @@ test('partial journey paths grow by length and end on an interpolated head', () 
   assert.deepEqual(partialPath(path, 0.5), [[0, 0], [1, 0], [1, 1]])
   assert.deepEqual(partialPath(path, 1), path)
   assert.deepEqual(partialPath(path, 2), path)
+})
+
+const scenePhoto = (id: string, title: string, overrides: Partial<PlacePhoto> = {}): PlacePhoto => ({
+  id, title: `File:${title}.jpg`, imageUrl: `https://images.test/1600px-${id}.jpg`, thumbnailUrl: `https://images.test/640px-${id}.jpg`,
+  sourceUrl: `https://commons.wikimedia.org/wiki/File:${id}.jpg`, source: 'wikimedia-commons', ...overrides,
+})
+
+test('keyword matching uses whole words, not parts of words', () => {
+  assert.equal(tagFromKeywords("let's go inside").setting, 'inside')
+  assert.equal(tagFromKeywords('wait until tonight').time, 'night')
+  assert.deepEqual(tagFromKeywords('hello world'), {})
+  // The agent's substring matching turned these into scene changes.
+  assert.deepEqual(tagFromKeywords('What did you do today?'), {})
+  assert.deepEqual(tagFromKeywords('We visit the waterfall at the city center'), {})
+  assert.ok(matchesPhrase('Café terrace, Paris', 'terrace'))
+  assert.ok(!matchesPhrase('Esplanade des Invalides', 'plan'))
+})
+
+test('place vocabulary lists settings and details per place type', () => {
+  const cafe = vocabularyForPlace({ category: 'food_and_drink', subcategory: 'cafe' })
+  assert.ok(cafe.settings.includes('inside'))
+  assert.ok(cafe.details.includes('coffee'))
+  assert.deepEqual(vocabularyForPlace({ category: 'unknown', subcategory: 'unknown' }).details, [])
+  assert.ok(vocabularyForPlace({ category: 'leisure', subcategory: 'park' }).details.includes('fountain'))
+})
+
+test('arrival starts outside the place, at the current time, weather and season', () => {
+  const tag = tagFromPlaceFacts({ category: 'food_and_drink', subcategory: 'cafe' }, { time: 'dusk', weather: 'rain', season: 'autumn' })
+  assert.deepEqual(tag, { setting: 'outside', subject: 'cafe', time: 'dusk', weather: 'rain', season: 'autumn' })
+})
+
+test('Do actions map to scenes by place type: sitting in a park is a bench, not a window seat', () => {
+  assert.equal(tagsForAction('step-in', { subcategory: 'cafe' }, undefined)[0].setting, 'inside')
+  assert.equal(tagsForAction('look-around', { subcategory: 'cafe' }, { setting: 'inside' })[0].setting, 'outside')
+  assert.deepEqual(tagsForAction('sit-down', { subcategory: 'park' }, undefined)[0], { setting: 'outside', detail: ['bench'] })
+  assert.deepEqual(tagsForAction('sit-down', { subcategory: 'cafe' }, undefined).map((tag) => tag.setting), ['terrace', 'inside', 'inside'])
+  assert.deepEqual(tagsForAction('walk', { subcategory: 'cafe' }, undefined), [])
+})
+
+test('merge tags keeps the highest priority source for each field', () => {
+  const merged = mergeTags({ time: 'day', weather: 'clear' }, { time: 'night', setting: 'inside' }, { detail: ['coffee'] })
+  assert.deepEqual(merged, { time: 'day', weather: 'clear', setting: 'inside', detail: ['coffee'] })
+})
+
+test('withValue replaces values of one kind and keeps at most two details', () => {
+  assert.equal(withValue({ time: 'sunset' }, 'sunrise').time, 'sunrise')
+  assert.deepEqual(withValue({ detail: ['coffee', 'pastry'] }, 'counter').detail, ['pastry', 'counter'])
+  assert.equal(withValue({ setting: 'inside' }, 'terrace').setting, 'terrace')
+})
+
+test('scene label marks a chosen time that differs from the real time as a look', () => {
+  assert.equal(sceneLabel({ setting: 'inside', time: 'night' }), 'Inside · Night')
+  assert.equal(sceneLabel(undefined), 'Outside · Day')
+  assert.equal(sceneLabel({ setting: 'outside', time: 'sunset', weather: 'rain' }, 'day'), 'Outside · Sunset look · Rain')
+  assert.equal(sceneLabel({ setting: 'outside', time: 'sunset' }, 'dusk'), 'Outside · Sunset')
+  assert.equal(sceneLabel({ setting: 'square outside' }), 'Square')
+})
+
+test('scene picks become plain story entries and model context lines', () => {
+  assert.equal(sceneEntryText({ setting: 'inside', time: 'night' }, 'Café Marlette', 'night'), 'The scene: inside at Café Marlette, at night.')
+  assert.equal(sceneEntryText({ setting: 'outside', time: 'sunset' }, 'Trevi Fountain', 'day'), 'The scene: outside Trevi Fountain, sunset look.')
+  assert.equal(sceneContextLine({ setting: 'inside', subject: 'cafe', time: 'night', weather: 'clear' }), '[Scene: inside, cafe, night]')
+  assert.equal(sceneContextLine(undefined), null)
+})
+
+test('season and weather come from the date, hemisphere and WMO code', () => {
+  assert.equal(seasonFor(new Date(Date.UTC(2026, 10, 26)), 48.85), 'autumn')
+  assert.equal(seasonFor(new Date(Date.UTC(2026, 10, 26)), -33.9), 'spring')
+  assert.equal(weatherFromCode(61), 'rain')
+  assert.equal(weatherFromCode(73), 'snow')
+  assert.equal(weatherFromCode(2), 'clear')
+  assert.equal(weatherFromCode(undefined), undefined)
+})
+
+test('photos filter out non-images, small files, and maps or diagrams (whole words)', () => {
+  assert.ok(isUsablePhoto(scenePhoto('1', 'Photo')))
+  assert.ok(!isUsablePhoto(scenePhoto('2', 'City map')))
+  assert.ok(isUsablePhoto(scenePhoto('3', 'Plane trees on the Esplanade')))
+  assert.ok(!isUsablePhoto({ ...scenePhoto('4', 'Plan'), imageUrl: 'https://images.test/1600px-Plan.svg' }))
+  const usable = filterUsablePhotos([
+    { ...scenePhoto('5', 'Small'), imageUrl: 'https://images.test/200px-Small.jpg' },
+    // The thumbnail is always 640 px; only the scene image says how large the file is.
+    { ...scenePhoto('6', 'Large'), imageUrl: 'https://images.test/1600px-Large.jpg', thumbnailUrl: 'https://images.test/640px-Large.jpg' },
+    { ...scenePhoto('7', 'Diagram'), imageUrl: 'https://images.test/1600px-Diagram.jpg' },
+  ])
+  assert.deepEqual(usable.map((photo) => photo.id), ['6'])
+})
+
+test('a photo fits a scene value by its words or categories, and night by its capture time', () => {
+  const interior = scenePhoto('1', 'Café Marlette interior', { categories: ['Interiors of cafés in Paris'] })
+  const street = scenePhoto('2', 'Rue de Rivoli', { publishedAt: '2024:05:01 22:10:00' })
+  assert.ok(photoMatchesValue(interior, 'inside'))
+  assert.ok(!photoMatchesValue(interior, 'outside'))
+  assert.ok(photoMatchesValue(street, 'outside'))
+  assert.ok(photoMatchesValue(street, 'night'))
+  assert.ok(photoMatchesTime(street, 'night'))
+  assert.ok(!photoMatchesTime(scenePhoto('3', 'No date'), 'night'))
+})
+
+test('ranking keeps the required values and prefers the others, then the nearest', () => {
+  const photos = [
+    scenePhoto('far-night', 'Square at night', { distanceMeters: 400 }),
+    scenePhoto('near-day', 'Square', { distanceMeters: 20 }),
+    scenePhoto('inside', 'Church interior', { distanceMeters: 10 }),
+  ]
+  assert.deepEqual(rankPhotos(photos, { setting: 'outside', time: 'night', pinned: ['outside'] }).map((photo) => photo.id), ['far-night', 'near-day'])
+  assert.equal(bestPhotoFor(photos, { setting: 'inside', pinned: ['inside'] })?.id, 'inside')
+  assert.equal(bestPhotoFor(photos, { setting: 'terrace', pinned: ['terrace'] }), null)
+  assert.equal(nextPhoto(photos, { pinned: ['outside'] }, 'far-night')?.id, 'near-day')
+  assert.equal(nextPhoto(photos, { pinned: ['outside'] }, 'near-day')?.id, 'far-night')
+})
+
+test('chips only appear with matching photos, count with the current selection, and follow the plan order', () => {
+  const photos = [
+    scenePhoto('1', 'Cafe interior with coffee'),
+    scenePhoto('2', 'Cafe terrace at night'),
+    scenePhoto('3', 'Coffee on the terrace'),
+    scenePhoto('4', 'Pastry counter inside the cafe'),
+  ]
+  const chips = buildChips({ photos, place: { subcategory: 'cafe' }, context: { time: 'night' }, refine: undefined })
+  assert.deepEqual(chips.map((chip) => `${chip.value}:${chip.count}`), ['night:1', 'inside:2', 'terrace:2', 'coffee:2', 'pastry:1', 'counter:1'])
+  const refined = buildChips({ photos, place: { subcategory: 'cafe' }, context: { time: 'night' }, refine: { setting: 'terrace' } })
+  assert.equal(refined.find((chip) => chip.value === 'terrace')?.selected, true)
+  assert.equal(refined.find((chip) => chip.value === 'coffee')?.count, 1)
+  assert.equal(refined.some((chip) => chip.value === 'pastry'), false)
+  const cards = buildCards({ photos, chips: refined, refine: { setting: 'terrace' }, placeName: 'Café Marlette' })
+  assert.equal(cards[0].label, 'The terrace')
+  assert.equal(new Set(cards.map((card) => card.photo.id)).size, cards.length)
+})
+
+test('details from Commons categories need at least three photos', () => {
+  const fountain = (id: string) => scenePhoto(id, `Photo ${id}`, { categories: ['Fontaine Médicis', 'Fountains in the Jardin du Luxembourg'] })
+  assert.deepEqual(categoryDetails([fountain('1'), fountain('2')]), [])
+  assert.deepEqual(categoryDetails([fountain('1'), fountain('2'), fountain('3')]), ['fountain'])
+})
+
+test('keyword search text uses a location filter for each scope', () => {
+  const place = { id: 'p', name: 'Test', coordinates: [2.35, 48.85] as [number, number], source: 'map' as const }
+  assert.equal(sceneSearchQuery('cafe interior', place, 'here'), 'cafe interior nearcoord:500m,48.85000,2.35000')
+  assert.equal(sceneSearchQuery('rainy street', place, 'nearby'), 'rainy street nearcoord:2km,48.85000,2.35000')
+})
+
+test('solar times are right for the place in any device time zone', () => {
+  const hanoi: [number, number] = [105.85, 21.03]
+  const times = solarTimes(new Date(Date.UTC(2026, 10, 26, 5)), hanoi)
+  assert.ok(times)
+  // Published times for Hanoi on 26 November: sunrise about 06:14, sunset about 17:15 (UTC+7).
+  assert.ok(Math.abs(times.sunrise + 7 * 60 - (6 * 60 + 14)) < 6)
+  assert.ok(Math.abs(times.sunset + 7 * 60 - (17 * 60 + 15)) < 6)
+  assert.equal(dayPhaseFor(new Date(Date.UTC(2026, 10, 26, 5)), hanoi), 'day')
+  assert.equal(dayPhaseFor(new Date(Date.UTC(2026, 10, 26, 10)), hanoi), 'dusk')
+  assert.equal(dayPhaseFor(new Date(Date.UTC(2026, 10, 26, 13)), hanoi), 'night')
+  assert.equal(dayPhaseFor(new Date(Date.UTC(2026, 10, 25, 23)), hanoi), 'dawn')
+  const toSunset = minutesToSunset(new Date(Date.UTC(2026, 10, 26, 10)), hanoi)
+  assert.ok(toSunset !== null && toSunset > 0 && toSunset < 20)
+  assert.equal(solarTimes(new Date(Date.UTC(2026, 11, 21, 12)), [18.96, 69.65]), null)
+})
+
+test('sceneChanges setting normalizes and defaults to ask-me', () => {
+  assert.equal(normalizeSceneChanges('automatic'), 'automatic')
+  assert.equal(normalizeSceneChanges('only-when-i-choose'), 'only-when-i-choose')
+  assert.equal(normalizeSceneChanges('ask-me'), 'ask-me')
+  assert.equal(normalizeSceneChanges(undefined), 'ask-me')
+  assert.equal(normalizeSceneChanges('bogus'), 'ask-me')
+})
+
+test('thumbnail URLs only use widths Wikimedia serves', () => {
+  const url = 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/04/Palais.jpg/1920px-Palais.jpg?utm_source=commons.wikimedia.org'
+  // 640 returns HTTP 400 since Wikimedia limited thumbnail sizes; the next served width is used instead.
+  assert.equal(servedThumbWidth(640), 960)
+  assert.equal(servedThumbWidth(500), 500)
+  assert.equal(servedThumbWidth(9000), 3840)
+  assert.equal(thumbnailAtWidth(url, 500), 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/04/Palais.jpg/500px-Palais.jpg?utm_source=commons.wikimedia.org')
+  // Never wider than the source thumbnail, and original-file URLs are left alone.
+  assert.match(thumbnailAtWidth('https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Small.jpg/330px-Small.jpg', 500), /330px-Small\.jpg$/)
+  assert.equal(thumbnailAtWidth('https://upload.wikimedia.org/wikipedia/commons/a/ab/Small.jpg', 500), 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Small.jpg')
 })

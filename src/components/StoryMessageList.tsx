@@ -36,12 +36,14 @@ function CharacterAvatar({ imageUrl, side }: { name: string; imageUrl?: string |
 }
 
 function NovelEntry({ entry, props }: { entry: ChatEntry; props: Props }) {
+  if (entry.role === 'action') return <div className="message action story-entry-arrive" key={entry.id}><p>{entry.text}</p></div>
   const roleClass = entry.role === 'event' ? 'narration event' : entry.role === 'user' ? 'user-action' : 'narration'
   const shouldAnimate = entry.role === 'user' || entry.id === props.animatedEntryId
   return <div className={`message ${roleClass} ${shouldAnimate ? 'story-entry-arrive' : ''}`} key={entry.id}><p>{visibleText(entry, props)}</p></div>
 }
 
 function ChatEntryView({ entry, props }: { entry: ChatEntry; props: Props }) {
+  if (entry.role === 'action') return <div className="chat-narration chat-narration-action" key={entry.id}><p>{entry.text}</p></div>
   if (entry.role === 'event') return <div className="chat-narration chat-narration-event" key={entry.id}><span>Journey event</span><p>{entry.text}</p></div>
   if (entry.role === 'user') return <article className="chat-line chat-line-user story-entry-arrive" key={entry.id}>
     <div className="chat-bubble"><span className="chat-speaker">You</span><p>{entry.text}</p></div>
@@ -67,6 +69,7 @@ function ChatEntryView({ entry, props }: { entry: ChatEntry; props: Props }) {
 }
 
 function VisualNovelEntry({ entry, props }: { entry: ChatEntry; props: Props }) {
+  if (entry.role === 'action') return <p className="vn-action story-entry-arrive" key={entry.id}>{entry.text}</p>
   if (entry.role === 'event') return <div className="vn-event" key={entry.id}><span>Journey event</span><p>{entry.text}</p></div>
   if (entry.role === 'user') return <div className="vn-player-line story-entry-arrive" key={entry.id}><span>You</span><p>{entry.text}</p></div>
   const blocks = entry.storyTurn?.blocks ?? [{ id: `${entry.id}:1`, type: 'prose' as const, text: visibleText(entry, props) }]

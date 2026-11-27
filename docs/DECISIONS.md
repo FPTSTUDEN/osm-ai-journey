@@ -45,3 +45,9 @@ Conversation entries store explicit `user`, `assistant`, or `event` roles with s
 ## Browser-local companion art
 
 Uploaded companion illustrations are stored as image Blobs in IndexedDB and never uploaded. The feature is off by default, uses a dedicated store, and accepts only JPEG, PNG, and WebP files.
+
+## Scene control is rule-based
+
+Scene control never depends on the model. Scenes come from the user's picks, Do actions, fixed keyword lists, place-type vocabulary, the clock at the place and the weather. With AI narration, the chosen scene is sent to the model as `[Scene: …]` with an instruction not to change it, so the story follows the user. One broad Commons fetch serves a place; chip counts, cards and ranking are worked out locally, and at most two targeted keyword searches run per scene change. Search results are checked rather than trusted: photos must match the required values by whole words in their title, description or categories, or by capture time for night and sunset.
+
+A photo opened in the Place panel's detail view only previews as the scene; going back restores the chosen scene. Choosing a scene is done in the Scene panel and with the chips on the photo, and a hand pick locks the scene until the traveller moves to a new place.

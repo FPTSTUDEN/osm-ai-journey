@@ -1,5 +1,22 @@
 # Product Brief
 
+What each feature does today. For the principles and design rules every feature follows, see [`DESIGN.md`](DESIGN.md).
+
+## Chat-free story actions
+
+Story actions such as looking around, stepping into a place, and sitting are deterministic and add the traveller's action to the story immediately. Walk opens the map to choose where to go and adds nothing to the story until walk mode exists; it is hidden while the map is open. AI narration is optional: the browser-only Simple mode uses map facts and action templates, hides companion chat controls, and makes no model requests. AI mode lets supported actions request a separate companion reply; actions taken while a reply streams are queued for the next request.
+
+## Scene control
+
+The traveller steers what the scene shows instead of getting the nearest photo.
+
+- **Scene label.** The dialogue heading shows the scene, for example "Scene 02 · Inside · Night", with a lock icon when locked. It opens the Scene panel.
+- **Chips on the photo.** Up to four chips above the dialogue box (such as Night, Inside, Terrace, Coffee) switch straight to their best photo. Only chips with matching photos appear.
+- **Scene panel.** Shows the current photo, chips to refine with photo counts, up to four suggestion cards that each already have a photo, "Describe a scene" (a keyword search in a chosen area: Here, Nearby or Wider area), Another photo, Not this one (with Undo) and Lock.
+- **Scene changes.** Ask me (the default) shows a suggestion over the photo, such as "Show terrace?" after "let's sit on the terrace", or "Sunset in 20 min". Automatic changes the scene straight away. Only when I choose leaves it to the traveller's picks and actions. Suggestions close after 12 seconds or on the next action, pick or message, and appear at most every two minutes.
+- **Actions.** Step in, Look around and Sit down change the scene too; if no fitting photo exists nearby, the photo stays and a short notice says so.
+- **Story.** Each scene pick adds a line to the story ("The scene: terrace at Café Marlette.") and is saved with checkpoints, so rewinding restores it. Choosing a sunset photo at noon changes only the photo ("Sunset look"), not the story clock.
+
 ## Offline map zones
 
 The default zone follows the map when the viewport moves outside it. Leaving a cached default zone selects a new uncached zone while keeping the old cache available; manually adjusted zones remain fixed. Users can adjust the zone by dragging its map handles or editing its bounds, and choose a maximum tile zoom. The selected zone's label, center, and bounds are visible, and a new uncached area prompts users to cache it. Caching a zone downloads all requested OpenFreeMap vector tiles within the tile limit and builds a local search index from named point and classified polygon features.

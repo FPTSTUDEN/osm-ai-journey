@@ -1,5 +1,7 @@
 # Immersive redesign: implementation reference
 
+> The principles and layout contract below are kept up to date in [`../DESIGN.md`](../DESIGN.md), which wins where they differ. This file records how the redesign was built.
+
 Status: **implemented**, including the opening screen, dialogue/nameplate, typewriter, companion controls, panels,
 field notes, shared place details, map search, and panel/settings/journey ownership. `App.tsx` is below the WP-R1
 250-line target. The original work plan is in [`../plan/`](../plan/README.md).

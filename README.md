@@ -41,6 +41,6 @@ Run validation with `pnpm test:unit` and `pnpm test:e2e`.
 - User-created AI personas and free-form roleplay are supported.
 - OpenAI-compatible and local model endpoints share one provider contract.
 
-See [docs/PRODUCT.md](docs/PRODUCT.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+See [docs/DESIGN.md](docs/DESIGN.md) for the product's principles and design direction, [docs/PRODUCT.md](docs/PRODUCT.md) for what each feature does, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it's built.
 
 The implementation roadmap is tracked in [TODO.md](TODO.md).

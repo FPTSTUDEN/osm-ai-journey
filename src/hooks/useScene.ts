@@ -1,0 +1,384 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { searchScenePhotos, type SceneSearchScope } from '../providers/photos'
+import {
+  bestPhotoFor, buildCards, buildChips, firstSceneWithPhoto, nextPhoto, photoMatchesAll, rankPhotos,
+  type SceneCard, type SceneChip,
+} from '../providers/scenePhotos'
+import {
+  mergeTags, sceneLabel, tagFromKeywords, tagFromPlaceFacts, tagHasValue, tagValues, tagsForAction, valueLabel, withValue, withoutValue,
+  type SceneContext,
+} from '../providers/sceneTags'
+import type { JourneyActionType, Place, PlacePhoto, SceneChanges, SceneTag } from '../types/domain'
+
+const HIDDEN_PHOTOS_KEY = 'osm-ai-journey.hidden-photos.v2'
+/** Hidden photos across all places; the oldest are dropped first. */
+const HIDDEN_LIMIT = 200
+/** At most two targeted keyword searches per scene change (TODO-gameplay.md 4.4, photo request budget). */
+const SEARCHES_PER_SCENE_CHANGE = 2
+/** Banners: at most one every two minutes (TODO-gameplay.md 4.4, banner timing). */
+const BANNER_GAP_MS = 2 * 60 * 1000
+
+type HiddenPhoto = { placeId: string; photoId: string }
+
+function loadHiddenPhotos(): HiddenPhoto[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(HIDDEN_PHOTOS_KEY) ?? '[]') as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((item): item is HiddenPhoto => Boolean(item) && typeof item.placeId === 'string' && typeof item.photoId === 'string').slice(-HIDDEN_LIMIT)
+  } catch {
+    return []
+  }
+}
+
+function saveHiddenPhotos(hidden: HiddenPhoto[]) {
+  try {
+    localStorage.setItem(HIDDEN_PHOTOS_KEY, JSON.stringify(hidden))
+  } catch {
+    // Storage unavailable: hidden photos last for this session only.
+  }
+}
+
+export type SceneBannerState = {
+  id: string
+  icon: 'sun' | 'cloud' | 'snowflake' | 'pin'
+  message: string
+  acceptLabel: string
+  tag: SceneTag
+  photoId: string
+}
+
+type UseSceneOptions = {
+  place: Place | null
+  /** The broad batch of nearby photos for the place, already filtered to usable images. */
+  photos: PlacePhoto[]
+  sceneTag: SceneTag | undefined
+  setSceneTag: (tag: SceneTag | undefined) => void
+  scenePhotoId: string | undefined
+  setScenePhotoId: (id: string | undefined) => void
+  sceneChanges: SceneChanges
+  context: SceneContext
+  minutesToSunset: number | null
+  /** Records a scene the user picked as a story entry (no reply is requested). */
+  onScenePicked: (tag: SceneTag) => void
+}
+
+function dedupe(photos: PlacePhoto[]) {
+  const seen = new Set<string>()
+  return photos.filter((photo) => !seen.has(photo.id) && Boolean(seen.add(photo.id)))
+}
+
+/**
+ * The one place that owns scene state: the current tag and photo, the lock, the chips selected in the Scene panel,
+ * hidden photos, keyword searches and banners. The scene label, the chips on the photo and the Scene panel all read
+ * from here, so they never disagree.
+ */
+export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, setScenePhotoId, sceneChanges, context, minutesToSunset, onScenePicked }: UseSceneOptions) {
+  const placeId = place?.id ?? ''
+  const [locked, setLocked] = useState(false)
+  const [refine, setRefine] = useState<SceneTag | undefined>(undefined)
+  const [hidden, setHidden] = useState<HiddenPhoto[]>(loadHiddenPhotos)
+  const [undo, setUndo] = useState<HiddenPhoto | null>(null)
+  const [extraPhotos, setExtraPhotos] = useState<{ placeId: string; photos: PlacePhoto[] }>({ placeId: '', photos: [] })
+  const [messageValues, setMessageValues] = useState<string[]>([])
+  const [notice, setNotice] = useState<string | null>(null)
+  const [banner, setBanner] = useState<SceneBannerState | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchScope, setSearchScope] = useState<SceneSearchScope>('here')
+  const [search, setSearch] = useState<{ state: 'idle' | 'loading' | 'ready' | 'error' | 'offline'; results: PlacePhoto[]; words: string; message?: string }>({ state: 'idle', results: [], words: '' })
+  const searchesUsed = useRef(0)
+  const lastBannerAt = useRef(0)
+  const shownBanners = useRef(new Set<string>())
+
+  const isHidden = useCallback((photoId: string) => hidden.some((item) => item.placeId === placeId && item.photoId === photoId), [hidden, placeId])
+  const pool = useMemo(() => dedupe([...photos, ...(extraPhotos.placeId === placeId ? extraPhotos.photos : [])]).filter((photo) => !isHidden(photo.id)), [extraPhotos, isHidden, photos, placeId])
+
+  /**
+   * The scene as shown: what was chosen, filled in with the place facts (time, weather, season) that nobody chose.
+   * Facts are the lowest-priority source, so a chosen "Sunset" wins over the real time and reads "Sunset look".
+   */
+  const withFacts = useCallback((tag: SceneTag | undefined): SceneTag | undefined => {
+    if (!tag || !place) return tag
+    return { ...mergeTags(tag, tagFromPlaceFacts(place, context)), ...(tag.pinned ? { pinned: tag.pinned } : {}), ...(tag.custom ? { custom: tag.custom } : {}), ...(tag.placeId ? { placeId: tag.placeId } : {}) }
+  }, [context, place])
+  const shownTag = withFacts(sceneTag)
+  const explicitPhoto = scenePhotoId ? pool.find((photo) => photo.id === scenePhotoId) ?? null : null
+  const photo = explicitPhoto ?? bestPhotoFor(pool, shownTag) ?? pool[0] ?? null
+  const label = sceneTag?.custom ? `Custom: ${sceneTag.custom}` : sceneLabel(shownTag, context.time)
+
+  const addExtraPhotos = useCallback((found: PlacePhoto[]) => {
+    setExtraPhotos((current) => ({ placeId, photos: dedupe([...(current.placeId === placeId ? current.photos : []), ...found]) }))
+  }, [placeId])
+
+  const newSceneChange = useCallback(() => {
+    searchesUsed.current = 0
+    setBanner(null)
+    setNotice(null)
+  }, [])
+
+  // Arrival: a new place gets a fresh scene from place facts. A restored journey or checkpoint keeps its scene,
+  // because its tag already belongs to this place.
+  useEffect(() => {
+    if (!place || sceneTag?.placeId === place.id) return
+    const wasLocked = locked
+    setLocked(false)
+    setRefine(undefined)
+    setMessageValues([])
+    newSceneChange()
+    // Only the setting is stored; time, weather and season are filled in from the live place facts (see withFacts).
+    const subject = tagFromPlaceFacts(place, context).subject
+    setSceneTag({ placeId: place.id, setting: 'outside', ...(subject ? { subject } : {}), ...(sceneChanges === 'only-when-i-choose' ? {} : { pinned: ['outside'] }) })
+    setScenePhotoId(undefined)
+    if (wasLocked) setNotice('New place, scene unlocked')
+  // Only a change of place starts a new scene; the other values are read at that moment.
+  }, [place?.id])
+
+  // Once the first photo for a new scene is known, keep it: later clock or weather changes must not swap it
+  // silently. They go through the rules below (a banner in "Ask me", a change in "Automatic").
+  useEffect(() => {
+    if (!scenePhotoId && photo && sceneTag?.placeId === placeId) setScenePhotoId(photo.id)
+  }, [photo, placeId, sceneTag?.placeId, scenePhotoId, setScenePhotoId])
+
+  /** Apply a scene chosen by a rule (action, keywords, clock, weather). Keeps the current photo if none fits. */
+  const applyScene = useCallback((tag: SceneTag): boolean => {
+    const next = { ...tag, placeId }
+    const best = bestPhotoFor(pool, withFacts(next))
+    setSceneTag(next)
+    setScenePhotoId(best?.id ?? photo?.id)
+    return Boolean(best)
+  }, [photo?.id, placeId, pool, setSceneTag, setScenePhotoId, withFacts])
+
+  /** A scene the user picked by hand: it locks, and it becomes a story entry. */
+  const pickScene = useCallback((tag: SceneTag, chosen: PlacePhoto) => {
+    newSceneChange()
+    const next = { ...tag, placeId }
+    setSceneTag(next)
+    setScenePhotoId(chosen.id)
+    setLocked(true)
+    onScenePicked(next)
+  }, [newSceneChange, onScenePicked, placeId, setSceneTag, setScenePhotoId])
+
+  const runSearch = useCallback(async (words: string, scope: SceneSearchScope) => {
+    if (!place || !words.trim()) return []
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('offline')
+    const { photos: found } = await searchScenePhotos(place, words, scope)
+    const visible = found.filter((item) => !isHidden(item.id))
+    addExtraPhotos(visible)
+    return visible
+  }, [addExtraPhotos, isHidden, place])
+
+  /** Do actions change the scene straight away: they are the user's own choice, even when the scene is locked. */
+  const applyAction = useCallback(async (type: JourneyActionType) => {
+    const candidates = tagsForAction(type, place, sceneTag).map((tag) => ({ ...tag, pinned: tagValues({ setting: tag.setting, detail: tag.detail }) }))
+    if (!candidates.length || !place) return
+    newSceneChange()
+    let found = firstSceneWithPhoto(pool, candidates)
+    if (!found && searchesUsed.current < SEARCHES_PER_SCENE_CHANGE) {
+      searchesUsed.current += 1
+      try {
+        const words = `${place.name} ${candidates[0].setting === 'inside' ? 'interior' : valueLabel(candidates[0].setting ?? 'outside')}`
+        const extra = await runSearch(words, 'here')
+        found = firstSceneWithPhoto(dedupe([...pool, ...extra]), candidates)
+      } catch {
+        found = null
+      }
+    }
+    if (found) {
+      setSceneTag({ ...found.tag, placeId })
+      setScenePhotoId(found.photo.id)
+    } else {
+      setSceneTag({ ...candidates[0], placeId })
+      setScenePhotoId(photo?.id)
+      setNotice(`No photo of ${candidates[0].setting === 'inside' ? 'the inside' : valueLabel(candidates[0].setting ?? 'this').toLocaleLowerCase()} nearby; keeping this one.`)
+    }
+  }, [newSceneChange, photo?.id, place, placeId, pool, runSearch, sceneTag, setSceneTag, setScenePhotoId])
+
+  const showBanner = useCallback((next: SceneBannerState) => {
+    if (sceneChanges !== 'ask-me' || locked) return
+    if (shownBanners.current.has(next.id)) return
+    if (Date.now() - lastBannerAt.current < BANNER_GAP_MS) return
+    shownBanners.current.add(next.id)
+    lastBannerAt.current = Date.now()
+    setBanner(next)
+  }, [locked, sceneChanges])
+
+  /** Keywords in the user's message: a suggestion in "Ask me", a change in "Automatic", nothing otherwise. */
+  const noteMessage = useCallback((text: string) => {
+    const fromMessage = tagFromKeywords(text)
+    const values = tagValues(fromMessage).filter((value) => !tagHasValue(sceneTag, value))
+    setMessageValues(values)
+    if (!values.length || locked || sceneChanges === 'only-when-i-choose') return
+    let tag: SceneTag = { ...(sceneTag ?? {}) }
+    for (const value of values) tag = withValue(tag, value)
+    tag.pinned = [...new Set([tag.setting ?? 'outside', ...values])]
+    const best = bestPhotoFor(pool, tag)
+    if (!best) return
+    if (sceneChanges === 'automatic') {
+      newSceneChange()
+      applyScene(tag)
+      return
+    }
+    showBanner({ id: `message:${placeId}:${values.join('+')}:${Date.now()}`, icon: 'pin', message: `Show ${values.map((value) => valueLabel(value).toLocaleLowerCase()).join(', ')}?`, acceptLabel: 'Show it', tag, photoId: best.id })
+  }, [applyScene, locked, newSceneChange, placeId, pool, sceneChanges, sceneTag, showBanner])
+
+  // Sunset soon: one suggestion per place and day, within 30 minutes before sunset.
+  useEffect(() => {
+    if (!place || minutesToSunset === null || minutesToSunset <= 0 || minutesToSunset > 30) return
+    const tag: SceneTag = { ...withValue(sceneTag, 'sunset'), pinned: [...new Set([sceneTag?.setting ?? 'outside', 'sunset'])] }
+    const best = bestPhotoFor(pool, tag)
+    if (!best) return
+    showBanner({ id: `sunset:${place.id}:${new Date().toDateString()}`, icon: 'sun', message: `Sunset in ${Math.round(minutesToSunset)} min`, acceptLabel: 'Show sunset look', tag, photoId: best.id })
+  // Re-evaluated when the minutes change or photos arrive; the scene tag is read at that moment.
+  }, [minutesToSunset, place?.id, pool])
+
+  // Weather turns to rain or snow at the place: a suggestion, or a change in "Automatic".
+  const lastWeather = useRef(context.weather)
+  useEffect(() => {
+    const previous = lastWeather.current
+    lastWeather.current = context.weather
+    if (!place || !context.weather || context.weather === 'clear' || context.weather === previous || locked) return
+    const tag: SceneTag = { ...withValue(sceneTag, context.weather), pinned: [...new Set([sceneTag?.setting ?? 'outside', context.weather])] }
+    const best = bestPhotoFor(pool, tag)
+    if (!best) return
+    if (sceneChanges === 'automatic') applyScene(tag)
+    else showBanner({ id: `weather:${place.id}:${context.weather}`, icon: context.weather === 'snow' ? 'snowflake' : 'cloud', message: context.weather === 'snow' ? 'It’s snowing' : 'It’s raining', acceptLabel: context.weather === 'snow' ? 'Show snow' : 'Show rain', tag, photoId: best.id })
+  }, [context.weather])
+
+  // The clock moves on (day to dusk, dusk to night): in "Automatic" the photo follows, unless locked.
+  const lastTime = useRef(context.time)
+  useEffect(() => {
+    const previous = lastTime.current
+    lastTime.current = context.time
+    if (!place || context.time === previous || locked || sceneChanges !== 'automatic' || !sceneTag || sceneTag.time) return
+    applyScene(sceneTag)
+  }, [context.time])
+
+  const acceptBanner = useCallback(() => {
+    if (!banner) return
+    const chosen = pool.find((item) => item.id === banner.photoId)
+    setBanner(null)
+    if (chosen) pickScene(banner.tag, chosen)
+  }, [banner, pickScene, pool])
+
+  const dismissBanner = useCallback(() => setBanner(null), [])
+  /** The next action, scene pick or message closes a banner and clears notices. */
+  const notifyActivity = useCallback(() => {
+    setBanner(null)
+    setNotice(null)
+  }, [])
+
+  // Chips and cards, all worked out locally from the photo pool.
+  const chips = useMemo(() => buildChips({ photos: pool, place, context, refine, messageValues }), [context, messageValues, place, pool, refine])
+  const cards = useMemo(() => buildCards({ photos: pool, chips, refine, placeName: place?.name }), [chips, place?.name, pool, refine])
+  /** Chips on the photo: the top ones that would change the current scene. */
+  const photoChips = useMemo(() => buildChips({ photos: pool, place, context, refine: undefined, messageValues })
+    .filter((chip) => !tagHasValue(sceneTag, chip.value) && !(chip.value === 'outside' && !sceneTag?.setting))
+    .slice(0, 4), [context, messageValues, place, pool, sceneTag])
+
+  const toggleRefine = useCallback((value: string) => {
+    setRefine((current) => tagHasValue(current, value) ? withoutValue(current, value) : withValue(current, value))
+  }, [])
+
+  // When the selected chips leave fewer than 3 photos, one targeted search fills in (within the budget).
+  useEffect(() => {
+    const values = tagValues(refine)
+    if (!place || !values.length || searchesUsed.current >= SEARCHES_PER_SCENE_CHANGE) return
+    if (pool.filter((item) => photoMatchesAll(item, values)).length >= 3) return
+    searchesUsed.current += 1
+    void runSearch(`${place.subcategory ?? place.category ?? place.name} ${values.join(' ')}`, 'here').catch(() => undefined)
+  }, [refine])
+
+  const pickCard = useCallback((card: SceneCard) => {
+    pickScene(card.tag, card.photo)
+    setRefine(undefined)
+  }, [pickScene])
+
+  /** A chip on the photo switches straight to its best photo, keeping the current setting when a photo fits both. */
+  const pickPhotoChip = useCallback((chip: SceneChip) => {
+    const tag = withValue(sceneTag, chip.value)
+    const keepSetting = chip.kind !== 'setting' && sceneTag?.setting ? [sceneTag.setting] : []
+    const strict: SceneTag = { ...tag, pinned: [...keepSetting, chip.value] }
+    const loose: SceneTag = { ...tag, pinned: [chip.value] }
+    const best = bestPhotoFor(pool, strict)
+    if (best) pickScene(strict, best)
+    else {
+      const fallback = bestPhotoFor(pool, loose)
+      if (fallback) pickScene(loose, fallback)
+    }
+  }, [pickScene, pool, sceneTag])
+
+  /** A photo picked by hand (gallery, search result) becomes the scene and locks it. */
+  const pickPhoto = useCallback((chosen: PlacePhoto, tag?: SceneTag) => {
+    addExtraPhotos([chosen])
+    pickScene(tag ?? { ...(sceneTag ?? {}), pinned: [] }, chosen)
+  }, [addExtraPhotos, pickScene, sceneTag])
+
+  const anotherPhoto = useCallback(() => {
+    const next = nextPhoto(pool, shownTag, photo?.id)
+    if (next && next.id !== photo?.id) {
+      setScenePhotoId(next.id)
+      setLocked(true)
+    }
+  }, [photo?.id, pool, setScenePhotoId, shownTag])
+
+  const hideCurrent = useCallback(() => {
+    if (!photo || !placeId) return
+    const entry = { placeId, photoId: photo.id }
+    const rest = pool.filter((item) => item.id !== photo.id)
+    const next = rankPhotos(rest, shownTag)[0] ?? rest[0]
+    setHidden((current) => {
+      const updated = [...current.filter((item) => !(item.placeId === placeId && item.photoId === photo.id)), entry].slice(-HIDDEN_LIMIT)
+      saveHiddenPhotos(updated)
+      return updated
+    })
+    setUndo(entry)
+    setScenePhotoId(next?.id)
+  }, [photo, placeId, pool, setScenePhotoId, shownTag])
+
+  const undoHide = useCallback(() => {
+    if (!undo) return
+    setHidden((current) => {
+      const updated = current.filter((item) => !(item.placeId === undo.placeId && item.photoId === undo.photoId))
+      saveHiddenPhotos(updated)
+      return updated
+    })
+    if (undo.placeId === placeId) setScenePhotoId(undo.photoId)
+    setUndo(null)
+  }, [placeId, setScenePhotoId, undo])
+
+  const describe = useCallback(async () => {
+    const words = searchQuery.trim()
+    if (!place || !words) return
+    const local = rankPhotos(pool, { ...tagFromKeywords(words), pinned: tagValues(tagFromKeywords(words)) })
+    const localMatches = tagValues(tagFromKeywords(words)).length ? local : []
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setSearch({ state: localMatches.length ? 'ready' : 'offline', results: localMatches.slice(0, 12), words, message: 'Searching needs a connection; showing photos already loaded.' })
+      return
+    }
+    setSearch({ state: 'loading', results: localMatches.slice(0, 12), words })
+    try {
+      const found = await runSearch(words, searchScope)
+      setSearch({ state: 'ready', results: dedupe([...localMatches, ...found]).slice(0, 12), words })
+    } catch (error) {
+      setSearch({ state: 'error', results: localMatches.slice(0, 12), words, message: error instanceof Error ? error.message : 'Search failed' })
+    }
+  }, [place, pool, runSearch, searchQuery, searchScope])
+
+  const pickSearchResult = useCallback((chosen: PlacePhoto) => {
+    const fromWords = tagFromKeywords(search.words)
+    const values = tagValues(fromWords)
+    const tag: SceneTag = { ...(sceneTag ?? {}), ...fromWords, pinned: values, ...(values.length ? {} : { custom: search.words }) }
+    if (values.length) delete tag.custom
+    pickPhoto(chosen, tag)
+  }, [pickPhoto, sceneTag, search.words])
+
+  return {
+    photo, pool, sceneTag: shownTag, label, locked, notice, banner, undo, chips, photoChips, cards, refine,
+    search, searchQuery, setSearchQuery, searchScope, setSearchScope,
+    toggleLock: () => setLocked((current) => !current),
+    unlock: () => setLocked(false),
+    toggleRefine, pickCard, pickPhotoChip, pickPhoto, pickSearchResult, anotherPhoto, hideCurrent, undoHide,
+    clearUndo: () => setUndo(null), describe, applyAction, noteMessage, acceptBanner, dismissBanner, notifyActivity,
+  }
+}
+
+export type SceneState = ReturnType<typeof useScene>

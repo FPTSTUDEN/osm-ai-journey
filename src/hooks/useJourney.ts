@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { deleteActiveJourney, loadActiveJourney, saveActiveJourney } from '../storage/journey'
 import { newEntry, starterEntries, STARTER_MESSAGE } from '../storage/messages'
-import type { ChatEntry, JourneyConversation, JourneyLeg, JourneyState, JourneyTimeline, MapViewport, NarrativeEvent, Place, StoryBranch, StoryCheckpoint, StoryProgress } from '../types/domain'
+import type { ChatEntry, JourneyConversation, JourneyLeg, JourneyState, JourneyTimeline, MapViewport, NarrativeEvent, Place, SceneTag, StoryBranch, StoryCheckpoint, StoryProgress } from '../types/domain'
 import { latestStoryStop } from '../providers/storyFormat'
 import { DEFAULT_PERSONA_ID } from '../providers/config'
 import { SAVED_PLACES_LIMIT } from '../storage/journeyTransfer'
@@ -18,7 +18,7 @@ function newConversation(messages = starterEntries()): JourneyConversation {
 
 function emptyJourney(): JourneyState {
   const conversation = newConversation()
-  return { id: 'active', personaId: DEFAULT_PERSONA_ID, currentDestination: null, mapViewport: null, destinationHistory: [], currentScene: 1, messages: conversation.messages, knownPeople: [], knownEntities: [], userFacts: [], narrativeEvents: [], conversationSummary: '', storyProgress: null, legs: [], branches: [], conversations: [conversation], activeConversationId: conversation.id }
+  return { id: 'active', personaId: DEFAULT_PERSONA_ID, currentDestination: null, mapViewport: null, destinationHistory: [], currentScene: 1, sceneTag: undefined, scenePhotoId: undefined, messages: conversation.messages, knownPeople: [], knownEntities: [], userFacts: [], narrativeEvents: [], conversationSummary: '', storyProgress: null, legs: [], branches: [], conversations: [conversation], activeConversationId: conversation.id }
 }
 
 export function newJourneyEvent(type: NarrativeEvent['type'], text: string, placeId?: string): NarrativeEvent {
@@ -32,6 +32,8 @@ export function useJourney() {
   const [messages, setMessages] = useState<ChatEntry[]>(starterEntries)
   const [destinationHistory, setDestinationHistory] = useState<Place[]>([])
   const [currentScene, setCurrentScene] = useState(1)
+  const [sceneTag, setSceneTag] = useState<SceneTag | undefined>(undefined)
+  const [scenePhotoId, setScenePhotoId] = useState<string | undefined>(undefined)
   const [narrativeEvents, setNarrativeEvents] = useState<NarrativeEvent[]>([])
   const [knownPeople, setKnownPeople] = useState<string[]>([])
   const [knownEntities, setKnownEntities] = useState<string[]>([])
@@ -52,7 +54,7 @@ export function useJourney() {
   const [journeyLoadAttempt, setJourneyLoadAttempt] = useState(0)
 
   function timeline(): JourneyTimeline {
-    return { personaId, currentDestination: selectedPlace, mapViewport, destinationHistory, currentScene, messages, knownPeople, knownEntities, userFacts, narrativeEvents, conversationSummary, storyProgress, legs }
+    return { personaId, currentDestination: selectedPlace, mapViewport, destinationHistory, currentScene, sceneTag, scenePhotoId, messages, knownPeople, knownEntities, userFacts, narrativeEvents, conversationSummary, storyProgress, legs }
   }
 
   function checkpoint(): StoryCheckpoint {
@@ -88,6 +90,8 @@ export function useJourney() {
     setMapViewport(snapshot.mapViewport ?? null)
     setDestinationHistory(snapshot.destinationHistory)
     setCurrentScene(snapshot.currentScene)
+    setSceneTag(snapshot.sceneTag)
+    setScenePhotoId(snapshot.scenePhotoId)
     setMessages(snapshot.messages)
     setNarrativeEvents(snapshot.narrativeEvents)
     setKnownPeople(snapshot.knownPeople)
@@ -105,6 +109,8 @@ export function useJourney() {
     setMapViewport(snapshot.mapViewport ?? null)
     setDestinationHistory(snapshot.destinationHistory)
     setCurrentScene(snapshot.currentScene)
+    setSceneTag(snapshot.sceneTag)
+    setScenePhotoId(snapshot.scenePhotoId)
     setNarrativeEvents(snapshot.narrativeEvents)
     setKnownPeople(snapshot.knownPeople)
     setKnownEntities(snapshot.knownEntities)
@@ -202,6 +208,8 @@ export function useJourney() {
     setMapViewport(journey.mapViewport ?? null)
     setDestinationHistory(journey.destinationHistory)
     setCurrentScene(journey.currentScene)
+    setSceneTag(journey.sceneTag)
+    setScenePhotoId(journey.scenePhotoId)
     setKnownPeople(journey.knownPeople)
     setKnownEntities(journey.knownEntities)
     setUserFacts(journey.userFacts)
@@ -225,6 +233,8 @@ export function useJourney() {
     setMapViewport(journey.mapViewport ?? null)
     setDestinationHistory(journey.destinationHistory)
     setCurrentScene(journey.currentScene)
+    setSceneTag(journey.sceneTag)
+    setScenePhotoId(journey.scenePhotoId)
     setKnownPeople(journey.knownPeople)
     setKnownEntities(journey.knownEntities)
     setUserFacts(journey.userFacts)
@@ -311,7 +321,8 @@ export function useJourney() {
   }
 
   function appendArrival(text: string, type: NarrativeEvent['type'], placeId: string) {
-    setMessages((current) => current.length === 1 && current[0].text === STARTER_MESSAGE ? [newEntry('event', text)] : [...current, newEntry('event', text)])
+    const arrivalEntry = { ...newEntry('event', text), placeId }
+    setMessages((current) => current.length === 1 && current[0].text === STARTER_MESSAGE ? [arrivalEntry] : [...current, arrivalEntry])
     setNarrativeEvents((current) => [...current, newJourneyEvent(type, text, placeId)])
     setStoryProgress(null)
   }
@@ -334,6 +345,8 @@ export function useJourney() {
     messages, setMessages,
     destinationHistory, setDestinationHistory,
     currentScene, setCurrentScene,
+    sceneTag, setSceneTag,
+    scenePhotoId, setScenePhotoId,
     narrativeEvents, setNarrativeEvents,
     knownPeople, setKnownPeople,
     knownEntities, setKnownEntities,

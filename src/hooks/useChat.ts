@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { shouldSummarize } from './chat'
 import { newEntry } from '../storage/messages'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from '../providers/config'
+import { recordJourneyAction } from '../providers/journeyActions'
 import { parseStoryResponse, storyStopIndex, storyStops, storyTurnToText, trimHistoryAtStoryStop } from '../providers/storyFormat'
 import type { PlaceContext } from '../providers/enrichment'
 import type { WeatherResult } from '../providers/weather'
-import type { ChatEntry, JourneyState, Place, PlacePhoto, StoryCheckpoint, StoryProgress, UserSettings } from '../types/domain'
+import type { ChatEntry, JourneyActionType, JourneyState, Place, PlacePhoto, StoryCheckpoint, StoryProgress, UserSettings } from '../types/domain'
 
 type PlaceData = {
   context: PlaceContext | null
@@ -32,6 +33,12 @@ type UseChatOptions = {
   onUserMessage: (text: string) => void
 }
 
+type SendOptions = {
+  role?: 'user' | 'action'
+  actionEntry?: ChatEntry
+  followup?: boolean
+}
+
 export function useChat({
   entries,
   setEntries,
@@ -55,11 +62,14 @@ export function useChat({
   const [summaryState, setSummaryState] = useState<'idle' | 'loading'>('idle')
   const chatAbort = useRef<AbortController | null>(null)
   const summaryRun = useRef(0)
+  const queuedActionReply = useRef(false)
+  const lastRequestRole = useRef<'user' | 'action'>('user')
 
   useEffect(() => () => chatAbort.current?.abort(), [])
 
   useEffect(() => {
-    if (!journeyReady || summaryState === 'loading' || !shouldSummarize(entries.length, summaryMessageCount)) return
+    if (settings.narrationMode === 'simple' || !settings.llmBaseUrl.trim() || !settings.llmModel.trim()
+      || !journeyReady || summaryState === 'loading' || !shouldSummarize(entries.length, summaryMessageCount)) return
     setSummaryState('loading')
     const run = ++summaryRun.current
     const config = { baseUrl: settings.llmBaseUrl, model: settings.llmModel, apiKey: settings.llmApiKey }
@@ -75,8 +85,11 @@ export function useChat({
     })
   }, [entries, journeyReady, setConversationSummary, setSummaryMessageCount, settings, summaryMessageCount, summaryState])
 
-  function send(text: string, retrying = false, rewindTo?: StoryProgress | null) {
-    if (!text || llmState === 'loading') return
+  function send(text: string, retrying = false, rewindTo?: StoryProgress | null, options: SendOptions = {}) {
+    const role = options.role ?? 'user'
+    const followup = options.followup ?? false
+    if ((!text && !followup) || settings.narrationMode === 'simple' || !settings.llmBaseUrl.trim() || !settings.llmModel.trim()
+      || (chatAbort.current && !followup)) return
     const lastUserIndex = retrying ? entries.map((entry) => entry.role === 'user').lastIndexOf(true) : -1
     const retryEntry = lastUserIndex >= 0 ? entries[lastUserIndex] : null
     const history = retrying && lastUserIndex >= 0 ? entries.slice(0, lastUserIndex) : entries
@@ -85,13 +98,18 @@ export function useChat({
     const shouldFork = !retrying && rewindTo != null && rewindIndex >= 0 && rewindIndex < stops.length - 1
     const targetStop = shouldFork ? stops[rewindIndex] : null
     const targetEntryIndex = targetStop ? entries.findIndex((entry) => entry.id === targetStop.entryId) : -1
-    const turnUserEntry = targetEntryIndex >= 0 ? entries.slice(0, targetEntryIndex).reverse().find((entry) => entry.role === 'user') : undefined
+    const turnUserEntry = targetEntryIndex >= 0 ? entries.slice(0, targetEntryIndex).reverse().find((entry) => entry.role === 'user' || entry.role === 'action') : undefined
     const checkpointAtTurn = (shouldFork ? turnUserEntry?.checkpoint : retryEntry?.checkpoint) ?? checkpoint
     const activeHistory = targetStop ? trimHistoryAtStoryStop(entries, targetStop) : history
-    const userEntry = retryEntry && retrying
+    const inputEntry = followup ? null : retryEntry && retrying
       ? { ...retryEntry, id: crypto.randomUUID(), text, checkpoint: checkpointAtTurn, createdAt: new Date().toISOString() }
-      : newEntry('user', text, checkpointAtTurn)
+      : role === 'action' ? options.actionEntry ?? newEntry('action', text, checkpointAtTurn) : newEntry('user', text, checkpointAtTurn)
     const requestHistory = retrying ? history : activeHistory
+    const displayHistory = inputEntry
+      ? role === 'action' ? recordJourneyAction(requestHistory, inputEntry) : [...requestHistory, inputEntry]
+      : requestHistory
+    const replyInsertIndex = displayHistory.length
+    const contextHistory = inputEntry && role === 'action' ? recordJourneyAction(requestHistory, inputEntry) : requestHistory
     const requestJourney = shouldFork
       ? { ...journey, personaId: checkpointAtTurn.personaId ?? journey.personaId, destinationHistory: checkpointAtTurn.destinationHistory, currentScene: checkpointAtTurn.currentScene, knownPeople: checkpointAtTurn.knownPeople, knownEntities: checkpointAtTurn.knownEntities, userFacts: checkpointAtTurn.userFacts, conversationSummary: checkpointAtTurn.conversationSummary ?? '' }
       : journey
@@ -112,10 +130,13 @@ export function useChat({
     const requestContext = placeIsAtCheckpoint && placeData.contextState === 'ready' ? placeData.context : null
     const requestWeather = placeIsAtCheckpoint ? placeData.weather : null
     setAnimatedEntryId(reply.id)
-    if (shouldFork && targetStop) onForkTimeline([...activeHistory, userEntry], checkpointAtTurn, targetStop)
-    else setEntries([...requestHistory, userEntry])
+    if (inputEntry) {
+      if (shouldFork && targetStop) onForkTimeline(displayHistory, checkpointAtTurn, targetStop)
+      else setEntries(displayHistory)
+    }
     onStoryProgressChange(null)
-    if (!retrying) onUserMessage(text)
+    if (!followup && !retrying && role === 'user') onUserMessage(text)
+    if (!followup) lastRequestRole.current = role
     setLlmState('loading')
     setLlmError('')
     chatAbort.current?.abort()
@@ -128,7 +149,9 @@ export function useChat({
       if (!content) return
       const firstDelta = !assistantStarted
       assistantStarted = true
-      setEntries((current) => firstDelta ? [...current, { ...reply, text: content }] : current.map((entry) => entry.id === reply.id ? { ...entry, text: entry.text + content } : entry))
+      setEntries((current) => firstDelta
+        ? [...current.slice(0, replyInsertIndex), { ...reply, text: content }, ...current.slice(replyInsertIndex)]
+        : current.map((entry) => entry.id === reply.id ? { ...entry, text: entry.text + content } : entry))
     }
     const liveWeather = requestWeather
       ? `${requestWeather.data.weatherCode}, ${requestWeather.data.temperatureC}°C, ${requestWeather.source}`
@@ -138,8 +161,8 @@ export function useChat({
       const chatMessages = buildJourneyContext({
         settings: requestSettings,
         selectedPlace: requestPlace,
-        messages: requestHistory,
-        userMessage: text,
+        messages: contextHistory,
+        userMessage: role === 'user' ? text : '',
         liveWeather,
         destinationPhotos: requestPhoto ? [requestPhoto] : [],
         placeContext: requestContext,
@@ -168,7 +191,7 @@ export function useChat({
       const displayText = storyTurnToText(storyTurn)
       setEntries((current) => current.some((entry) => entry.id === reply.id)
         ? current.map((entry) => entry.id === reply.id ? { ...entry, text: displayText, storyTurn } : entry)
-        : [...current, { ...reply, text: displayText, storyTurn }])
+        : [...current.slice(0, replyInsertIndex), { ...reply, text: displayText, storyTurn }, ...current.slice(replyInsertIndex)])
       onStoryProgressChange({ entryId: reply.id, blockIndex: 0 })
       setLlmState('idle')
       chatAbort.current = null
@@ -180,13 +203,51 @@ export function useChat({
     })
   }
 
+  function performAction(action: { type: JourneyActionType; text: string; placeId?: string; requestsReply: boolean }) {
+    if (!action.text.trim()) return
+    const actionEntry: ChatEntry = {
+      ...newEntry('action', action.text, checkpoint),
+      actionType: action.type,
+      ...(action.placeId ? { placeId: action.placeId } : {}),
+    }
+    const shouldRequestReply = action.requestsReply && settings.narrationMode !== 'simple' && Boolean(settings.llmBaseUrl.trim() && settings.llmModel.trim())
+    if (chatAbort.current) {
+      setEntries((current) => recordJourneyAction(current, actionEntry))
+      if (shouldRequestReply) queuedActionReply.current = true
+      onStoryProgressChange(null)
+      return
+    }
+    if (!shouldRequestReply) {
+      setEntries((current) => recordJourneyAction(current, actionEntry))
+      onStoryProgressChange(null)
+      return
+    }
+    send(action.text, false, null, { role: 'action', actionEntry })
+  }
+
+  useEffect(() => {
+    if (!queuedActionReply.current || chatAbort.current) return
+    if (settings.narrationMode === 'simple' || !settings.llmBaseUrl.trim() || !settings.llmModel.trim()) {
+      queuedActionReply.current = false
+      return
+    }
+    queuedActionReply.current = false
+    send('', false, null, { followup: true })
+  }, [entries, llmState, settings.llmBaseUrl, settings.llmModel, settings.narrationMode])
+
   function cancel() {
+    queuedActionReply.current = false
     chatAbort.current?.abort()
     chatAbort.current = null
     setLlmState('idle')
   }
 
   function retry() {
+    if (lastRequestRole.current === 'action') {
+      setLlmError('')
+      send('', false, null, { followup: true })
+      return
+    }
     const lastUser = entries.slice().reverse().find((entry) => entry.role === 'user')
     if (lastUser) {
       setLlmError('')
@@ -206,5 +267,5 @@ export function useChat({
     setSummaryState('idle')
   }
 
-  return { llmState, llmError, animatedEntryId, summaryState, send, cancel, retry, clearError, reset }
+  return { llmState, llmError, animatedEntryId, summaryState, send, performAction, cancel, retry, clearError, reset }
 }

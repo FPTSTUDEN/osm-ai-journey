@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Osm AI Journey · proposed · Scene control: chips, cards, Do / Say</title>
+<style>
+/* ===== Shared tokens + components for the proposed mockup family (01-04) =====
+   Layout contract (mirrors the shipped build):
+     left slot   : Map panel            right slot : Place / Journal (stack) / Field notes (overlay)
+     bottom      : dialogue box + free-text bar     dock : left, vertically centred
+   Wide screens: the dialogue box sits BESIDE open panels (insets --l / --r).
+   <=1100px    : box goes full width; panels are height-limited so they never overlap it.
+   <=520px     : dock becomes a bottom bar, panels become top sheets. */
+:root{--ink:#f1f4ec;--soft:#cdd8ce;--faint:#9fb4a4;--acc:#c5e3a4;--accd:#9cbd83;--amber:#e3c48a;--sky:#93cdf0;--teal:#8fc9bf;
+  --glass:rgba(14,21,19,.64);--gs:rgba(11,17,15,.92);--box:rgba(10,15,14,.86);--hair:rgba(150,180,155,.26);
+  --serif:Georgia,'Times New Roman',serif;--mono:ui-monospace,Menlo,monospace;--sans:ui-sans-serif,system-ui,sans-serif;
+  --pw:min(340px,calc(50vw - 72px))}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--sans);color:var(--ink);background:#09100e;overflow:hidden}
+button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-.14em;flex:none}
+.eyebrow{font:500 10px/1.2 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--faint)}
+
+/* ---- stage layers ---- */
+.stage{position:fixed;inset:0;overflow:hidden}
+.stage.has-l{--l:calc(94px + var(--pw) + 16px)}
+.stage.has-r{--r:calc(24px + var(--pw) + 16px)}
+.map{position:absolute;inset:0;background:radial-gradient(circle at 30% 24%,rgba(76,120,96,.42),transparent 40%),radial-gradient(circle at 76% 70%,rgba(60,95,110,.42),transparent 44%),linear-gradient(135deg,#1a2e29,#152625 55%,#101f20)}
+.map:before{content:"";position:absolute;inset:-10%;background-image:linear-gradient(90deg,rgba(200,220,200,.06) 1px,transparent 1px),linear-gradient(0deg,rgba(200,220,200,.05) 1px,transparent 1px),linear-gradient(28deg,rgba(220,235,210,.08) 2px,transparent 3px);background-size:84px 84px,84px 84px,320px 320px;opacity:.7}
+.map.dim{filter:blur(2px) brightness(.7)}
+.pin{position:absolute;width:12px;height:12px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:var(--accd);opacity:.5}
+.pin.hot{background:var(--acc);opacity:.95;box-shadow:0 0 0 6px rgba(197,227,164,.15)}
+.scene{position:absolute;inset:0;background-size:cover;background-position:center 38%;-webkit-mask-image:radial-gradient(130% 115% at 50% 40%,#000 55%,transparent 92%);mask-image:radial-gradient(130% 115% at 50% 40%,#000 55%,transparent 92%)}
+.scene:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(9,16,14,.45) 0,transparent 22%,transparent 38%,rgba(9,16,14,.74) 76%,rgba(9,16,14,.96) 100%)}
+.grade{position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 50% 42%,transparent 42%,rgba(9,16,14,.62)),linear-gradient(0deg,rgba(80,60,35,.12),rgba(40,60,95,.14))}
+
+/* ---- top chrome ---- */
+.top{position:absolute;z-index:20;top:20px;left:24px;right:24px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.mark{display:grid;place-items:center;flex:none;width:36px;height:36px;border:1px solid rgba(197,227,164,.5);border-radius:11px;color:var(--acc);font-size:18px;background:var(--glass);backdrop-filter:blur(10px)}
+.brand h1{font:600 15px/1 var(--serif);margin-top:3px}
+.ta{display:flex;align-items:center;gap:10px}
+.toggle{display:flex;padding:3px;border-radius:999px;border:1px solid var(--hair);background:var(--glass);backdrop-filter:blur(10px)}
+.toggle button{padding:7px 13px;border-radius:999px;font:500 10px var(--mono);color:var(--faint);letter-spacing:.05em}
+.toggle .on{background:var(--acc);color:#132119}
+.gb{display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 13px;border-radius:999px;border:1px solid var(--hair);background:var(--glass);backdrop-filter:blur(10px);color:var(--soft);font:11px var(--mono)}
+.gb[aria-pressed=true]{border-color:var(--accd);color:var(--acc);background:rgba(197,227,164,.14)}
+.gb.sq{width:38px;padding:0;justify-content:center;font-size:16px}
+
+/* ---- dock (left, vertically centred) ---- */
+.dock{position:absolute;z-index:17;left:24px;top:50%;transform:translateY(-50%);display:grid;gap:8px}
+.dockbtn{display:grid;place-items:center;gap:4px;width:58px;min-height:58px;padding:9px 4px;border-radius:14px;border:1px solid var(--hair);background:var(--glass);backdrop-filter:blur(12px);color:var(--soft);font-size:18px}
+.dockbtn span{font:8px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.dockbtn.active{border-color:var(--accd);background:rgba(197,227,164,.18);color:var(--acc)}
+.dockbtn.active span{color:var(--accd)}
+.dockbtn.dis{opacity:.38;cursor:not-allowed}
+
+/* ---- scene label, provenance, mock-only flag ---- */
+.sceneid{position:absolute;z-index:18;top:20px;left:50%;transform:translateX(-50%);text-align:center;pointer-events:none;text-shadow:0 1px 12px #000,0 0 3px #000}
+.sceneid .nm{font:500 17px var(--serif);margin-top:3px}
+.note{position:absolute;z-index:16;right:24px;bottom:6px;font:9px var(--mono);color:rgba(190,210,194,.72);letter-spacing:.02em}
+.note a{color:var(--accd);text-decoration:none;border-bottom:1px solid rgba(156,189,131,.5)}
+.mockflag{position:absolute;z-index:16;left:24px;bottom:6px;padding:1px 6px;border:1px dashed rgba(227,196,138,.4);border-radius:4px;font:9px var(--mono);color:rgba(227,196,138,.8)}
+
+/* ---- panels ---- */
+.panel{position:absolute;z-index:18;top:84px;display:flex;flex-direction:column;width:var(--pw);max-height:calc(100vh - 404px);min-height:200px;border-radius:16px;border:1px solid var(--hair);background:var(--gs);backdrop-filter:blur(24px);box-shadow:0 30px 80px rgba(0,0,0,.6);overflow:hidden}
+.panel.pl{left:94px}.panel.pr{right:24px}
+.phead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:14px 16px 10px}
+.phead h3{font:500 17px var(--serif);margin-top:5px}
+.x{display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:8px;border:1px solid var(--hair);color:var(--soft);font-size:13px}
+.pbody{overflow-y:auto;min-height:0;padding:0 16px 16px;scrollbar-width:thin;scrollbar-color:rgba(150,180,155,.35) transparent}
+.chip{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;font:9px var(--mono);text-transform:uppercase;letter-spacing:.04em;vertical-align:1px}
+.c-src{background:rgba(197,227,164,.16);color:var(--acc)}
+.c-cache{background:rgba(143,201,191,.16);color:var(--teal)}
+.c-live{background:rgba(120,200,255,.16);color:var(--sky)}
+.c-story{background:rgba(227,196,138,.18);color:var(--amber)}
+
+/* ---- dialogue box ---- */
+.vn{position:absolute;z-index:16;bottom:22px;left:var(--l,24px);right:var(--r,24px);margin:0 auto;max-width:880px}
+.np{position:relative;z-index:2;display:inline-flex;align-items:center;gap:10px;margin-left:8px;margin-bottom:-11px;padding:8px 16px;border-radius:12px 12px 0 0;background:var(--acc);color:#132119;font:600 15px var(--serif)}
+.np .role{font:9px var(--mono);letter-spacing:.1em;text-transform:uppercase;opacity:.68}
+.np.npc{background:var(--amber);color:#2b2210}
+.box{padding:20px 22px 16px;border-radius:16px;border:1px solid var(--hair);background:var(--box);backdrop-filter:blur(16px);box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.evt{margin-bottom:8px;font:10px/1.4 var(--mono);letter-spacing:.06em;color:var(--faint)}
+.line{font:400 17px/1.7 var(--serif);color:#f3f7ee}
+.line em{color:var(--faint)}
+.cur{display:inline-block;width:9px;margin-left:2px;background:var(--acc);animation:bl 1s steps(1) infinite;vertical-align:-2px}
+@keyframes bl{50%{opacity:0}}
+.ctrls{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--hair)}
+.sugs{display:flex;flex:1;min-width:0;gap:8px;flex-wrap:wrap;align-items:center}
+.sugs .eyebrow{margin-right:2px;letter-spacing:.14em}
+.sugs button{padding:8px 13px;border-radius:10px;border:1px solid var(--hair);background:rgba(197,227,164,.08);color:var(--soft);font:500 12px var(--sans)}
+.sugs .go{border-color:var(--accd);background:rgba(197,227,164,.16);color:var(--acc)}
+.logbtn{display:inline-flex;align-items:center;gap:6px;flex:none;padding:8px 12px;border-radius:10px;border:1px solid var(--hair);background:rgba(10,16,14,.5);color:var(--soft);font:500 12px var(--sans);white-space:nowrap}
+.logbtn.on{border-color:var(--accd);color:var(--acc)}
+.say{display:flex;align-items:center;gap:10px;margin-top:10px;padding:5px 5px 5px 16px;border-radius:13px;border:1px solid var(--hair);background:rgba(10,16,14,.55);backdrop-filter:blur(10px)}
+.say input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--ink);font:13px var(--sans)}
+.say input::placeholder{color:var(--faint)}
+.send{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:9px;background:var(--acc);color:#132119;font-size:16px}
+
+/* ---- companion illustration (placeholder) ---- */
+.sprite{position:absolute;z-index:4;bottom:200px;width:min(300px,28vw);height:min(480px,calc(100vh - 380px));border-radius:50% 50% 44% 44%/58% 58% 42% 42%;background:linear-gradient(180deg,rgba(197,227,164,.16),rgba(60,90,70,.05));box-shadow:0 0 90px 24px rgba(197,227,164,.09);filter:drop-shadow(0 20px 40px rgba(0,0,0,.5));-webkit-mask-image:linear-gradient(180deg,#000 72%,transparent 99%);mask-image:linear-gradient(180deg,#000 72%,transparent 99%)}
+.sprite:before{content:"";position:absolute;left:50%;top:9%;width:46%;aspect-ratio:1;transform:translateX(-50%);border-radius:50%;background:radial-gradient(circle at 42% 38%,#cfe6ae,#9cbd83 60%,#5f7d52)}
+.sprite:after{content:"";position:absolute;left:50%;top:34%;width:70%;height:80%;transform:translateX(-50%);border-radius:40% 40% 0 0;background:linear-gradient(180deg,#3c5a49,#243a30)}
+/* caption is a SIBLING of .sprite (the sprite's mask clips its children to the rounded outline) */
+.spritecap{position:absolute;z-index:5;bottom:calc(200px + min(480px,calc(100vh - 380px)) + 8px);width:min(300px,28vw);text-align:center;font:9px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);text-shadow:0 1px 8px #000}
+
+/* ---- responsive (mirrors shipped breakpoints 900 / 520) ---- */
+@media (max-width:1100px){
+  .vn{left:24px;right:24px}
+  .sceneid{top:68px}
+}
+@media (max-width:900px){
+  .sprite{width:min(240px,32vw)}
+  .spritecap{width:min(240px,32vw)}
+}
+@media (max-width:520px){
+  .top{top:12px;left:14px;right:14px}
+  .brand>div:last-child{display:none}
+  .toggle button{padding:6px 10px}
+  .gb{height:34px;padding:0 10px;font-size:10px}
+  .gb .lbl{display:none}
+  .gb.sq{width:34px}
+  .sceneid{top:58px}.sceneid .nm{font-size:15px}
+  .dock{top:auto;bottom:10px;left:14px;right:14px;transform:none;display:flex;justify-content:center}
+  .dockbtn{width:54px;min-height:54px}
+  .panel{top:96px;left:14px;right:14px;width:auto;max-height:calc(100vh - 96px - 390px)}
+  /* both slots open on a phone: Map on top (22vh), Place below it */
+  .stage.has-l.has-r .panel.pl{min-height:0;max-height:22vh}
+  .stage.has-l.has-r .panel.pr{top:calc(96px + 22vh + 10px);min-height:0;max-height:calc(100vh - 96px - 22vh - 10px - 390px)}
+  .vn{bottom:74px;left:7px;right:7px}
+  .box{padding:14px 14px 12px}
+  .line{font-size:15px;line-height:1.55}
+  .vn .scroll{max-height:14vh}
+  .sugs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .sugs .eyebrow{display:none}
+  .sugs button{white-space:nowrap}
+  .note,.mockflag,.spritecap{display:none}
+  .sprite{left:auto;right:8px;top:120px;bottom:auto;width:104px;height:150px}
+}
+
+
+/* ===== 07 · scene control ===== */
+.hd{display:flex;align-items:center;justify-content:space-between;margin:14px 0 8px}
+.hd .cnt{font:9px var(--mono);letter-spacing:.04em;text-transform:none;color:var(--faint)}
+.hbtns{display:flex;gap:6px}
+.lockbtn[aria-pressed=true]{border-color:var(--accd);color:var(--acc)}
+/* Scene panel: right slot, same frame as Place/Journal. 340px wide on desktop. */
+.stage:not(.panel-open) .scenepanel{display:none}
+.stage.panel-open .banner,.stage.panel-open .photochips{display:none}
+/* Wide screens: the dialogue box sits beside the panel, so the panel can use the full height. */
+.scenepanel{bottom:22px;max-height:none}
+@media (max-width:1100px){.scenepanel{bottom:auto;max-height:calc(100vh - 404px)}}
+.nowrow{display:flex;gap:10px;align-items:center;padding:8px;border-radius:10px;border:1px solid var(--hair);background:rgba(197,227,164,.05)}
+.nowrow img{width:72px;height:48px;border-radius:7px;object-fit:cover;flex:none}
+.nowrow b{display:block;font:500 13px var(--serif)}
+.nowrow small{display:block;margin-top:3px;font:9px var(--mono);color:var(--faint)}
+.nowrow a{color:var(--accd);text-decoration:none}
+/* Tag chips (panel): 32px tall, 12px text, pill. Selected = lime fill + check icon (never colour alone). */
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.tchip{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--hair);background:rgba(197,227,164,.06);color:var(--soft);font:500 12px var(--sans)}
+.tchip .n{font:10px var(--mono);color:var(--faint)}
+.tchip.on{border-color:var(--acc);background:var(--acc);color:#132119}
+.tchip.on .n{color:#2d4420}
+.tchip.more{border-style:dashed;color:var(--faint)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#e8a0c8}
+/* Cards: 2 columns, 4:3 thumbnail, label 13px serif, source 9px mono. Whole card is one button. */
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{display:grid;gap:4px;padding:0 0 8px;border-radius:10px;border:1px solid var(--hair);background:rgba(10,16,14,.5);text-align:left;overflow:hidden}
+.card:hover,.card:focus-visible{border-color:var(--accd)}
+.card .th{display:grid;place-items:end start;aspect-ratio:4/3;padding:5px}
+.card .th em{font:8px var(--mono);font-style:normal;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.6)}
+.ph1{background:linear-gradient(180deg,#f1a65d,#7c4a3a 60%,#2a2322)}
+.ph2{background:radial-gradient(circle at 50% 40%,#d9d2c3,#8f8a7e 45%,#3b3a36)}
+.ph3{background:linear-gradient(180deg,#5b5f86,#a46f63 55%,#2d2a2c)}
+.ph4{background:linear-gradient(160deg,#c9c1aa,#6e6a5d 60%,#2a2a27)}
+.card b{padding:0 8px;font:500 13px var(--serif)}
+.card .src{display:flex;align-items:center;gap:5px;padding:0 8px;font:9px var(--mono);letter-spacing:.04em;color:var(--faint)}
+.seg{display:flex;margin-top:8px;padding:3px;border-radius:10px;border:1px solid var(--hair);background:rgba(10,16,14,.5)}
+.seg button{flex:1;min-height:30px;padding:0 6px;border-radius:7px;font:500 11px var(--sans);color:var(--faint)}
+.seg .on{background:rgba(197,227,164,.18);color:var(--acc)}
+.ctlrow{display:flex;gap:8px;margin-top:12px}
+.ctl{display:inline-flex;align-items:center;gap:6px;flex:1;justify-content:center;min-height:36px;border-radius:9px;border:1px solid var(--hair);color:var(--soft);font:500 12px var(--sans)}
+.toast{flex:none;margin:0 12px 12px;padding:9px 12px;border-radius:10px;background:#22352d;border:1px solid var(--accd);font:12px var(--sans);color:var(--ink)}
+.toast button{color:var(--acc);text-decoration:underline}
+/* Banner: centred under the scene title, 40px tall pill, max 460px. */
+.banner{position:absolute;z-index:19;top:84px;left:var(--l,24px);right:var(--r,24px);margin:0 auto;width:max-content;max-width:min(460px,calc(100% - 32px));display:flex;align-items:center;gap:10px;height:40px;padding:0 6px 0 14px;border-radius:999px;border:1px solid rgba(227,196,138,.55);background:rgba(20,22,16,.88);backdrop-filter:blur(12px);box-shadow:0 12px 30px rgba(0,0,0,.45)}
+.banner .bi{color:var(--amber)}
+.banner .bt{font:500 12px var(--sans);color:var(--ink);white-space:nowrap}
+.bgo,.bno{height:30px;padding:0 12px;border-radius:999px;font:500 12px var(--sans);white-space:nowrap}
+.bgo{background:var(--amber);color:#2b2210}
+.bno{color:var(--soft)}
+/* Tag chips on the photo: sit 10px above the nameplate, left-aligned with the dialogue box. 30px tall. */
+.photochips{display:flex;gap:6px;margin:0 0 22px 8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.pchip{flex:none;height:30px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.28);background:rgba(8,12,11,.62);backdrop-filter:blur(8px);color:#eef3ea;font:500 12px var(--sans);text-shadow:0 1px 4px #000}
+.pchip.more{border-style:dashed}
+/* Dialogue heading: scene label replaces the static "Scene 03" tag. */
+.dhead{display:flex;justify-content:flex-end;margin:-6px 0 6px}
+.scenelabel{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--hair);font:10px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--soft)}
+.scenelabel[aria-expanded=true]{border-color:var(--accd);color:var(--acc)}
+/* Action entry: italic serif, faint, no speaker. */
+.act{margin-bottom:6px;font:italic 15px/1.5 var(--serif);color:var(--faint)}
+.act:before{content:"— ";}
+/* Do / Say row: Do on the left (lime outline), Say on the right (neutral), thin divider. 36px tall buttons. */
+.acts{display:flex;flex:1;min-width:0;align-items:center;gap:10px}
+.grp{display:flex;gap:6px;flex-wrap:wrap}
+.do,.sayb{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:10px;font:500 12px var(--sans);white-space:nowrap}
+.do{border:1px solid var(--accd);background:rgba(197,227,164,.12);color:var(--acc)}
+.do.on{background:rgba(197,227,164,.24)}
+.sayb{border:1px solid var(--hair);background:rgba(10,16,14,.5);color:var(--soft)}
+.sep{width:1px;align-self:stretch;background:var(--hair)}
+@media (max-width:520px){
+  .banner{top:96px;left:14px;right:14px;width:auto;max-width:none}
+  .banner .bt{overflow:hidden;text-overflow:ellipsis}
+  .acts{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .grp{flex-wrap:nowrap}
+  .photochips{margin-bottom:20px}
+  .scenepanel{max-height:calc(100vh - 96px - 390px)}
+  .cards{grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:46%;overflow-x:auto}
+  .card b{font-size:12px}
+}
+
+/* Search field (same as the map panel search in 06). */
+.msearch{display:flex;align-items:center;gap:8px;padding:8px 11px;border-radius:10px;border:1px solid var(--hair);background:rgba(10,16,14,.5);color:var(--faint)}
+.msearch input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--ink);font:12px var(--sans)}
+.msearch input::placeholder{color:var(--faint)}
+@media (max-width:1100px) and (min-width:521px){.acts{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.grp{flex-wrap:nowrap}}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l1.8 6.2L20 11l-6.2 1.8L12 19l-1.8-6.2L4 11l6.2-1.8z"/></symbol>
+<symbol id="i-map" viewBox="0 0 24 24"><path d="M3 6.5l6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5zM9 4v13.5M15 6.5V20"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v15H5.5c-.8 0-1.5-.7-1.5-1.5zM20 5.5c0-.8-.7-1.5-1.5-1.5H13v15h5.5c.8 0 1.5-.7 1.5-1.5z"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.2-4.2"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+<symbol id="i-log" viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/></symbol>
+<symbol id="i-walk" viewBox="0 0 24 24"><circle cx="13" cy="4.5" r="1.8"/><path d="M10 21l2-6-2-3 1-4 3 2 2 3M8 12l2-4"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.5M4 13a8 8 0 0 0 14.3 4.5M5 3v4h4M19 21v-4h-4"/></symbol>
+<symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a16 16 0 0 1-3 3.4M6.6 7.6C4.3 9.2 3 12 3 12s4 6 9 6a8.6 8.6 0 0 0 3.4-.7"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><path d="M3 17h18M7 17a5 5 0 0 1 10 0M12 4v3M5 8l2 2M19 8l-2 2"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+<symbol id="i-door" viewBox="0 0 24 24"><path d="M6 21V4h10v17M3 21h18M13 12h.01"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M3 12s4-6 9-6 9 6 9 6-4 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+<symbol id="i-seat" viewBox="0 0 24 24"><path d="M6 12V5M6 12h12v3M8 15v5M16 15v5M18 12V9"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14v10H10l-5 4z"/></symbol>
+</defs></svg>
+<!-- 07 · Scene control (TODO-gameplay.md 4.0b + 4.1). Arrived at a fountain at 17:20, sunset at 17:45.
+     Shown: scene label in the dialogue heading (replaces the static "Scene 03" tag), the suggestion banner, tag chips on the photo,
+     the Do / Say action row, an action entry in the dialogue, and the Scene panel in the right slot with chips, cards, search and controls.
+     Every size used here is listed in TODO-gameplay.md 4.4 "Component specs"; if the two disagree, the TODO wins.
+     Thumbnails marked "placeholder" stand in for Commons photos that the mockup cannot show. -->
+<div class="stage has-r panel-open" id="stage">
+  <div class="map dim"></div>
+  <div class="scene" style="background-image:url('https://images.unsplash.com/photo-1525874684015-58379d421a52?w=1600&q=80')"></div>
+  <div class="grade"></div>
+  <header class="top">
+    <div class="brand"><div class="mark"><svg class="i"><use href="#i-star"/></svg></div><div><div class="eyebrow">Your companion · Aurelio</div><h1>Osm AI Journey</h1></div></div>
+    <div class="ta">
+      <div class="toggle" role="group" aria-label="View mode"><button>Explore</button><button class="on" aria-pressed="true">Story</button></div>
+      <button class="gb sq" aria-label="Settings"><svg class="i"><use href="#i-sliders"/></svg></button>
+    </div>
+  </header>
+  <nav class="dock" aria-label="Story panels">
+    <button class="dockbtn"><svg class="i"><use href="#i-map"/></svg><span>Map</span></button>
+    <button class="dockbtn"><svg class="i"><use href="#i-pin"/></svg><span>Place</span></button>
+    <button class="dockbtn"><svg class="i"><use href="#i-book"/></svg><span>Journal</span></button>
+  </nav>
+
+  <div class="sceneid"><div class="eyebrow">Scene 03 · Rome, Italy</div><div class="nm">Trevi Fountain</div></div>
+
+  <!-- Suggestion banner: "Ask me" mode. Polite live region, never takes focus. Gone after 12 s or the next action, scene pick or message. -->
+  <div class="banner" role="status" aria-live="polite">
+    <svg class="i bi"><use href="#i-sun"/></svg>
+    <span class="bt">Sunset in 25 min</span>
+    <button class="bgo">Show sunset look</button>
+    <button class="bno">Stay</button>
+  </div>
+
+  <aside class="panel pr scenepanel" aria-label="Scene panel" id="scene-panel">
+    <div class="phead">
+      <div><p class="eyebrow">Scene 03 · Trevi Fountain</p><h3>Scene</h3></div>
+      <div class="hbtns"><button class="x lockbtn" aria-pressed="false" aria-label="Lock scene" title="Lock scene"><svg class="i"><use href="#i-lock"/></svg></button><button class="x" aria-label="Close scene panel" data-toggle><svg class="i"><use href="#i-x"/></svg></button></div>
+    </div>
+    <div class="pbody">
+      <div class="nowrow">
+        <img alt="Trevi Fountain facade seen from the basin edge" src="https://images.unsplash.com/photo-1525874684015-58379d421a52?w=200&q=60">
+        <div><b>Fontana di Trevi, facade</b><small>Taken 40 m away · <a href="#">source</a></small></div>
+      </div>
+
+      <p class="eyebrow hd">Refine</p>
+      <div class="chips" role="group" aria-label="Scene tags">
+        <button class="tchip on" aria-pressed="true"><svg class="i"><use href="#i-check"/></svg>Sunset <span class="n">4</span></button>
+        <button class="tchip" aria-pressed="false">Night <span class="n">7</span></button>
+        <button class="tchip" aria-pressed="false">Sculpture <span class="n">9</span></button>
+        <button class="tchip" aria-pressed="false">Square <span class="n">5</span></button>
+        <button class="tchip ai" aria-pressed="false"><span class="dot" aria-hidden="true"></span>Crowd <span class="n">3</span></button>
+        <button class="tchip more">More</button>
+      </div>
+
+      <p class="eyebrow hd">Suggestions <span class="cnt">4 scenes</span></p>
+      <div class="cards">
+        <button class="card"><span class="th ph1"><em>placeholder</em></span><b>Fountain at sunset</b><small class="src">Fits the time</small></button>
+        <button class="card"><span class="th ph2"><em>placeholder</em></span><b>Neptune, close up</b><small class="src">Often photographed here</small></button>
+        <button class="card"><span class="th ph3"><em>placeholder</em></span><b>The square at dusk</b><small class="src">Nearby</small></button>
+        <button class="card"><span class="th ph4"><em>placeholder</em></span><b>From the steps</b><small class="src ai"><span class="dot" aria-hidden="true"></span>Aurelio suggests</small></button>
+      </div>
+
+      <p class="eyebrow hd">Describe a scene</p>
+      <label class="msearch"><svg class="i"><use href="#i-search"/></svg><input placeholder="e.g. rooftop view, rainy street" aria-label="Describe a scene"></label>
+      <div class="seg" role="radiogroup" aria-label="Search area">
+        <button role="radio" aria-checked="true" class="on">Here</button><button role="radio" aria-checked="false">Nearby</button><button role="radio" aria-checked="false">Anywhere in Rome</button>
+      </div>
+
+      <div class="ctlrow">
+        <button class="ctl"><svg class="i"><use href="#i-refresh"/></svg>Another photo</button>
+        <button class="ctl"><svg class="i"><use href="#i-eyeoff"/></svg>Not this one</button>
+      </div>
+
+      <p class="eyebrow hd">Scene changes</p>
+      <div class="seg" role="radiogroup" aria-label="Scene changes">
+        <button role="radio" aria-checked="false">Automatic</button><button role="radio" aria-checked="true" class="on">Ask me</button><button role="radio" aria-checked="false">Only when I choose</button>
+      </div>
+    </div>
+    <div class="toast" role="status">Hidden for this place · <button>Undo</button></div>
+  </aside>
+
+  <div class="vn">
+    <!-- Tag chips on the photo: top 3-4 + More. One click switches straight to that chip's best photo. -->
+    <div class="photochips" role="group" aria-label="Change scene">
+      <button class="pchip" aria-pressed="false">Sunset</button>
+      <button class="pchip" aria-pressed="false">Night</button>
+      <button class="pchip" aria-pressed="false">Sculpture</button>
+      <button class="pchip" aria-pressed="false">Square</button>
+      <button class="pchip more">More…</button>
+    </div>
+    <div class="np">Aurelio <span class="role">companion</span></div>
+    <div class="box">
+      <div class="dhead">
+        <!-- Scene label: replaces the static "Scene 03" tag. Opens the Scene panel. Lock icon appears when locked. -->
+        <button class="scenelabel" aria-expanded="true" aria-controls="scene-panel" data-toggle>Scene 03 · Outside · Day <svg class="i"><use href="#i-chev"/></svg></button>
+      </div>
+      <!-- Action entry: the traveller's own action, from a template. No speaker, narration style. -->
+      <p class="act">You sit on the rim of the basin.</p>
+      <p class="line">“Coins first, then wishes. Stay a little and the stone turns gold; the crowd thins around sunset.”<span class="cur">&nbsp;</span></p>
+      <div class="ctrls">
+        <div class="acts">
+          <div class="grp" role="group" aria-label="Actions">
+            <button class="do"><svg class="i"><use href="#i-eye"/></svg>Look around</button>
+            <button class="do on"><svg class="i"><use href="#i-seat"/></svg>Stand up</button>
+            <button class="do"><svg class="i"><use href="#i-walk"/></svg>Walk</button>
+          </div>
+          <span class="sep" aria-hidden="true"></span>
+          <div class="grp" role="group" aria-label="Talk">
+            <button class="sayb"><svg class="i"><use href="#i-chat"/></svg>Ask Aurelio</button>
+            <button class="sayb"><svg class="i"><use href="#i-chat"/></svg>Ask a local</button>
+          </div>
+        </div>
+        <button class="logbtn" aria-pressed="false"><svg class="i"><use href="#i-log"/></svg> Log</button>
+      </div>
+    </div>
+    <div class="say"><input placeholder="Speak freely to Aurelio, or describe what you do…" aria-label="Say or do anything"><button class="send" aria-label="Send"><svg class="i"><use href="#i-arrow"/></svg></button></div>
+  </div>
+  <div class="mockflag">Mockup · placeholder photos from Unsplash (not Wikimedia) · click the scene label to open or close the panel</div>
+  <p class="note">Illustrative photo · not a live view · <a href="#">source</a> · Map © OpenStreetMap contributors</p>
+</div>
+<script>
+// Mockup only: open/close the Scene panel. Closed state shows the banner and the chips on the photo.
+const stage=document.getElementById('stage');const label=document.querySelector('.scenelabel')
+for(const el of document.querySelectorAll('[data-toggle]'))el.addEventListener('click',()=>{const open=!stage.classList.contains('panel-open');stage.classList.toggle('panel-open',open);stage.classList.toggle('has-r',open);label.setAttribute('aria-expanded',String(open))})
+if(location.hash==='#closed')document.querySelector('.x[data-toggle]').click()
+</script>
+</body></html>
