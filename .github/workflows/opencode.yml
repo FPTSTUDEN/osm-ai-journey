@@ -15,7 +15,7 @@ concurrency:
 jobs:
   opencode:
     if: |
-      startsWith(github.event.comment.body || github.event.review.body, '/oc') &&
+      startsWith(github.event.comment.body || github.event.review.body, 'oc ') &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
         github.event.comment.author_association || github.event.review.author_association)
     runs-on: ubuntu-latest
