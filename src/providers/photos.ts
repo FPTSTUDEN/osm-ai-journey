@@ -36,7 +36,7 @@ const MAP_TITLE_WORDS = ['map', 'plan', 'diagram', 'floor plan', 'chart']
 const SEARCH_LIMIT = 12
 
 function cacheKey(place: Place) {
-  return `photos:v4:${place.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim()}:${place.coordinates.map((coordinate) => coordinate.toFixed(3)).join(':')}`
+  return `photos:v5:${place.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim()}:${place.coordinates.map((coordinate) => coordinate.toFixed(3)).join(':')}`
 }
 
 function cleanHtml(value?: string) {
@@ -61,11 +61,28 @@ function calculateDistance(coord1: [number, number], coord2: [number, number]): 
   return R * c
 }
 
-function thumbnailAtWidth(url: string, width: number) {
+/**
+ * Thumbnail widths Wikimedia serves. Since 2025 other widths (such as 640 or 1600) return HTTP 400, so a rewritten
+ * thumbnail URL must use one of these. Checked against thumb.wikimedia.org in November 2026.
+ */
+export const WIKIMEDIA_THUMB_WIDTHS = [20, 40, 60, 120, 250, 330, 500, 960, 1280, 1920, 3840] as const
+
+/** The smallest served width at or above the one wanted (the largest if none is big enough). */
+export function servedThumbWidth(width: number): number {
+  return WIKIMEDIA_THUMB_WIDTHS.find((served) => served >= width) ?? WIKIMEDIA_THUMB_WIDTHS[WIKIMEDIA_THUMB_WIDTHS.length - 1]
+}
+
+/**
+ * The same Commons thumbnail at another served width. Never wider than the URL it starts from, because a thumbnail
+ * cannot be larger than the original file; URLs for original files (no "NNNpx-" part) are returned unchanged.
+ */
+export function thumbnailAtWidth(url: string, width: number) {
   const parsed = new URL(url)
   const filename = parsed.pathname.split('/').pop() ?? ''
-  const resized = filename.match(/^\d+px-(.+)$/)
-  if (resized) parsed.pathname = parsed.pathname.replace(/\/\d+px-[^/]+$/, `/${width}px-${resized[1]}`)
+  const resized = filename.match(/^(\d+)px-(.+)$/)
+  if (!resized) return url
+  const target = Math.min(servedThumbWidth(width), Number(resized[1]))
+  parsed.pathname = parsed.pathname.replace(/\/\d+px-[^/]+$/, `/${target}px-${resized[2]}`)
   return parsed.toString()
 }
 
@@ -95,7 +112,8 @@ export function parseWikimediaPhotos(payload: WikimediaResponse, place: Place): 
       attributionRequired: metadata?.AttributionRequired?.value?.toLocaleLowerCase() === 'true',
       imageUrl: sceneUrl,
       sceneUrl,
-      thumbnailUrl: thumbnailAtWidth(sceneUrl, 640),
+      // 500 px covers the panel previews (about 170 px wide) at 2x and 3x screen density.
+      thumbnailUrl: thumbnailAtWidth(sceneUrl, 500),
       sourceUrl: info.descriptionurl,
       source: 'wikimedia-commons',
       distanceMeters,
@@ -131,7 +149,7 @@ export async function fetchPlacePhotos(place: Place, force = false): Promise<{ p
     ggscoord: `${latitude}|${longitude}`,
     prop: 'imageinfo|coordinates|categories',
     iiprop: 'url|extmetadata|mime',
-    iiurlwidth: '1600',
+    iiurlwidth: '1920',
     // cllimit counts categories across the whole batch, not per file; hidden maintenance categories are skipped.
     cllimit: 'max',
     clshow: '!hidden',
@@ -159,8 +177,8 @@ function photoWidthFromUrl(url: string): number | undefined {
 }
 
 /**
- * Drop files under 800 px wide when the width can be read from the scene image URL. Commons returns a 1600 px
- * rendition, or the original when it is smaller; the 640 px thumbnail says nothing about the file's size.
+ * Drop files under 800 px wide when the width can be read from the scene image URL. Commons returns a 1920 px
+ * rendition, or the original when it is smaller; the 500 px thumbnail says nothing about the file's size.
  */
 export function filterUsablePhotos(photos: PlacePhoto[]): PlacePhoto[] {
   return photos.filter((photo) => {
@@ -188,7 +206,7 @@ export function sceneSearchQuery(words: string, place: Place, scope: SceneSearch
  */
 export async function searchScenePhotos(place: Place, words: string, scope: SceneSearchScope): Promise<{ photos: PlacePhoto[]; cached: boolean }> {
   const query = sceneSearchQuery(words, place, scope)
-  const key = `scene-search:v1:${cacheKey(place)}:${scope}:${encodeURIComponent(words.trim().toLocaleLowerCase())}`
+  const key = `scene-search:v2:${cacheKey(place)}:${scope}:${encodeURIComponent(words.trim().toLocaleLowerCase())}`
   const cached = await readCachedValue<PlacePhoto[]>(key)
   if (cached) return { photos: cached, cached: true }
   const params = new URLSearchParams({
@@ -199,7 +217,7 @@ export async function searchScenePhotos(place: Place, words: string, scope: Scen
     gsrlimit: String(SEARCH_LIMIT),
     prop: 'imageinfo|coordinates|categories',
     iiprop: 'url|extmetadata|mime',
-    iiurlwidth: '1600',
+    iiurlwidth: '1920',
     cllimit: 'max',
     clshow: '!hidden',
     format: 'json',

@@ -8,7 +8,7 @@ import { weatherLabel } from '../src/providers/weather'
 import { createOverpassQuery, parseOverpassResponse } from '../src/providers/overpass'
 import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
-import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery } from '../src/providers/photos'
+import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
 import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
 import { matchesPhrase, mergeTags, sceneContextLine, sceneEntryText, sceneLabel, seasonFor, tagFromKeywords, tagFromPlaceFacts, tagsForAction, vocabularyForPlace, weatherFromCode, withValue } from '../src/providers/sceneTags'
@@ -699,7 +699,8 @@ test('Wikimedia photo parsing filters unsupported MIME types and sorts by distan
   assert.equal(photos[0].license, 'CC BY-SA 4.0')
   assert.equal(photos[0].licenseUrl, 'https://creativecommons.org/licenses/by-sa/4.0/')
   assert.equal(photos[0].attributionRequired, true)
-  assert.match(photos[0].thumbnailUrl, /640px-Near\.jpg/)
+  // 1600 px is not a served Commons width, so the 500 px preview is derived and stays below the source width.
+  assert.match(photos[0].thumbnailUrl, /500px-Near\.jpg/)
 })
 
 test('offline zone defaults from viewport and contains points inside its bounds', () => {
@@ -1126,4 +1127,16 @@ test('sceneChanges setting normalizes and defaults to ask-me', () => {
   assert.equal(normalizeSceneChanges('ask-me'), 'ask-me')
   assert.equal(normalizeSceneChanges(undefined), 'ask-me')
   assert.equal(normalizeSceneChanges('bogus'), 'ask-me')
+})
+
+test('thumbnail URLs only use widths Wikimedia serves', () => {
+  const url = 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/04/Palais.jpg/1920px-Palais.jpg?utm_source=commons.wikimedia.org'
+  // 640 returns HTTP 400 since Wikimedia limited thumbnail sizes; the next served width is used instead.
+  assert.equal(servedThumbWidth(640), 960)
+  assert.equal(servedThumbWidth(500), 500)
+  assert.equal(servedThumbWidth(9000), 3840)
+  assert.equal(thumbnailAtWidth(url, 500), 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/04/Palais.jpg/500px-Palais.jpg?utm_source=commons.wikimedia.org')
+  // Never wider than the source thumbnail, and original-file URLs are left alone.
+  assert.match(thumbnailAtWidth('https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Small.jpg/330px-Small.jpg', 500), /330px-Small\.jpg$/)
+  assert.equal(thumbnailAtWidth('https://upload.wikimedia.org/wikipedia/commons/a/ab/Small.jpg', 500), 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Small.jpg')
 })
