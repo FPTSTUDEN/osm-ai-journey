@@ -133,7 +133,7 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
 - [x] **Story state.** The current scene tag and photo id belong to the journey: save them with each checkpoint, so rewinding or switching timelines restores the scene that was showing. Hidden photos and the "Scene changes" choice are device settings, not story state.
 - [~] **Transitions.** Changing the scene cross-fades the photo over 400ms (opacity only), or switches instantly with motion off. Keep the old photo visible until the new one has loaded, and if loading fails, keep the old one and show "Couldn't load that photo". (Uses the existing `SceneArt` cross-fade and its "Photo failed to load · Reload" message instead of keeping the old photo.)
 - [x] **Phone.** The Scene panel opens as a sheet that ends above the dialogue box, and the suggestion cards scroll horizontally. The scene label stays one line and drops the scene words first, keeping "Scene 03".
-- [~] **Accessibility.** (Chips, cards, the banner and alt text are done. The segmented controls are buttons with `role="radio"` and do not move with arrow keys yet.)
+- [x] **Accessibility.** (Segmented controls use `SegmentedControl`: one tab stop, arrow keys, Home and End.)
   - Cards are buttons named with their label and source ("Inside the café, nearby").
   - Photos use their Commons description as alt text, falling back to the title.
   - The banner is announced politely (`aria-live="polite"`) and never steals focus.

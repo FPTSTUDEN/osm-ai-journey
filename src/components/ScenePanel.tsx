@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { TagChip } from './TagChip'
+import { SegmentedControl } from './SegmentedControl'
 import type { SceneState } from '../hooks/useScene'
 import type { Place, SceneChanges } from '../types/domain'
 import { SCENE_KEYWORDS } from '../providers/sceneTags'
@@ -101,9 +102,7 @@ export function ScenePanel({ scene, place, sceneNumber, sceneChanges, onSceneCha
           <datalist id="scene-words">{SCENE_WORDS.map((word) => <option key={word} value={word} />)}</datalist>
           <button type="submit" disabled={!scene.searchQuery.trim() || scene.search.state === 'loading'}>Search</button>
         </form>
-        <div className="scene-segmented" role="radiogroup" aria-label="Search area">
-          {SCOPES.map((scope) => <button key={scope.value} type="button" role="radio" aria-checked={scene.searchScope === scope.value} onClick={() => scene.setSearchScope(scope.value)}>{scope.label}</button>)}
-        </div>
+        <SegmentedControl label="Search area" options={SCOPES} value={scene.searchScope} onChange={scene.setSearchScope} />
         {scene.search.state !== 'idle' && <div className="scene-results">
           {scene.search.state === 'loading' && <p className="scene-panel-empty" role="status">Searching Wikimedia Commons…</p>}
           {scene.search.message && <p className="scene-panel-empty" role="status">{scene.search.message}</p>}
@@ -119,9 +118,7 @@ export function ScenePanel({ scene, place, sceneNumber, sceneChanges, onSceneCha
         </div>
 
         <p className="eyebrow scene-panel-heading" id="scene-changes-label">Scene changes</p>
-        <div className="scene-segmented" role="radiogroup" aria-labelledby="scene-changes-label">
-          {SCENE_CHANGES.map((option) => <button key={option.value} type="button" role="radio" aria-checked={sceneChanges === option.value} onClick={() => onSceneChangesChange(option.value)}>{option.label}</button>)}
-        </div>
+        <SegmentedControl labelledBy="scene-changes-label" options={SCENE_CHANGES} value={sceneChanges} onChange={onSceneChangesChange} />
         <p className="scene-panel-note">{sceneChanges === 'automatic' ? `Your messages, the clock and the weather change the scene straight away. ${companionName} follows your choice.` : sceneChanges === 'ask-me' ? 'Suggestions appear over the photo; nothing changes until you choose.' : 'Only your picks and actions change the scene.'}</p>
       </div>
 

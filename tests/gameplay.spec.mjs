@@ -118,6 +118,19 @@ test('scene control: chips, the Scene panel, lock, hiding and search share one s
   await expect(page.locator('.scene-art img').last()).toHaveAttribute('src', /1600px-2\.jpg/)
 
   // Describe a scene runs one keyword search near the place in the chosen area.
+  // The segmented controls work like radio buttons: one tab stop, arrow keys move and select, wrapping around.
+  const changes = panel.getByRole('radiogroup', { name: 'Scene changes' })
+  await changes.getByRole('radio', { name: 'Ask me' }).focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(changes.getByRole('radio', { name: 'Only when I choose' })).toBeFocused()
+  await expect(changes.getByRole('radio', { name: 'Only when I choose' })).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('ArrowRight')
+  await expect(changes.getByRole('radio', { name: 'Automatic' })).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('End')
+  await page.keyboard.press('ArrowLeft')
+  await expect(changes.getByRole('radio', { name: 'Ask me' })).toHaveAttribute('aria-checked', 'true')
+  await expect(changes.locator('[tabindex="0"]')).toHaveCount(1)
+
   await panel.getByLabel('Describe a scene').fill('rooftop view')
   await panel.getByRole('radio', { name: 'Nearby' }).click()
   await panel.getByRole('button', { name: 'Search', exact: true }).click()
