@@ -30,6 +30,13 @@ jobs:
           fetch-depth: 1
           persist-credentials: true
 
+      # The opencode action commits and pushes the agent's changes itself, and with use_github_token it doesn't set a
+      # git identity: without this step its `git commit` fails ("empty ident name") and the whole run is lost.
+      - name: Set git identity
+        run: |
+          git config --global user.name "FPTSTUDEN"
+          git config --global user.email "126749897+FPTSTUDEN@users.noreply.github.com"
+
       - name: Run opencode
         uses: anomalyco/opencode/github@github-v1.2.28   # pin; verify the tag exists, or use a commit SHA
         env:
@@ -46,3 +53,21 @@ jobs:
           model: nim/nvidia/nemotron-3.5-super-vl-120b-a12b
           use_github_token: true
           mentions: "oc,nim,opencode"
+
+      # Any error in the action (including its final commit or push) fails the run and the runner is thrown away.
+      # Keep the agent's uncommitted changes as a patch: download the artifact, then `git apply opencode-work.patch`.
+      - name: Save unpushed work
+        if: failure()
+        run: |
+          git add -A
+          git diff --cached --binary > "$RUNNER_TEMP/opencode-work.patch"
+          if [ -s "$RUNNER_TEMP/opencode-work.patch" ]; then echo "Saved $(git diff --cached --name-only | wc -l) changed files"; else echo "No uncommitted changes"; fi
+
+      - name: Upload unpushed work
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-work
+          path: ${{ runner.temp }}/opencode-work.patch
+          if-no-files-found: ignore
+          retention-days: 7
