@@ -320,6 +320,68 @@ export function walkAlong(graph: StreetGraph, start: WalkPosition, metres: numbe
   return { position, ...positionPoint(graph, position), deadEnd, turned }
 }
 
+/** A junction ahead of the traveller, with each branch leaving it. */
+export type JunctionAhead = {
+  /** Distance in metres from the traveller to the junction. */
+  distance: number
+  /** The junction's coordinates on the map. */
+  coordinates: LngLat
+  /** Each branch leaving the junction: angle from straight ahead (negative = left, positive = right), absolute compass bearing, street name, and whether it is the branch the traveller has picked with A/D. */
+  branches: Array<{ angle: number; bearing: number; name?: string; isPicked: boolean }>
+}
+
+/** Junctions within `maxMetres` ahead of the traveller, with the branches at each. Walked along the current street; at each junction the straightest continuation is followed to find the next one. `turn` marks the branch the traveller picked with A/D at the first junction that offers it. */
+export function junctionsAhead(graph: StreetGraph, start: WalkPosition, maxMetres = 30, turn: Turn = null): JunctionAhead[] {
+  const result: JunctionAhead[] = []
+  let position = { ...start }
+  let remaining = maxMetres
+  let turnUsed = false
+
+  for (let guard = 0; guard < 1000; guard += 1) {
+    const edge = graph.edges[position.edge]
+    const left = position.direction === 1 ? edge.length - position.along : position.along
+    if (left >= remaining) break
+
+    remaining -= left
+    const node = position.direction === 1 ? edge.to : edge.from
+    const bearing = bearingArriving(edge, node)
+
+    const options = graph.edgesAt[node]
+      .filter((id) => id !== edge.id || graph.edges[id].from === graph.edges[id].to)
+    if (options.length > 1) {
+      let pickedEdge: number | null = null
+      if (turn && !turnUsed) {
+        const chosen = chooseBranch(graph, node, bearing, edge.id, turn)
+        if (chosen?.turned) {
+          pickedEdge = chosen.edge
+          turnUsed = true
+        }
+      }
+      result.push({
+        distance: maxMetres - remaining,
+        coordinates: graph.nodes[node],
+        branches: options.map((id) => {
+          const e = graph.edges[id]
+          const branchBearing = bearingLeaving(e, node)
+          return { angle: turnAngle(bearing, branchBearing), bearing: branchBearing, name: e.name, isPicked: id === pickedEdge }
+        }),
+      })
+    }
+
+    const straight = options.length
+      ? options.reduce((best, id) => {
+        const e = graph.edges[id]
+        const angle = Math.abs(turnAngle(bearing, bearingLeaving(e, node)))
+        return angle < best.angle ? { id, angle } : best
+      }, { id: options[0], angle: Math.abs(turnAngle(bearing, bearingLeaving(graph.edges[options[0]], node))) })
+      : null
+    if (!straight) break
+    position = enter(graph, straight.id, node)
+  }
+
+  return result
+}
+
 /** Turn around on the spot. */
 export function turnAround(position: WalkPosition): WalkPosition {
   return { ...position, direction: position.direction === 1 ? -1 : 1 }

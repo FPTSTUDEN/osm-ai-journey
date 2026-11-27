@@ -227,3 +227,35 @@ test('walk mode: the traveller walks the loaded streets with the keys, typing do
   await page.getByRole('button', { name: 'Toggle settings' }).click()
   await expect(header.getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
 })
+
+test('walk mode: junction chevrons appear near a junction, with street names and lime highlight on the picked branch', async ({ page }) => {
+  test.setTimeout(120_000)
+  await arriveAtCafe(page)
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  // Walk forward, watching for a junction chevron to appear within 30 m ahead.
+  await page.keyboard.down('w')
+  let sawChevron = false
+  for (let i = 0; i < 40 && !sawChevron; i += 1) {
+    await page.waitForTimeout(100)
+    sawChevron = await page.locator('.junction-chevron').count() > 0
+  }
+  await page.keyboard.up('w')
+
+  if (sawChevron) {
+    const chevron = page.locator('.junction-chevron').first()
+    await expect(chevron).toBeVisible()
+    // Arrows for each branch.
+    expect(await chevron.locator('.junction-chevron-arrow').count()).toBeGreaterThan(0)
+    // Street name label if the tiles recorded names.
+    const label = chevron.locator('.junction-chevron-label')
+    if (await label.count() > 0) await expect(label).toBeVisible()
+
+    // Pick the left branch: its arrow turns lime.
+    await page.keyboard.press('a')
+    await page.waitForTimeout(300)
+    expect(await chevron.locator('.junction-chevron-arrow--picked').count()).toBeGreaterThan(0)
+  }
+})

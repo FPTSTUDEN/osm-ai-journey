@@ -8,7 +8,7 @@ import { weatherLabel } from '../src/providers/weather'
 import { createOverpassQuery, parseOverpassResponse } from '../src/providers/overpass'
 import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
-import { buildStreetGraph, clipLine, metresBetween, positionPoint, snapToStreet, streetNameAt, tileBounds, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
+import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, positionPoint, snapToStreet, streetNameAt, tileBounds, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
 import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
@@ -1243,4 +1243,61 @@ test('street names are recorded on each edge and read back at a position', () =>
   const start = snapToStreet(graph, P(0.5, 0), 150, 90)
   assert.ok(start)
   assert.equal(streetNameAt(graph, start), 'Rue de Rivoli')
+})
+
+test('junctionsAhead finds a T-junction ahead with its branches', () => {
+  // West-to-east street with a north branch at x=0, traveller 50 m west heading east.
+  const graph = buildStreetGraph([
+    { coordinates: [P(-2, 0), P(0, 0)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(2, 0.1)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(0, 2)], kind: 'path' },
+  ])
+  const start = snapToStreet(graph, P(-1, 0), 150, 90)
+  assert.ok(start)
+  const ahead = junctionsAhead(graph, start, 200)
+  assert.equal(ahead.length, 1)
+  assert.ok(ahead[0].distance < 100)
+  // The incoming edge is excluded: 2 branches remain (straight + side).
+  assert.equal(ahead[0].branches.length, 2)
+  const angles = ahead[0].branches.map((b) => b.angle).sort((a, b) => a - b)
+  assert.ok(angles[0] < -20, 'side branch')
+  assert.ok(Math.abs(angles[1]) < 20, 'straight branch')
+})
+
+test('junctionsAhead reports street names on branches', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(-2, 0), P(0, 0)], kind: 'minor', name: 'Rue de Rivoli' },
+    { coordinates: [P(0, 0), P(2, 0.1)], kind: 'minor', name: 'Rue Saint-Martin' },
+    { coordinates: [P(0, 0), P(0, 2)], kind: 'path', name: 'Rue des Halles' },
+  ])
+  const start = snapToStreet(graph, P(-1, 0), 150, 90)
+  assert.ok(start)
+  const ahead = junctionsAhead(graph, start, 200)
+  assert.equal(ahead.length, 1)
+  const names = ahead[0].branches.map((b) => b.name).filter(Boolean)
+  assert.ok(names.includes('Rue Saint-Martin'), 'straight branch named')
+  assert.ok(names.includes('Rue des Halles'), 'side branch named')
+})
+
+test('junctionsAhead returns nothing when no junction is within range', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(5, 0)], kind: 'minor' },
+  ])
+  const start = snapToStreet(graph, P(0.5, 0), 150, 90)
+  assert.ok(start)
+  assert.deepEqual(junctionsAhead(graph, start), [])
+})
+
+test('junctionsAhead skips junctions beyond maxMetres', () => {
+  // A T-junction: east-west street with a north branch at x=1.
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(1, 0), P(2, 0)], kind: 'minor' },
+    { coordinates: [P(1, 0), P(1, 1)], kind: 'path' },
+  ])
+  const start = snapToStreet(graph, P(0.5, 0), 150, 90)
+  assert.ok(start)
+  // Junction is about 36 m away (half of 0.001° of longitude ≈ 73 m).
+  assert.deepEqual(junctionsAhead(graph, start, 30), [])
+  assert.equal(junctionsAhead(graph, start, 200).length, 1)
 })

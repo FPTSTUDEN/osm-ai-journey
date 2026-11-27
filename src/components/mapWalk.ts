@@ -1,5 +1,5 @@
 import type { GeoJSONFeature, Map as MapLibreMap } from 'maplibre-gl'
-import { buildStreetGraph, positionPoint, snapToStreet, tileBounds, turnAround, turnAtJunction, walkAlong, type LngLat, type StreetGraph, type StreetLine, type Turn, type WalkPosition } from '../providers/streetGraph'
+import { buildStreetGraph, junctionsAhead, positionPoint, snapToStreet, tileBounds, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type StreetGraph, type StreetLine, type Turn, type WalkPosition } from '../providers/streetGraph'
 import { WALK_HELP, type WalkNotice } from '../hooks/useWalkMode'
 
 /** 5 km/h with time compressed 20× (TODO-gameplay.md 4.2 "Speed"): a 10-minute walk takes about 30 s. */
@@ -19,6 +19,8 @@ type Options = {
   travellerElement: () => HTMLElement | undefined
   onStop: (problem?: string) => void
   onNotice: (notice: WalkNotice | null) => void
+  /** Called whenever the junctions ahead change (including when none). */
+  onJunctions: (junctions: JunctionAhead[]) => void
 }
 
 /** Street lines from every loaded vector tile, clipped to their own tile. Only the most detailed zoom is used. */
@@ -87,6 +89,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
   let frame = 0
   let last = 0
   let listening = false
+  let lastJunctions: JunctionAhead[] = []
 
   const place = () => {
     if (!graph || !position) return
@@ -141,7 +144,19 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
       bump()
       return
     }
+    reportJunctions()
     frame = requestAnimationFrame(tick)
+  }
+
+  function reportJunctions() {
+    if (!graph || !position) return
+    const junctions = junctionsAhead(graph, position, 30, pendingTurn)
+    const changed = junctions.length !== lastJunctions.length ||
+      junctions.some((j, i) => j.distance !== lastJunctions[i]?.distance || j.branches.some((b, k) => b.isPicked !== lastJunctions[i]?.branches[k]?.isPicked))
+    if (changed) {
+      lastJunctions = junctions
+      options.onJunctions(junctions)
+    }
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -176,14 +191,17 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     } else if (action === 'back') {
       position = turnAround(position)
       place()
+      reportJunctions()
     } else {
       const turned = turnAtJunction(graph, position, action)
       if (turned) {
         position = turned
         pendingTurn = null
         place()
+        reportJunctions()
       } else {
         pendingTurn = action
+        reportJunctions()
       }
     }
   }
@@ -244,6 +262,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     // Lets tests (and styles) see that the walk has snapped to a street and is taking keys.
     map.getContainer().dataset.walk = 'ready'
     options.onNotice({ kind: 'help', text: WALK_HELP })
+    reportJunctions()
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('keyup', onKeyUp, true)
     window.addEventListener('blur', onBlur)

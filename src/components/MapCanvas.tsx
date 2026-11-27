@@ -19,6 +19,7 @@ import { createTravellerMarkerElement } from './travellerMarker'
 import { closeCompanionCard, createCompanionMarkerElement, updateCompanionMarkerElement } from './companionMarker'
 import { startMapWalk } from './mapWalk'
 import type { WalkNotice } from '../hooks/useWalkMode'
+import type { JunctionAhead } from '../providers/streetGraph'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl)
@@ -282,6 +283,57 @@ function companionOffset(mode: CompanionMarker, marker: TravellerMarker): [numbe
   return marker === 'pin' ? [-25, -18] : [-25, 0]
 }
 
+/** HTML element for a junction chevron marker (TODO-gameplay.md 4.2 "Junctions"). A 32px circle with one arrow per branch; the picked branch is lime. Street names label the chevron. */
+function createJunctionChevronElement(junction: JunctionAhead): HTMLElement {
+  const element = document.createElement('div')
+  element.className = 'junction-chevron'
+  element.style.position = 'absolute'
+  element.style.width = '32px'
+  element.style.height = '32px'
+  element.style.marginLeft = '-16px'
+  element.style.marginTop = '-32px'
+  element.style.pointerEvents = 'none'
+  element.style.zIndex = '10'
+
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('width', '32')
+  svg.setAttribute('height', '32')
+  svg.setAttribute('viewBox', '0 0 32 32')
+  svg.style.position = 'absolute'
+  svg.style.top = '0'
+  svg.style.left = '0'
+
+  const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+  ring.setAttribute('cx', '16')
+  ring.setAttribute('cy', '16')
+  ring.setAttribute('r', '13')
+  ring.setAttribute('fill', 'none')
+  ring.setAttribute('stroke', 'rgba(150,180,155,.26)')
+  ring.setAttribute('stroke-width', '1')
+  svg.appendChild(ring)
+
+  for (const branch of junction.branches) {
+    const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    arrow.setAttribute('d', 'M 16 16 L 16 3 L 15 5 L 16 3 L 17 5 Z')
+    arrow.setAttribute('transform', `rotate(${branch.bearing}, 16, 16)`)
+    arrow.setAttribute('fill', branch.isPicked ? '#c5e3a4' : '#9cbd83')
+    arrow.setAttribute('class', branch.isPicked ? 'junction-chevron-arrow--picked' : 'junction-chevron-arrow')
+    svg.appendChild(arrow)
+  }
+
+  element.appendChild(svg)
+
+  const names = junction.branches.map((b) => b.name).filter(Boolean)
+  if (names.length) {
+    const label = document.createElement('span')
+    label.className = 'junction-chevron-label'
+    label.textContent = names.join(' · ')
+    element.appendChild(label)
+  }
+
+  return element
+}
+
 function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [number, number], styleReady: boolean): boolean {
   if (!styleReady) return false
   const symbolLayers = map.getStyle().layers.filter((layer) => layer.type === 'symbol').map((layer) => layer.id)
@@ -304,6 +356,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const markerPlaceIdRef = useRef<string | null>(null)
   const flyTargetRef = useRef<{ center: [number, number]; zoom: number; pitch?: number } | null>(null)
   const zoneMarkersRef = useRef<Marker[]>([])
+  const junctionMarkersRef = useRef<Marker[]>([])
   const activeArchiveKeyRef = useRef<string | null>(null)
   const onPlaceSelectedRef = useRef(onPlaceSelected)
   const onPlacesLoadedRef = useRef(onPlacesLoaded)
@@ -354,6 +407,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const onWalkNoticeRef = useRef(onWalkNotice)
   onWalkStopRef.current = onWalkStop
   onWalkNoticeRef.current = onWalkNotice
+  const [junctions, setJunctions] = useState<JunctionAhead[]>([])
 
   /** Tilt for arrival fly-ins: only with 3D buildings, motion on, and the online style (archives have no heights). */
   const arrivalPitch = () => lookRef.current.buildings3d && motionEnabledRef.current && !activeArchiveKeyRef.current ? ARRIVAL_PITCH : undefined
@@ -668,9 +722,32 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       },
       onStop: (problem) => onWalkStopRef.current?.(problem),
       onNotice: (notice) => onWalkNoticeRef.current?.(notice),
+      onJunctions: setJunctions,
     })
     // selectedPlace is read once at the start; App stops walking when the place changes.
   }, [walking])
+
+  // Draw chevrons at junctions ahead while walking.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !walking) {
+      junctionMarkersRef.current.forEach((m) => m.remove())
+      junctionMarkersRef.current = []
+      return
+    }
+    junctionMarkersRef.current.forEach((m) => m.remove())
+    junctionMarkersRef.current = []
+    for (const junction of junctions) {
+      const marker = new maplibregl.Marker({ element: createJunctionChevronElement(junction), anchor: 'center' })
+        .setLngLat(junction.coordinates)
+        .addTo(map)
+      junctionMarkersRef.current.push(marker)
+    }
+    return () => {
+      junctionMarkersRef.current.forEach((m) => m.remove())
+      junctionMarkersRef.current = []
+    }
+  }, [walking, junctions])
 
   useEffect(() => {
     const map = mapRef.current
