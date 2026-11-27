@@ -1,5 +1,7 @@
 # Gameplay: scene control and walk mode
 
+The rules every item here follows are in [`docs/DESIGN.md`](docs/DESIGN.md); new UX items answer its checklist (section 6).
+
 This is section 4 of the plan. It is kept in its own file while section 3 (themed map settings, PR #15) is being implemented, because that PR edits the end of `TODO.md`. Fold it into `TODO.md` as section 4 once #15 is merged.
 
 Two features make the app feel more like a game:

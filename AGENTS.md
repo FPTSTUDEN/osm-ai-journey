@@ -1,5 +1,10 @@
 # Repository Agent Instructions
 
+## Design
+
+- Before planning or building any UX or UI work, read [`docs/DESIGN.md`](docs/DESIGN.md). It holds the product's principles, visual language, layout contract and reusable patterns.
+- Every UX item you add to a `TODO*.md` file answers the checklist in `docs/DESIGN.md` section 6. If a feature needs a pattern that isn't listed there, add it to that file in the same change.
+
 ## Commits
 
 - Keep commit messages concise and natural. For substantial changes, use a short `What I wanted:` section to summarize the user's goals or decisions discussed in the conversation. Focus on intent and constraints, not implementation details; skip the section for small changes.

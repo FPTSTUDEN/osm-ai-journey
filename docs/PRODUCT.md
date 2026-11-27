@@ -1,5 +1,7 @@
 # Product Brief
 
+What each feature does today. For the principles and design rules every feature follows, see [`DESIGN.md`](DESIGN.md).
+
 ## Chat-free story actions
 
 Story actions such as looking around, stepping into a place, and sitting are deterministic and add the traveller's action to the story immediately. Walk opens the map to choose where to go and adds nothing to the story until walk mode exists; it is hidden while the map is open. AI narration is optional: the browser-only Simple mode uses map facts and action templates, hides companion chat controls, and makes no model requests. AI mode lets supported actions request a separate companion reply; actions taken while a reply streams are queued for the next request.
