@@ -257,7 +257,7 @@ export function DialogueBox({
       {/* Re-keyed when a reply finishes, so the chips appear one after another instead of jumping while text streams. */}
       <div className="dialogue-action-row">
         <div className="dialogue-action-group" role="group" aria-label="Actions">
-          {doActions.map((action) => <button key={action.type} type="button" className="dialogue-action dialogue-action-do" onClick={() => onDoAction(action)}><Icon name={action.type === 'look-around' ? 'eye' : action.type === 'step-in' || action.type === 'step-out' ? 'door' : action.type === 'sit-down' || action.type === 'stand-up' ? 'seat' : 'walk'} size={15} />{action.label}</button>)}
+          {doActions.map((action) => <button key={action.type} type="button" className={`dialogue-action dialogue-action-do ${action.active ? 'is-active' : ''}`} aria-pressed={action.active === undefined ? undefined : action.active} onClick={() => onDoAction(action)}><Icon name={action.type === 'look-around' ? 'eye' : action.type === 'step-in' || action.type === 'step-out' ? 'door' : action.type === 'sit-down' || action.type === 'stand-up' ? 'seat' : 'walk'} size={15} />{action.label}</button>)}
         </div>
         {canTalk && <><span className="dialogue-action-divider" aria-hidden="true" /><div className="dialogue-action-group" role="group" aria-label="Talk">
           <button type="button" className="dialogue-action dialogue-action-say" disabled={llmState === 'loading'} onClick={() => onSayAction(destinationName ? `Tell me about ${destinationName}.` : 'What should we do next?')}><Icon name="chat" size={15} />Ask {speakerFor(latestEntry).name}</button>

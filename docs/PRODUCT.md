@@ -4,7 +4,7 @@ What each feature does today. For the principles and design rules every feature 
 
 ## Chat-free story actions
 
-Story actions such as looking around, stepping into a place, and sitting are deterministic and add the traveller's action to the story immediately. Walk opens the map to choose where to go and adds nothing to the story until walk mode exists; it is hidden while the map is open. AI narration is optional: the browser-only Simple mode uses map facts and action templates, hides companion chat controls, and makes no model requests. AI mode lets supported actions request a separate companion reply; actions taken while a reply streams are queued for the next request.
+Story actions such as looking around, stepping into a place, and sitting are deterministic and add the traveller's action to the story immediately. Walk starts walk mode (below) and adds nothing to the story; on devices without a keyboard it only opens the map, and is hidden while the map is open. AI narration is optional: the browser-only Simple mode uses map facts and action templates, hides companion chat controls, and makes no model requests. AI mode lets supported actions request a separate companion reply; actions taken while a reply streams are queued for the next request.
 
 ## Scene control
 
@@ -16,6 +16,14 @@ The traveller steers what the scene shows instead of getting the nearest photo.
 - **Scene changes.** Ask me (the default) shows a suggestion over the photo, such as "Show terrace?" after "let's sit on the terrace", or "Sunset in 20 min". Automatic changes the scene straight away. Only when I choose leaves it to the traveller's picks and actions. Suggestions close after 12 seconds or on the next action, pick or message, and appear at most every two minutes.
 - **Actions.** Step in, Look around and Sit down change the scene too; if no fitting photo exists nearby, the photo stays and a short notice says so.
 - **Story.** Each scene pick adds a line to the story ("The scene: terrace at Café Marlette.") and is saved with checkpoints, so rewinding restores it. Choosing a sunset photo at noon changes only the photo ("Sunset look"), not the story clock.
+
+## Walk mode (in progress)
+
+The traveller walks the real streets around the current place, with no destination required.
+
+- **On and off.** Walk in the map header or the action row starts it: the map eases to street zoom and the traveller steps onto the nearest walkable street within 150 m. If there is none (or the tiles haven't loaded), a notice says so. Esc, Walk again, opening Settings, closing the map or choosing another place stops it. The traveller stays where the walk ended until the next place is chosen; the position isn't saved yet.
+- **Keys.** W or ↑ walks (hold), Shift walks twice as fast, S or ↓ turns around, A/D or ←/→ take the next junction to the left or right (straight away when standing at one). Typing in the message box never moves the traveller, and the walk keys don't step the Novel story. Zoomed out below 15, walking pauses with "Zoom in to keep walking."
+- **Not built yet:** tap-to-walk (so walk mode needs a keyboard), junction chevrons, the follow camera, the companion following on the street, the walked path, saved position, the street scene between places, a Walking speed setting, hints and narration. See `TODO-gameplay.md` 4.2.
 
 ## Offline map zones
 

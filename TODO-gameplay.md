@@ -146,14 +146,14 @@ The user walks the traveller freely along real streets. Places along the way sho
 
 ### Turning it on and off
 
-- [ ] **Walk button.** Add a "Walk" button with a footsteps icon to the map header, next to the Layers button. When on, it shows a pressed state and the map shows a status pill: "Walking · WASD or arrows to move · E to step in · Esc to stop". The pill hides after 6 s and comes back while a key is held for the first time in each session.
-- [ ] **Starting point.** Walk mode starts at the traveller's current place, snapped to the nearest walkable street within 150 m. If none is within 150 m (or tiles aren't loaded), show "No walkable streets here yet. Zoom in or wait for the map to load."
-- [ ] **Zoom.** Turning walk mode on eases the map to zoom 17 (instantly with motion off). Zooming out below 15 pauses walking and shows "Zoom in to keep walking."
-- [ ] **Stopping.** Esc, the Walk button, or opening Settings stops walk mode. Typing in the chat box pauses movement while the box has focus. Stopping leaves the traveller where they are (see Position below).
+- [~] **Walk button.** Add a "Walk" button with a footsteps icon to the map header, next to the Layers button. When on, it shows a pressed state and the map shows a status pill: "Walking · WASD or arrows to move · E to step in · Esc to stop". The pill hides after 6 s and comes back while a key is held for the first time in each session. *The button, pressed state and pill are built. The pill lists only the keys that work today (no E yet), and it doesn't come back while a key is held.*
+- [x] **Starting point.** Walk mode starts at the traveller's current place, snapped to the nearest walkable street within 150 m. If none is within 150 m (or tiles aren't loaded), show "No walkable streets here yet. Zoom in or wait for the map to load."
+- [x] **Zoom.** Turning walk mode on eases the map to zoom 17 (instantly with motion off). Zooming out below 15 pauses walking and shows "Zoom in to keep walking."
+- [x] **Stopping.** Esc, the Walk button, or opening Settings stops walk mode. Typing in the chat box pauses movement while the box has focus. Stopping leaves the traveller where they are (see Position below). *Closing the map and choosing another place stop it too.*
 
 ### Controls
 
-- [ ] **Keyboard.**
+- [~] **Keyboard.** *W/↑, S/↓, A/D/←/→, Shift and Esc work; E and Q wait for hints. Arrow keys are left to controls that use them (radio groups, tabs, the resize handle).*
 
   | Key | Action |
   |---|---|
@@ -166,20 +166,20 @@ The user walks the traveller freely along real streets. Places along the way sho
   | Esc | Close the hint card, or stop walk mode if no card is open. |
 
   Keys only act when walk mode is on and focus is not in an input, textarea, select or contenteditable element (the same check `DialogueBox` uses). Ignore keys pressed with Ctrl, Alt or Meta.
-- [ ] **Key conflicts to fix.**
+- [~] **Key conflicts to fix.** *Walk keys are stopped in the capture phase before `DialogueBox` sees them. Checked by hand that typing in the message box doesn't walk; the Novel arrows and the typing animation have no browser test yet.*
   - In Novel mode, `DialogueBox` uses the left and right arrow keys to step through the story. While walk mode is on, the arrows walk instead; story stepping stays on its buttons.
   - `DialogueBox` finishes the typing animation on any keypress. While walk mode is on, the walk keys must not do that.
 - [ ] **Junctions.** When a junction is within 30 m ahead, show small chevrons on the map for each branch, labelled with street names when known. The branch picked with A or D is highlighted in lime. With nothing picked, the traveller continues on the straightest branch. At a dead end, the traveller stops with a soft bump (a 4px nudge, none with motion off).
 - [ ] **Phones and touch.** Tap anywhere on a street and the traveller walks there along the shortest path on the street graph. Tap a hint to walk to it and open its card. On phones the Walk button in the map header turns into a 44px "Stop" button while walking, replacing Esc. There's no on-screen joystick. Tapping the map while walking cancels the current walk and starts a new one.
 - [ ] **Mouse on desktop.** Tap-to-walk works with a click too, so walk mode is usable without the keyboard.
-- [ ] **Speed.** The traveller moves at a walking pace with time compressed, so a 10-minute walk takes about 30 s (20×). Shift doubles it. Add a "Walking speed" choice in Settings: Stroll (10×), Normal (20×) and Brisk (40×). The story clock shown in the scene advances by real walking time (5 km/h).
+- [~] **Speed.** The traveller moves at a walking pace with time compressed, so a 10-minute walk takes about 30 s (20×). Shift doubles it. Add a "Walking speed" choice in Settings: Stroll (10×), Normal (20×) and Brisk (40×). The story clock shown in the scene advances by real walking time (5 km/h). *20× and Shift 2× are built; the Walking speed setting and the story clock aren't.*
 
 ### Street graph
 
-- [ ] **Build the graph from the map tiles already loaded.** Read the `transportation` source layer with `querySourceFeatures`, querying each source layer as the place collection does. Include the OpenMapTiles classes `path` (footways, pedestrian streets, steps), `track`, `minor` (residential and living streets), `service`, `tertiary`, `secondary` and `primary`. Exclude `motorway`, `trunk`, `rail`, `transit` and `ferry`.
-- [ ] **Join segments.** Merge points that are within 0.5 m of each other into one junction, so streets connect across tile edges. Record each street's name and class for labels and narration.
-- [ ] **Bridges and tunnels.** Respect the `brunnel` property: a bridge only connects to streets at its ends, not to the street passing underneath.
-- [ ] **Update as the user walks.** Rebuild the nearby part of the graph when new tiles load. Run the build in an idle callback (or a web worker if it takes over 8 ms in tests) so movement stays smooth.
+- [x] **Build the graph from the map tiles already loaded.** Read the `transportation` source layer with `querySourceFeatures`, querying each source layer as the place collection does. Include the OpenMapTiles classes `path` (footways, pedestrian streets, steps), `track`, `minor` (residential and living streets), `service`, `tertiary`, `secondary` and `primary`. Exclude `motorway`, `trunk`, `rail`, `transit` and `ferry`.
+- [~] **Join segments.** Merge points that are within 0.5 m of each other into one junction, so streets connect across tile edges. Record each street's name and class for labels and narration. *Points within 0.5 m join, including across tile edges (lines are clipped to their tile). Street names (from `transportation_name`) aren't recorded yet.*
+- [x] **Bridges and tunnels.** Respect the `brunnel` property: a bridge only connects to streets at its ends, not to the street passing underneath.
+- [~] **Update as the user walks.** Rebuild the nearby part of the graph when new tiles load. Run the build in an idle callback (or a web worker if it takes over 8 ms in tests) so movement stays smooth. *Rebuilt on each map `idle` and the traveller is found again on the new graph; not yet in an idle callback, and the build time isn't measured.*
 - [ ] **Offline.** In a cached zone, the graph builds from cached tiles. Outside it with no network, walking stops at the zone edge with "End of your offline map."
 - [ ] **Routing for tap-to-walk.** Run a shortest-path search on the local graph. Don't call the external router, so tapping is instant and works offline.
 

@@ -19,6 +19,7 @@ import { useScene } from './hooks/useScene'
 import { usePlaceHighlight } from './hooks/usePlaceHighlight'
 import { useMapLook } from './hooks/useMapLook'
 import { useMapStyle } from './hooks/useMapStyle'
+import { useWalkMode } from './hooks/useWalkMode'
 import { placeFilterById } from './providers/placeFilters'
 import { availableDoActions, currentPlaceActivity, recordJourneyAction } from './providers/journeyActions'
 import { filterUsablePhotos } from './providers/photos'
@@ -131,7 +132,13 @@ function App() {
   const narrationMode = settings.narrationMode ?? 'ai'
   const canTalk = narrationMode === 'ai' && Boolean(settings.llmBaseUrl.trim() && settings.llmModel.trim())
   const placeActivity = currentPlaceActivity(messages, selectedPlace?.id)
-  const doActions = availableDoActions(selectedPlace, { ...placeActivity, mapClosed: storyMode && !storyPanels.includes('map') })
+  const walk = useWalkMode()
+  // Walk mode needs a keyboard until tap-to-walk is built (TODO-gameplay.md 4.2 "Phones and touch").
+  const [hasKeyboard] = useState(() => !window.matchMedia('(hover: none) and (pointer: coarse)').matches)
+  const mapOpen = storyPanels.includes('map')
+  const walkAvailable = hasKeyboard && Boolean(selectedPlace)
+  const walkActionState = walkAvailable ? (walk.walking ? 'on' : 'off') : storyMode && !mapOpen ? 'open-map' : undefined
+  const doActions = availableDoActions(selectedPlace, { ...placeActivity, walk: walkActionState })
   const storyOpening = storyMode && !selectedPlace && !messages.some((entry) => entry.role === 'user' || entry.role === 'action')
   const localPmtiles = useLocalPmtiles()
   const mapLook = useMapLook(settings, setSettings, motionEnabled, Boolean(localPmtiles.archive), placePhase.phase)
@@ -289,7 +296,8 @@ function App() {
   function doJourneyAction(action: (typeof doActions)[number]) {
     const placeId = selectedPlace?.id
     if (action.type === 'walk') {
-      if (storyMode && !storyPanels.includes('map')) toggleStoryPanel('map')
+      if (storyMode && !mapOpen) toggleStoryPanel('map')
+      if (walkAvailable) walk.toggle()
       return
     }
     scene.notifyActivity()
@@ -318,6 +326,16 @@ function App() {
   useEffect(() => {
     if (storyPanels.includes('destination') || storyPanels.includes('travelogue')) setScenePanelOpen(false)
   }, [storyPanels])
+
+  // Walking stops when the map closes, Settings opens, or the traveller moves to another place.
+  const walkStop = walk.stop
+  const selectedPlaceId = selectedPlace?.id
+  useEffect(() => {
+    if (!mapOpen || showSettings) walkStop()
+  }, [mapOpen, showSettings, walkStop])
+  useEffect(() => {
+    walkStop()
+  }, [selectedPlaceId, walkStop])
 
   useEffect(() => {
     if (!selectedPlace || !storyMode) setScenePanelOpen(false)
@@ -466,6 +484,8 @@ function App() {
           mapStyle={mapStyle}
           activePersona={activePersona}
           onFocusComposer={() => composerInputRef.current?.focus()}
+          walk={walk}
+          walkAvailable={walkAvailable}
           onMapWidthChange={(mapPanelWidth) => setSettings((current) => ({ ...current, mapPanelWidth }))}
           localArchive={localPmtiles.archive}
         />

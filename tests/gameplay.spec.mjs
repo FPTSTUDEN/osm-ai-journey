@@ -17,7 +17,7 @@ test('Simple narration records Do actions without calling a model', async ({ pag
   await expect(page.getByRole('group', { name: 'Talk' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Close settings' }).click()
 
-  // Until walk mode exists, Walk opens the map to choose a place and adds nothing to the story.
+  // With no place to start walking from, Walk opens the map to choose one and adds nothing to the story.
   const actions = page.getByRole('group', { name: 'Actions' })
   await actions.getByRole('button', { name: 'Walk', exact: true }).click()
   await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
@@ -174,4 +174,56 @@ test('a chat-free session: scene picks and Do actions move the story with no mod
     await expect(page.getByText(text).first()).toBeAttached()
   }
   expect(requests.model).toBe(0)
+})
+
+test('walk mode: the traveller walks the loaded streets with the keys, typing does not move them, Esc stops', async ({ page }) => {
+  // Real OpenFreeMap tiles around the café in Tokyo, as in the other map tests.
+  test.setTimeout(120_000)
+  await arriveAtCafe(page)
+  const actions = page.getByRole('group', { name: 'Actions' })
+  // Walk from the Do row opens the map and starts walking.
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
+  const header = page.locator('.map-header')
+  await expect(header.getByRole('button', { name: 'Walking' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(actions.getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.walk-status-pill')).toContainText(/Finding streets|Walking/)
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+  // Once on a street, the pill shows the keys (and hides again after 6 s).
+  await expect(page.locator('.walk-status-pill')).toContainText('Walking')
+  await expect(page.locator('.walk-status-pill kbd', { hasText: 'Esc' })).toBeVisible()
+
+  const marker = page.locator('.map-canvas .traveller-map-marker')
+  const centre = async () => {
+    const box = await marker.boundingBox()
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+  const before = await centre()
+  await page.keyboard.down('w')
+  await page.waitForTimeout(1200)
+  await page.keyboard.up('w')
+  const after = await centre()
+  // About 30 m at 20× walking pace: well over 10 px at street zoom.
+  expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeGreaterThan(10)
+
+  // Typing W in the message box types it; the traveller stays put.
+  const composer = page.getByPlaceholder(/Speak freely/)
+  await composer.focus()
+  await page.keyboard.type('www')
+  await expect(composer).toHaveValue('www')
+  const stillThere = await centre()
+  expect(Math.hypot(stillThere.x - after.x, stillThere.y - after.y)).toBeLessThan(1)
+
+  // Esc stops walking and leaves the map open (it would otherwise close the map panel).
+  await header.getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  await expect(header.getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
+  await expect(page.locator('.map-canvas[data-walk]')).toHaveCount(0)
+
+  // Opening Settings stops walking too.
+  await header.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(header.getByRole('button', { name: 'Walking' })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Toggle settings' }).click()
+  await expect(header.getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
 })

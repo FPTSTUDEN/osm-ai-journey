@@ -82,6 +82,7 @@ Before designing a new control, use one of these. Mockups `mockups/01`–`08` sh
 | Visual picker | Appearance choices | Preview tiles with a label, as in Map style |
 | Switch | On/off settings | `role="switch"`, with a one-line description |
 | Settings section plus popover | Device preferences | The same state in Settings and in a popover near what it affects; "Reset to defaults" and a "Customised" tag |
+| Status pill | What a mode is doing right now, over the map | Top centre of the map, below the chips; dark glass, 32 px; key caps for keyboard help; help hides after 6 s; amber for a pause or problem; `role="status"`, never takes focus (`WalkStatus`) |
 | Story entry | Something the traveller did | Italic, no speaker, saved with checkpoints so rewinding restores it |
 
 ## 6. Checklist for new UX work

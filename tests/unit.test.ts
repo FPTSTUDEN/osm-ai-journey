@@ -8,6 +8,7 @@ import { weatherLabel } from '../src/providers/weather'
 import { createOverpassQuery, parseOverpassResponse } from '../src/providers/overpass'
 import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
+import { buildStreetGraph, clipLine, metresBetween, positionPoint, snapToStreet, tileBounds, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
 import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
@@ -416,13 +417,15 @@ test('journey prompt keeps concise roleplay boundaries', () => {
 
 test('Do actions depend on the place type and current place state', () => {
   const cafe = { ...place('cafe', 'Café Marlette', 'food_and_drink'), subcategory: 'cafe' }
-  assert.deepEqual(availableDoActions(cafe, { inside: false, sitting: false, mapClosed: true }).map((action) => action.type), ['step-in', 'look-around', 'sit-down', 'walk'])
-  assert.deepEqual(availableDoActions(cafe, { inside: true, sitting: true, mapClosed: true }).map((action) => action.type), ['step-out', 'look-around', 'stand-up', 'walk'])
+  assert.deepEqual(availableDoActions(cafe, { inside: false, sitting: false, walk: 'off' }).map((action) => action.type), ['step-in', 'look-around', 'sit-down', 'walk'])
+  assert.deepEqual(availableDoActions(cafe, { inside: true, sitting: true, walk: 'off' }).map((action) => action.type), ['step-out', 'look-around', 'stand-up', 'walk'])
 
   const unknown = place('unknown', 'Unclassified place', 'unknown')
-  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, mapClosed: true }).map((action) => action.type), ['look-around', 'walk'])
-  // Walk only opens the map until walk mode exists, so it is hidden while the map is open.
-  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, mapClosed: false }).map((action) => action.type), ['look-around'])
+  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, walk: 'open-map' }).map((action) => action.type), ['look-around', 'walk'])
+  // Walk is pressed while walking; without a keyboard it only opens the map, so it is hidden once the map is open.
+  assert.equal(availableDoActions(unknown, { inside: false, sitting: false, walk: 'on' }).find((action) => action.type === 'walk')?.active, true)
+  assert.equal(availableDoActions(unknown, { inside: false, sitting: false, walk: 'off' }).find((action) => action.type === 'walk')?.active, false)
+  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false }).map((action) => action.type), ['look-around'])
   assert.deepEqual(availableDoActions(null, { inside: false, sitting: false }).map((action) => action.type), [])
   const fountain = { ...place('fountain', 'Medici Fountain', 'leisure'), subcategory: 'fountain' }
   assert.match(availableDoActions(fountain, { inside: false, sitting: false }).find((action) => action.type === 'sit-down')?.text ?? '', /sit by Medici Fountain/)
@@ -1139,4 +1142,93 @@ test('thumbnail URLs only use widths Wikimedia serves', () => {
   // Never wider than the source thumbnail, and original-file URLs are left alone.
   assert.match(thumbnailAtWidth('https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Small.jpg/330px-Small.jpg', 500), /330px-Small\.jpg$/)
   assert.equal(thumbnailAtWidth('https://upload.wikimedia.org/wikipedia/commons/a/ab/Small.jpg', 500), 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Small.jpg')
+})
+
+// Street graph (walk mode). Real coordinates near Hôtel de Ville, Paris: about 73 m per 0.001° of longitude, 111 m per 0.001° of latitude.
+const P = (dx: number, dy: number): LngLat => [2.352 + dx * 0.001, 48.856 + dy * 0.001]
+
+test('street graph joins streets that touch, across tile edges, but not under a bridge', () => {
+  // A cross: an east-west street and a north-south street meeting in the middle, the north-south one in two tiles.
+  const crossing = buildStreetGraph([
+    { coordinates: [P(-1, 0), P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(0, -1), P(0, 0)], kind: 'path' },
+    // Same point as the junction, 0.2 m off: still joined.
+    { coordinates: [[P(0, 0)[0] + 0.000002, P(0, 0)[1]], P(0, 1)], kind: 'path' },
+  ])
+  assert.equal(crossing.edges.length, 4)
+  const junction = crossing.edgesAt.findIndex((edges) => edges.length === 4)
+  assert.ok(junction >= 0)
+
+  // A bridge over the east-west street, sharing a point with it in the middle: they must not join there.
+  const bridge = buildStreetGraph([
+    { coordinates: [P(-1, 0), P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(0, -1), P(0, 0), P(0, 1)], kind: 'path', brunnel: 'bridge' },
+  ])
+  assert.equal(bridge.edges.length, 2)
+  assert.ok(bridge.edgesAt.every((edges) => edges.length <= 1))
+
+  // Motorways and rail are not walkable.
+  assert.equal(buildStreetGraph([{ coordinates: [P(0, 0), P(1, 0)], kind: 'motorway' }, { coordinates: [P(0, 1), P(1, 1)], kind: 'rail' }]).edges.length, 0)
+})
+
+test('street lines are clipped to their tile, so the copies in neighbouring tiles join into one street', () => {
+  const [west, south, east, north] = tileBounds(14, 8299, 5636)
+  // The z14 tile just east of Notre-Dame.
+  assert.ok(west < 2.36 && east > 2.36 && south < 48.86 && north > 48.86)
+  const middle = (west + east) / 2
+  const line: LngLat[] = [[west + 0.001, 48.855], [east + 0.003, 48.855]]
+  const left: [number, number, number, number] = [west, south, middle, north]
+  const right: [number, number, number, number] = [middle, south, east, north]
+  assert.deepEqual(clipLine(line, left).map((piece) => piece.length), [2])
+  assert.ok(Math.abs(clipLine(line, left)[0][1][0] - middle) < 1e-12)
+  // Each tile holds the whole line (tile buffers); clipped, the two halves meet at the tile edge without overlapping.
+  const graph = buildStreetGraph([{ coordinates: line, kind: 'minor', bounds: left }, { coordinates: line, kind: 'minor', bounds: right }])
+  assert.equal(graph.edges.length, 2)
+  const total = graph.edges.reduce((sum, edge) => sum + edge.length, 0)
+  assert.ok(Math.abs(total - metresBetween(line[0], [east, 48.855])) < 0.5)
+  // A segment entirely outside gives nothing.
+  assert.deepEqual(clipLine([[east + 1, 48.855], [east + 2, 48.855]], left), [])
+})
+
+test('walking follows the street, goes straight at junctions, takes a picked turn and stops at dead ends', () => {
+  // A T: west to east along y=0, with a branch north at x=0 and a slight bend continuing east.
+  const graph = buildStreetGraph([
+    { coordinates: [P(-2, 0), P(0, 0)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(2, 0.1)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(0, 2)], kind: 'path' },
+  ])
+  const start = snapToStreet(graph, P(-1, 0.05), 150, 90)
+  assert.ok(start)
+  // Snapped onto the street, facing east (the preferred bearing).
+  assert.ok(Math.abs(positionPoint(graph, start).coordinates[1] - 48.856) < 1e-9)
+  assert.ok(Math.abs(positionPoint(graph, start).bearing - 90) < 1)
+  // 150 m is the most it snaps: this point is about 220 m from the nearest street.
+  assert.equal(snapToStreet(graph, P(-1, 4), 150), null)
+
+  // 100 m on: past the junction (73 m away), straight on to the east.
+  const straight = walkAlong(graph, start, 100)
+  assert.ok(straight.coordinates[0] > P(0, 0)[0])
+  assert.ok(Math.abs(straight.bearing - 90) < 10)
+  assert.equal(straight.turned, false)
+
+  // The same walk with "left" picked turns north at the junction; the turn is used up.
+  const left = walkAlong(graph, start, 100, 'left')
+  assert.equal(left.turned, true)
+  assert.ok(left.coordinates[1] > 48.856)
+  assert.ok(left.bearing < 5 || left.bearing > 355)
+  // "Right" has no branch on that side here, so the walk goes straight on.
+  assert.equal(walkAlong(graph, start, 100, 'right').turned, false)
+
+  // Walking on past the end of the north branch stops there.
+  const end = walkAlong(graph, left.position, 1000)
+  assert.equal(end.deadEnd, true)
+  assert.ok(Math.abs(end.coordinates[1] - P(0, 2)[1]) < 1e-9)
+
+  // Turning around faces the other way; turning at the junction itself takes the branch straight away.
+  assert.ok(Math.abs(positionPoint(graph, turnAround(start)).bearing - 270) < 1)
+  const atJunction = walkAlong(graph, start, metresBetween(positionPoint(graph, start).coordinates, P(0, 0)) - 1)
+  const turned = turnAtJunction(graph, atJunction.position, 'left')
+  assert.ok(turned)
+  assert.ok(positionPoint(graph, turned).bearing < 5 || positionPoint(graph, turned).bearing > 355)
+  assert.equal(turnAtJunction(graph, start, 'left'), null)
 })

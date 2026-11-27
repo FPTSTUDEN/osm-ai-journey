@@ -17,6 +17,8 @@ import { forgetStyleState, setBuildings3d, setExploredGlow, setFlowingRoutes, se
 import { drawFogCanvas, forgetMapStyleEffects, labelTextFieldExpression, setMapLabelStyle, setPlaceIconStyle, type FogClearance, type FogRouteClearance } from './mapStyleEffects'
 import { createTravellerMarkerElement } from './travellerMarker'
 import { closeCompanionCard, createCompanionMarkerElement, updateCompanionMarkerElement } from './companionMarker'
+import { startMapWalk } from './mapWalk'
+import type { WalkNotice } from '../hooks/useWalkMode'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl)
@@ -71,6 +73,10 @@ type MapCanvasProps = {
   highlightSuggestedBy: string | null
   highlightColor: string
   dayPhase: DayPhase
+  /** Walk mode (TODO-gameplay.md 4.2): the traveller walks the loaded streets with the keyboard. */
+  walking?: boolean
+  onWalkStop?: (problem?: string) => void
+  onWalkNotice?: (notice: WalkNotice | null) => void
 }
 
 /** Camera tilt on arrival when 3D buildings are on. */
@@ -289,7 +295,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor, dayPhase }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor, dayPhase, walking = false, onWalkStop, onWalkNotice }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -344,6 +350,10 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   highlightFocusRef.current = highlightFocusId
   highlightSuggestedByRef.current = highlightSuggestedBy
   lookRef.current = look
+  const onWalkStopRef = useRef(onWalkStop)
+  const onWalkNoticeRef = useRef(onWalkNotice)
+  onWalkStopRef.current = onWalkStop
+  onWalkNoticeRef.current = onWalkNotice
 
   /** Tilt for arrival fly-ins: only with 3D buildings, motion on, and the online style (archives have no heights). */
   const arrivalPitch = () => lookRef.current.buildings3d && motionEnabledRef.current && !activeArchiveKeyRef.current ? ARRIVAL_PITCH : undefined
@@ -641,6 +651,26 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       map.off('moveend', syncWhileMapMoves)
     }
   }, [companionColor, companionMarker, companionName, companionPersonaId, companionSpriteUrl, motionEnabled, selectedPlace, styleGeneration, travellerMarker])
+
+  // Walk mode starts from where the traveller marker is and moves it (and the companion) along the streets.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !walking || !selectedPlace) return
+    const start = markerRef.current?.getLngLat().toArray() as [number, number] | undefined
+    return startMapWalk(map, {
+      start: start ?? selectedPlace.coordinates,
+      motionEnabled: () => motionEnabledRef.current,
+      travellerElement: () => markerRef.current?.getElement(),
+      moveTraveller: (coordinates, bearing) => {
+        markerRef.current?.setLngLat(coordinates)
+        markerRef.current?.getElement().style.setProperty('--traveller-marker-bearing', `${bearing}deg`)
+        companionMarkerRef.current?.setLngLat(coordinates)
+      },
+      onStop: (problem) => onWalkStopRef.current?.(problem),
+      onNotice: (notice) => onWalkNoticeRef.current?.(notice),
+    })
+    // selectedPlace is read once at the start; App stops walking when the place changes.
+  }, [walking])
 
   useEffect(() => {
     const map = mapRef.current

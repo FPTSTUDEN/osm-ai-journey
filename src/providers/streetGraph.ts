@@ -1,0 +1,338 @@
+/**
+ * Street graph for walk mode (TODO-gameplay.md 4.2): built from the map's `transportation` tiles, walked along with keys.
+ * Pure functions only; MapCanvas reads the tiles and moves the marker.
+ */
+
+export type LngLat = [number, number]
+export type Bounds = [west: number, south: number, east: number, north: number]
+
+/** A street line as read from one tile. `bounds` is the tile it came from: lines are clipped to it so tile buffers don't double up. */
+export type StreetLine = { coordinates: LngLat[]; kind: string; brunnel?: string; bounds?: Bounds }
+
+export type StreetEdge = {
+  id: number
+  from: number
+  to: number
+  points: LngLat[]
+  /** Distance in metres from `from` to each point. */
+  distances: number[]
+  length: number
+  kind: string
+}
+
+export type StreetGraph = { nodes: LngLat[]; edges: StreetEdge[]; edgesAt: number[][] }
+
+/** Where the traveller stands: `along` metres from the edge's `from` node, facing `to` (1) or `from` (-1). */
+export type WalkPosition = { edge: number; along: number; direction: 1 | -1 }
+export type Turn = 'left' | 'right' | null
+
+/** OpenMapTiles `transportation` classes a person can walk on. Motorways, trunks, rail, transit and ferries are left out. */
+export const WALKABLE_CLASSES = new Set(['path', 'track', 'minor', 'service', 'tertiary', 'secondary', 'primary'])
+
+const EARTH_RADIUS = 6_371_008.8
+const RADIANS = Math.PI / 180
+
+/** Metres between two points (equirectangular; accurate to well under 1% over a few kilometres). */
+export function metresBetween(a: LngLat, b: LngLat): number {
+  const x = (b[0] - a[0]) * RADIANS * Math.cos(((a[1] + b[1]) / 2) * RADIANS)
+  const y = (b[1] - a[1]) * RADIANS
+  return Math.hypot(x, y) * EARTH_RADIUS
+}
+
+/** Compass bearing from a to b in degrees (0 = north, 90 = east). */
+export function bearingBetween(a: LngLat, b: LngLat): number {
+  const x = (b[0] - a[0]) * Math.cos(((a[1] + b[1]) / 2) * RADIANS)
+  const y = b[1] - a[1]
+  return (Math.atan2(x, y) / RADIANS + 360) % 360
+}
+
+/** Signed difference from bearing a to bearing b, in (-180, 180]. Negative is a left turn. */
+export function turnAngle(a: number, b: number): number {
+  const difference = ((b - a) % 360 + 540) % 360 - 180
+  return difference === -180 ? 180 : difference
+}
+
+/** The geographic bounds of a web-mercator tile. */
+export function tileBounds(z: number, x: number, y: number): Bounds {
+  const n = 2 ** z
+  const lng = (column: number) => (column / n) * 360 - 180
+  const lat = (row: number) => Math.atan(Math.sinh(Math.PI * (1 - (2 * row) / n))) / RADIANS
+  return [lng(x), lat(y + 1), lng(x + 1), lat(y)]
+}
+
+/** Clip a line to bounds (Liang-Barsky per segment). Returns the pieces inside, each with at least two points. */
+export function clipLine(coordinates: LngLat[], [west, south, east, north]: Bounds): LngLat[][] {
+  const pieces: LngLat[][] = []
+  let current: LngLat[] = []
+  const finish = () => {
+    if (current.length > 1) pieces.push(current)
+    current = []
+  }
+  for (let index = 0; index < coordinates.length - 1; index += 1) {
+    const [x0, y0] = coordinates[index]
+    const [x1, y1] = coordinates[index + 1]
+    const dx = x1 - x0
+    const dy = y1 - y0
+    let t0 = 0
+    let t1 = 1
+    let inside = true
+    for (const [p, q] of [[-dx, x0 - west], [dx, east - x0], [-dy, y0 - south], [dy, north - y0]]) {
+      if (p === 0) {
+        if (q < 0) inside = false
+        continue
+      }
+      const t = q / p
+      if (p < 0) t0 = Math.max(t0, t)
+      else t1 = Math.min(t1, t)
+    }
+    if (!inside || t0 > t1) {
+      finish()
+      continue
+    }
+    const start: LngLat = [x0 + t0 * dx, y0 + t0 * dy]
+    const end: LngLat = [x0 + t1 * dx, y0 + t1 * dy]
+    const last = current.at(-1)
+    if (!last || last[0] !== start[0] || last[1] !== start[1]) {
+      finish()
+      current.push(start)
+    }
+    current.push(end)
+    if (t1 < 1) finish()
+  }
+  finish()
+  return pieces
+}
+
+/**
+ * Build the graph. Points within `mergeMetres` of each other become one node, so streets join across tile edges.
+ * A bridge or tunnel only joins other streets at its ends: its inner points are kept apart from the street it crosses.
+ */
+export function buildStreetGraph(lines: StreetLine[], mergeMetres = 0.5): StreetGraph {
+  const nodes: LngLat[] = []
+  const cells = new Map<string, number[]>()
+  const first = lines.find((line) => line.coordinates.length)?.coordinates[0] ?? [0, 0]
+  const metresPerLat = EARTH_RADIUS * RADIANS
+  const metresPerLng = metresPerLat * Math.cos(first[1] * RADIANS)
+
+  const nodeFor = (point: LngLat, layer: string) => {
+    const cx = Math.floor((point[0] * metresPerLng) / mergeMetres)
+    const cy = Math.floor((point[1] * metresPerLat) / mergeMetres)
+    for (let ox = -1; ox <= 1; ox += 1) {
+      for (let oy = -1; oy <= 1; oy += 1) {
+        for (const id of cells.get(`${layer}:${cx + ox}:${cy + oy}`) ?? []) {
+          if (metresBetween(nodes[id], point) <= mergeMetres) return id
+        }
+      }
+    }
+    const id = nodes.push(point) - 1
+    const key = `${layer}:${cx}:${cy}`
+    cells.set(key, [...(cells.get(key) ?? []), id])
+    return id
+  }
+
+  const pieces: { ids: number[]; kind: string }[] = []
+  for (const line of lines) {
+    if (!WALKABLE_CLASSES.has(line.kind)) continue
+    const parts = line.bounds ? clipLine(line.coordinates, line.bounds) : [line.coordinates]
+    const raised = line.brunnel === 'bridge' || line.brunnel === 'tunnel' ? line.brunnel : ''
+    for (const part of parts) {
+      const ids: number[] = []
+      part.forEach((point, index) => {
+        const end = index === 0 || index === part.length - 1
+        const id = nodeFor(point, end ? '' : raised)
+        if (ids.at(-1) !== id) ids.push(id)
+      })
+      if (ids.length > 1) pieces.push({ ids, kind: line.kind })
+    }
+  }
+
+  // A node is a junction when it ends a piece or more than one piece passes through it.
+  const uses = new Map<number, number>()
+  const ends = new Set<number>()
+  for (const { ids } of pieces) {
+    ids.forEach((id) => uses.set(id, (uses.get(id) ?? 0) + 1))
+    ends.add(ids[0])
+    ends.add(ids[ids.length - 1])
+  }
+  const isJunction = (id: number) => ends.has(id) || (uses.get(id) ?? 0) > 1
+
+  const edges: StreetEdge[] = []
+  const seen = new Set<string>()
+  const addEdge = (ids: number[], kind: string) => {
+    if (ids.length < 2) return
+    const forward = ids.join(',')
+    const backward = [...ids].reverse().join(',')
+    const key = forward < backward ? forward : backward
+    // The same street is often in two neighbouring tiles; after clipping and joining, the copies have the same nodes.
+    if (seen.has(key)) return
+    seen.add(key)
+    const points = ids.map((id) => nodes[id])
+    const distances = [0]
+    for (let index = 1; index < points.length; index += 1) distances.push(distances[index - 1] + metresBetween(points[index - 1], points[index]))
+    edges.push({ id: edges.length, from: ids[0], to: ids[ids.length - 1], points, distances, length: distances[distances.length - 1], kind })
+  }
+  for (const { ids, kind } of pieces) {
+    let start = 0
+    for (let index = 1; index < ids.length; index += 1) {
+      if (isJunction(ids[index]) || index === ids.length - 1) {
+        addEdge(ids.slice(start, index + 1), kind)
+        start = index
+      }
+    }
+  }
+
+  const edgesAt: number[][] = nodes.map(() => [])
+  for (const edge of edges) {
+    edgesAt[edge.from].push(edge.id)
+    if (edge.to !== edge.from) edgesAt[edge.to].push(edge.id)
+  }
+  return { nodes, edges, edgesAt }
+}
+
+/** The point and segment index at `along` metres on an edge. */
+function pointOnEdge(edge: StreetEdge, along: number): { point: LngLat; segment: number } {
+  const clamped = Math.min(Math.max(along, 0), edge.length)
+  let segment = 0
+  while (segment < edge.points.length - 2 && edge.distances[segment + 1] < clamped) segment += 1
+  const span = edge.distances[segment + 1] - edge.distances[segment]
+  const t = span > 0 ? (clamped - edge.distances[segment]) / span : 0
+  const a = edge.points[segment]
+  const b = edge.points[segment + 1]
+  return { point: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], segment }
+}
+
+/** Where a position is on the map and which way the traveller faces. */
+export function positionPoint(graph: StreetGraph, position: WalkPosition): { coordinates: LngLat; bearing: number } {
+  const edge = graph.edges[position.edge]
+  const { point, segment } = pointOnEdge(edge, position.along)
+  const a = edge.points[segment]
+  const b = edge.points[segment + 1]
+  return { coordinates: point, bearing: position.direction === 1 ? bearingBetween(a, b) : bearingBetween(b, a) }
+}
+
+/** The nearest point on any street within `maxMetres`, facing along the street. Null when there is none. */
+export function snapToStreet(graph: StreetGraph, point: LngLat, maxMetres: number, preferBearing?: number): WalkPosition | null {
+  let best: { edge: number; along: number; distance: number; bearing: number } | null = null
+  const metresPerLng = Math.cos(point[1] * RADIANS)
+  for (const edge of graph.edges) {
+    for (let index = 0; index < edge.points.length - 1; index += 1) {
+      const a = edge.points[index]
+      const b = edge.points[index + 1]
+      const ax = (a[0] - point[0]) * metresPerLng
+      const ay = a[1] - point[1]
+      const bx = (b[0] - point[0]) * metresPerLng
+      const by = b[1] - point[1]
+      const dx = bx - ax
+      const dy = by - ay
+      const lengthSquared = dx * dx + dy * dy
+      const t = lengthSquared > 0 ? Math.min(Math.max(-(ax * dx + ay * dy) / lengthSquared, 0), 1) : 0
+      const nearest: LngLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+      const distance = metresBetween(nearest, point)
+      if (distance <= maxMetres && (!best || distance < best.distance)) {
+        best = { edge: edge.id, along: edge.distances[index] + t * (edge.distances[index + 1] - edge.distances[index]), distance, bearing: bearingBetween(a, b) }
+      }
+    }
+  }
+  if (!best) return null
+  const direction = preferBearing !== undefined && Math.abs(turnAngle(preferBearing, best.bearing)) > 90 ? -1 : 1
+  return { edge: best.edge, along: best.along, direction }
+}
+
+/** Bearing of an edge leaving `node`, measured over its first few metres so tiny kinks don't decide the turn. */
+function bearingLeaving(edge: StreetEdge, node: number): number {
+  const points = edge.from === node ? edge.points : [...edge.points].reverse()
+  const start = points[0]
+  const ahead = points.find((point) => metresBetween(start, point) >= 8) ?? points[points.length - 1]
+  return bearingBetween(start, ahead)
+}
+
+/** Bearing of an edge arriving at `node`. */
+function bearingArriving(edge: StreetEdge, node: number): number {
+  return (bearingLeaving(edge, node) + 180) % 360
+}
+
+/**
+ * The edge to take at `node` when arriving with `bearing`. Without a turn, the straightest one. With a turn, the
+ * sharpest branch on that side (at least 20° off straight); if there is none on that side, straight on.
+ */
+export function chooseBranch(graph: StreetGraph, node: number, bearing: number, cameFrom: number | null, turn: Turn): { edge: number; turned: boolean } | null {
+  const options = graph.edgesAt[node]
+    .filter((id) => id !== cameFrom || graph.edges[id].from === graph.edges[id].to)
+    .map((id) => ({ id, angle: turnAngle(bearing, bearingLeaving(graph.edges[id], node)) }))
+  if (!options.length) return null
+  if (turn) {
+    const side = options.filter((option) => (turn === 'left' ? option.angle < -20 : option.angle > 20))
+    if (side.length) {
+      const pick = side.reduce((best, option) => (turn === 'left' ? option.angle < best.angle : option.angle > best.angle) ? option : best)
+      return { edge: pick.id, turned: true }
+    }
+  }
+  const straight = options.reduce((best, option) => Math.abs(option.angle) < Math.abs(best.angle) ? option : best)
+  return { edge: straight.id, turned: false }
+}
+
+function enter(graph: StreetGraph, edgeId: number, node: number): WalkPosition {
+  const edge = graph.edges[edgeId]
+  return edge.from === node ? { edge: edgeId, along: 0, direction: 1 } : { edge: edgeId, along: edge.length, direction: -1 }
+}
+
+export type WalkStep = {
+  position: WalkPosition
+  coordinates: LngLat
+  bearing: number
+  /** The walk ended at a node with no way on. */
+  deadEnd: boolean
+  /** A picked turn was used at a junction on this step. */
+  turned: boolean
+}
+
+/** Walk `metres` forward, taking `turn` at the first junction that offers it and going straight at the others. */
+export function walkAlong(graph: StreetGraph, start: WalkPosition, metres: number, turn: Turn = null): WalkStep {
+  let position = { ...start }
+  let remaining = metres
+  let turned = false
+  let deadEnd = false
+  for (let guard = 0; guard < 1000; guard += 1) {
+    const edge = graph.edges[position.edge]
+    const left = position.direction === 1 ? edge.length - position.along : position.along
+    if (remaining <= left) {
+      position.along += position.direction * remaining
+      break
+    }
+    remaining -= left
+    const node = position.direction === 1 ? edge.to : edge.from
+    position.along = position.direction === 1 ? edge.length : 0
+    const branch = chooseBranch(graph, node, bearingArriving(edge, node), edge.id, turned ? null : turn)
+    if (!branch) {
+      deadEnd = true
+      break
+    }
+    if (branch.turned) turned = true
+    position = enter(graph, branch.edge, node)
+  }
+  return { position, ...positionPoint(graph, position), deadEnd, turned }
+}
+
+/** Turn around on the spot. */
+export function turnAround(position: WalkPosition): WalkPosition {
+  return { ...position, direction: position.direction === 1 ? -1 : 1 }
+}
+
+/**
+ * Standing at (or within `nearMetres` of) a junction, turn onto the branch on that side straight away.
+ * Returns null when there is no junction nearby or no branch on that side.
+ */
+export function turnAtJunction(graph: StreetGraph, position: WalkPosition, turn: 'left' | 'right', nearMetres = 3): WalkPosition | null {
+  const edge = graph.edges[position.edge]
+  const { bearing } = positionPoint(graph, position)
+  const candidates: { node: number; distance: number }[] = [
+    { node: edge.from, distance: position.along },
+    { node: edge.to, distance: edge.length - position.along },
+  ]
+  for (const { node, distance } of candidates.sort((a, b) => a.distance - b.distance)) {
+    if (distance > nearMetres || graph.edgesAt[node].length < 3) continue
+    const branch = chooseBranch(graph, node, bearing, null, turn)
+    if (branch?.turned) return enter(graph, branch.edge, node)
+  }
+  return null
+}
