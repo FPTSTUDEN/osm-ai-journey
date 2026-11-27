@@ -8,7 +8,7 @@ import { weatherLabel } from '../src/providers/weather'
 import { createOverpassQuery, parseOverpassResponse } from '../src/providers/overpass'
 import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
-import { buildStreetGraph, clipLine, metresBetween, positionPoint, snapToStreet, tileBounds, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
+import { buildStreetGraph, clipLine, metresBetween, positionPoint, snapToStreet, streetNameAt, tileBounds, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
 import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
@@ -1231,4 +1231,16 @@ test('walking follows the street, goes straight at junctions, takes a picked tur
   assert.ok(turned)
   assert.ok(positionPoint(graph, turned).bearing < 5 || positionPoint(graph, turned).bearing > 355)
   assert.equal(turnAtJunction(graph, start, 'left'), null)
+})
+
+test('street names are recorded on each edge and read back at a position', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor', name: 'Rue de Rivoli' },
+    { coordinates: [P(1, 0), P(1, 1)], kind: 'path', name: 'Rue Saint-Martin' },
+    { coordinates: [P(2, 0), P(3, 0)], kind: 'minor' }, // unnamed street
+  ])
+  assert.deepEqual(graph.edges.map((edge) => edge.name), ['Rue de Rivoli', 'Rue Saint-Martin', undefined])
+  const start = snapToStreet(graph, P(0.5, 0), 150, 90)
+  assert.ok(start)
+  assert.equal(streetNameAt(graph, start), 'Rue de Rivoli')
 })

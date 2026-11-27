@@ -7,7 +7,7 @@ export type LngLat = [number, number]
 export type Bounds = [west: number, south: number, east: number, north: number]
 
 /** A street line as read from one tile. `bounds` is the tile it came from: lines are clipped to it so tile buffers don't double up. */
-export type StreetLine = { coordinates: LngLat[]; kind: string; brunnel?: string; bounds?: Bounds }
+export type StreetLine = { coordinates: LngLat[]; kind: string; brunnel?: string; bounds?: Bounds; name?: string }
 
 export type StreetEdge = {
   id: number
@@ -18,6 +18,8 @@ export type StreetEdge = {
   distances: number[]
   length: number
   kind: string
+  /** The street's name from the map tiles, if one was recorded. */
+  name?: string
 }
 
 export type StreetGraph = { nodes: LngLat[]; edges: StreetEdge[]; edgesAt: number[][] }
@@ -130,7 +132,7 @@ export function buildStreetGraph(lines: StreetLine[], mergeMetres = 0.5): Street
     return id
   }
 
-  const pieces: { ids: number[]; kind: string }[] = []
+  const pieces: { ids: number[]; kind: string; name?: string }[] = []
   for (const line of lines) {
     if (!WALKABLE_CLASSES.has(line.kind)) continue
     const parts = line.bounds ? clipLine(line.coordinates, line.bounds) : [line.coordinates]
@@ -142,7 +144,7 @@ export function buildStreetGraph(lines: StreetLine[], mergeMetres = 0.5): Street
         const id = nodeFor(point, end ? '' : raised)
         if (ids.at(-1) !== id) ids.push(id)
       })
-      if (ids.length > 1) pieces.push({ ids, kind: line.kind })
+      if (ids.length > 1) pieces.push({ ids, kind: line.kind, name: line.name })
     }
   }
 
@@ -158,7 +160,7 @@ export function buildStreetGraph(lines: StreetLine[], mergeMetres = 0.5): Street
 
   const edges: StreetEdge[] = []
   const seen = new Set<string>()
-  const addEdge = (ids: number[], kind: string) => {
+  const addEdge = (ids: number[], kind: string, name?: string) => {
     if (ids.length < 2) return
     const forward = ids.join(',')
     const backward = [...ids].reverse().join(',')
@@ -169,13 +171,13 @@ export function buildStreetGraph(lines: StreetLine[], mergeMetres = 0.5): Street
     const points = ids.map((id) => nodes[id])
     const distances = [0]
     for (let index = 1; index < points.length; index += 1) distances.push(distances[index - 1] + metresBetween(points[index - 1], points[index]))
-    edges.push({ id: edges.length, from: ids[0], to: ids[ids.length - 1], points, distances, length: distances[distances.length - 1], kind })
+    edges.push({ id: edges.length, from: ids[0], to: ids[ids.length - 1], points, distances, length: distances[distances.length - 1], kind, name })
   }
-  for (const { ids, kind } of pieces) {
+  for (const { ids, kind, name } of pieces) {
     let start = 0
     for (let index = 1; index < ids.length; index += 1) {
       if (isJunction(ids[index]) || index === ids.length - 1) {
-        addEdge(ids.slice(start, index + 1), kind)
+        addEdge(ids.slice(start, index + 1), kind, name)
         start = index
       }
     }
@@ -208,6 +210,11 @@ export function positionPoint(graph: StreetGraph, position: WalkPosition): { coo
   const a = edge.points[segment]
   const b = edge.points[segment + 1]
   return { coordinates: point, bearing: position.direction === 1 ? bearingBetween(a, b) : bearingBetween(b, a) }
+}
+
+/** The name of the street the traveller is standing on, if the tiles recorded one. */
+export function streetNameAt(graph: StreetGraph, position: WalkPosition): string | undefined {
+  return graph.edges[position.edge].name
 }
 
 /** The nearest point on any street within `maxMetres`, facing along the street. Null when there is none. */

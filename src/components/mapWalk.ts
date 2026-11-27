@@ -40,11 +40,12 @@ export function loadedStreetLines(map: MapLibreMap): StreetLine[] {
   for (const { feature, tile } of found) {
     if (tile && tile.z !== zoom) continue
     const kind = String(feature.properties?.class ?? '')
+    const name = String(feature.properties?.name ?? '') || undefined
     const brunnel = feature.properties?.brunnel ? String(feature.properties.brunnel) : undefined
     const bounds = tile ? tileBounds(tile.z, tile.x, tile.y) : undefined
     const geometry = feature.geometry
     const parts = geometry.type === 'LineString' ? [geometry.coordinates] : geometry.type === 'MultiLineString' ? geometry.coordinates : []
-    for (const coordinates of parts) lines.push({ coordinates: coordinates as LngLat[], kind, brunnel, bounds })
+    for (const coordinates of parts) lines.push({ coordinates: coordinates as LngLat[], kind, brunnel, bounds, name })
   }
   return lines
 }
