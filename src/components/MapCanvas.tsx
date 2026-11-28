@@ -445,6 +445,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       onViewportChangeRef.current({ center: [center.lng, center.lat], zoom: map.getZoom() })
       const bounds = map.getBounds()
       onBoundsChangeRef.current?.([bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()])
+      containerRef.current?.setAttribute('data-map-center', `${center.lng.toFixed(4)},${center.lat.toFixed(4)}`)
     }
 
     const collectLoadedPlaces = () => {
@@ -714,6 +715,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     return startMapWalk(map, {
       start: start ?? selectedPlace.coordinates,
       motionEnabled: () => motionEnabledRef.current,
+      buildings3d: () => Boolean(lookRef.current?.buildings3d),
       travellerElement: () => markerRef.current?.getElement(),
       moveTraveller: (coordinates, bearing) => {
         markerRef.current?.setLngLat(coordinates)

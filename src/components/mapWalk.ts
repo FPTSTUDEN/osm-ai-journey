@@ -1,5 +1,5 @@
 import type { GeoJSONFeature, Map as MapLibreMap } from 'maplibre-gl'
-import { buildStreetGraph, junctionsAhead, positionPoint, snapToStreet, tileBounds, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type StreetGraph, type StreetLine, type Turn, type WalkPosition } from '../providers/streetGraph'
+import { buildStreetGraph, junctionsAhead, metresBetween, positionPoint, snapToStreet, tileBounds, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type StreetGraph, type StreetLine, type Turn, type WalkPosition } from '../providers/streetGraph'
 import { WALK_HELP, type WalkNotice } from '../hooks/useWalkMode'
 
 /** 5 km/h with time compressed 20× (TODO-gameplay.md 4.2 "Speed"): a 10-minute walk takes about 30 s. */
@@ -14,6 +14,8 @@ export const ZOOM_IN_MESSAGE = 'Zoom in to keep walking.'
 type Options = {
   start: LngLat
   motionEnabled: () => boolean
+  /** 3D buildings on: the camera follows the traveller, tilted and turned to the walking direction. */
+  buildings3d: () => boolean
   /** Move the traveller (and companion) marker. */
   moveTraveller: (coordinates: LngLat, bearing: number) => void
   travellerElement: () => HTMLElement | undefined
@@ -90,13 +92,36 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
   let last = 0
   let listening = false
   let lastJunctions: JunctionAhead[] = []
+  let lastCameraBearing: number | null = null
+  let lastCameraCentre: LngLat | null = null
 
   const place = () => {
     if (!graph || !position) return
     const at = positionPoint(graph, position)
     bearing = at.bearing
     options.moveTraveller(at.coordinates, bearing)
-    keepInView(at.coordinates)
+    followCamera(at.coordinates, bearing)
+  }
+
+  // With 3D buildings and motion on, the camera stays behind the traveller: tilted 55°, turned to the walking
+  // direction, and direction changes ease over 300ms. With motion off (or no 3D), the camera stays flat and
+  // north-up and recentres in one step only when the traveller gets within 20% of the map edge.
+  const followCamera = (coordinates: LngLat, bearing: number) => {
+    if (options.motionEnabled() && options.buildings3d()) {
+      const turned = lastCameraBearing === null || Math.abs(turnAngle(lastCameraBearing, bearing)) > 3
+      if (turned) {
+        lastCameraBearing = bearing
+        map.easeTo({ center: coordinates, bearing, pitch: 55, duration: 300 })
+      } else if (!map.isMoving()) {
+        const moved = !lastCameraCentre || metresBetween(lastCameraCentre, coordinates) > 8
+        if (moved) {
+          lastCameraCentre = coordinates
+          map.jumpTo({ center: coordinates })
+        }
+      }
+    } else {
+      keepInView(coordinates)
+    }
   }
 
   // Recentre when the traveller gets within 20% of the map edge (the follow camera comes later).

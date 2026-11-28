@@ -193,26 +193,44 @@ test('walk mode: the traveller walks the loaded streets with the keys, typing do
   await expect(page.locator('.walk-status-pill')).toContainText('Walking')
   await expect(page.locator('.walk-status-pill kbd', { hasText: 'Esc' })).toBeVisible()
 
+  const mapCanvas = page.locator('.map-canvas')
   const marker = page.locator('.map-canvas .traveller-map-marker')
-  const centre = async () => {
-    const box = await marker.boundingBox()
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  const mapCentre = async () => {
+    const value = await mapCanvas.getAttribute('data-map-center')
+    const [lng, lat] = value.split(',').map(Number)
+    return { lng, lat }
   }
-  const before = await centre()
+  const markerOffsetFromCentre = async () => {
+    const mBox = await marker.boundingBox()
+    const cBox = await mapCanvas.boundingBox()
+    return {
+      x: mBox.x + mBox.width / 2 - (cBox.x + cBox.width / 2),
+      y: mBox.y + mBox.height / 2 - (cBox.y + cBox.height / 2),
+    }
+  }
+
+  const beforeCentre = await mapCentre()
   await page.keyboard.down('w')
-  await page.waitForTimeout(1200)
+  // The follow camera keeps the traveller near the centre of the map while walking.
+  for (let i = 0; i < 6; i += 1) {
+    await page.waitForTimeout(200)
+    const offset = await markerOffsetFromCentre()
+    expect(Math.hypot(offset.x, offset.y)).toBeLessThan(80)
+  }
   await page.keyboard.up('w')
-  const after = await centre()
-  // About 30 m at 20× walking pace: well over 10 px at street zoom.
-  expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeGreaterThan(10)
+  await page.waitForTimeout(300)
+  const afterCentre = await mapCentre()
+  // Walking forward moved the traveller, and the camera followed.
+  expect(afterCentre).not.toEqual(beforeCentre)
 
   // Typing W in the message box types it; the traveller stays put.
   const composer = page.getByPlaceholder(/Speak freely/)
   await composer.focus()
   await page.keyboard.type('www')
   await expect(composer).toHaveValue('www')
-  const stillThere = await centre()
-  expect(Math.hypot(stillThere.x - after.x, stillThere.y - after.y)).toBeLessThan(1)
+  await page.waitForTimeout(300)
+  const stillCentre = await mapCentre()
+  expect(stillCentre).toEqual(afterCentre)
 
   // Esc stops walking and leaves the map open (it would otherwise close the map panel).
   await header.getByRole('button', { name: 'Walking' }).focus()
@@ -258,4 +276,29 @@ test('walk mode: junction chevrons appear near a junction, with street names and
     await page.waitForTimeout(300)
     expect(await chevron.locator('.junction-chevron-arrow--picked').count()).toBeGreaterThan(0)
   }
+})
+
+test('walk mode: the follow camera stays behind the traveller while walking', async ({ page }) => {
+  test.setTimeout(120_000)
+  await arriveAtCafe(page)
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  const marker = page.locator('.map-canvas .traveller-map-marker')
+  const canvas = page.locator('.map-canvas')
+  const centreOf = async (locator) => {
+    const box = await locator.boundingBox()
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+  const canvasCentre = await centreOf(canvas)
+
+  await page.keyboard.down('w')
+  // With 3D buildings and motion on, the camera keeps the traveller near the centre of the map.
+  for (let i = 0; i < 8; i += 1) {
+    await page.waitForTimeout(250)
+    const at = await centreOf(marker)
+    expect(Math.hypot(at.x - canvasCentre.x, at.y - canvasCentre.y)).toBeLessThan(110)
+  }
+  await page.keyboard.up('w')
 })
