@@ -38,6 +38,11 @@ jobs:
           git config --global user.name "FPTSTUDEN"
           git config --global user.email "126749897+FPTSTUDEN@users.noreply.github.com"
 
+      # The action checks out the PR branch before the agent starts, and older branches don't have this file.
+      # Copy main's version outside the repo so the same rules load on every branch.
+      - name: Copy CI rules
+        run: cp .github/opencode-ci.md "$RUNNER_TEMP/opencode-ci.md"
+
       - name: Run opencode
         timeout-minutes: 20
         uses: anomalyco/opencode/github@github-v1.2.28   # pin; verify the tag exists, or use a commit SHA
@@ -45,10 +50,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # CI-only opencode config, merged over opencode.json; local sessions don't set it. Denies reads outside the
           # repo and the question tool (nobody can answer a prompt here, so a run would wait until the timeout) and
-          # loads the CI rules in .github/opencode-ci.md.
+          # loads the CI rules copied from .github/opencode-ci.md above.
           OPENCODE_CONFIG_CONTENT: >-
             {"permission": {"external_directory": "deny", "question": "deny"},
-            "instructions": ["${{ github.workspace }}/.github/opencode-ci.md"]}
+            "instructions": ["${{ runner.temp }}/opencode-ci.md"]}
         #   CUSTOM_LLM_API_KEY: ${{ secrets.CUSTOM_LLM_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         with:
