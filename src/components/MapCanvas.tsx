@@ -720,11 +720,14 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       moveTraveller: (coordinates, bearing) => {
         markerRef.current?.setLngLat(coordinates)
         markerRef.current?.getElement().style.setProperty('--traveller-marker-bearing', `${bearing}deg`)
+      },
+      moveCompanion: (coordinates) => {
         companionMarkerRef.current?.setLngLat(coordinates)
       },
       onStop: (problem) => onWalkStopRef.current?.(problem),
       onNotice: (notice) => onWalkNoticeRef.current?.(notice),
       onJunctions: setJunctions,
+      companionFollows: companionMarker === 'walking-beside',
     })
     // selectedPlace is read once at the start; App stops walking when the place changes.
   }, [walking])

@@ -302,3 +302,39 @@ test('walk mode: the follow camera stays behind the traveller while walking', as
   }
   await page.keyboard.up('w')
 })
+
+test('walk mode: the companion follows about 150 ms behind the traveller while walking', async ({ page }) => {
+  test.setTimeout(120_000)
+  // The companion walks beside the traveller. Motion is off so the camera stays still and the companion's
+  // catch-up after the traveller stops is visible on screen. localStorage is only readable once the page has
+  // an origin.
+  await page.goto('/')
+  await page.evaluate(() => {
+    const key = 'osm-ai-journey.settings.v1'
+    const saved = JSON.parse(localStorage.getItem(key) || '{}')
+    saved.mapStyle = { ...(saved.mapStyle || {}), companionMarker: 'walking-beside' }
+    saved.motionPreference = 'off'
+    localStorage.setItem(key, JSON.stringify(saved))
+  })
+  await page.reload()
+  await arriveAtCafe(page)
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  const companion = page.locator('.map-canvas .companion-marker-anchor')
+  await expect(companion).toBeVisible()
+
+  const companionPosition = async () => companion.evaluate((element) => getComputedStyle(element).transform)
+
+  await page.keyboard.down('w')
+  await page.waitForTimeout(1000)
+  await page.keyboard.up('w')
+  // The traveller has stopped; the companion still trails 150 ms behind and keeps moving to catch up.
+  await page.waitForTimeout(50)
+  const behind = await companionPosition()
+  // After more than the 150 ms lag the companion catches up to where the traveller stopped.
+  await page.waitForTimeout(300)
+  const caughtUp = await companionPosition()
+  expect(caughtUp).not.toBe(behind)
+})

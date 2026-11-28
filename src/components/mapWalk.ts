@@ -11,18 +11,26 @@ const SNAP_METRES = 150
 export const NO_STREETS_MESSAGE = 'No walkable streets here yet. Zoom in or wait for the map to load.'
 export const ZOOM_IN_MESSAGE = 'Zoom in to keep walking.'
 
+/** The companion trails the traveller by this much (TODO-gameplay.md 4.2 "Companion"). */
+const COMPANION_LAG_MS = 150
+
 type Options = {
   start: LngLat
   motionEnabled: () => boolean
   /** 3D buildings on: the camera follows the traveller, tilted and turned to the walking direction. */
   buildings3d: () => boolean
-  /** Move the traveller (and companion) marker. */
+  /** Move the traveller marker. */
   moveTraveller: (coordinates: LngLat, bearing: number) => void
+  /** Move the companion marker. With `companionFollows` it trails ~150 ms behind the traveller ("walking beside"),
+   * otherwise it stays at the traveller's side. */
+  moveCompanion: (coordinates: LngLat) => void
   travellerElement: () => HTMLElement | undefined
   onStop: (problem?: string) => void
   onNotice: (notice: WalkNotice | null) => void
   /** Called whenever the junctions ahead change (including when none). */
   onJunctions: (junctions: JunctionAhead[]) => void
+  /** When true the companion trails ~150 ms behind the traveller; otherwise it stays alongside. */
+  companionFollows: boolean
 }
 
 /** Street lines from every loaded vector tile, clipped to their own tile. Only the most detailed zoom is used. */
@@ -94,6 +102,8 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
   let lastJunctions: JunctionAhead[] = []
   let lastCameraBearing: number | null = null
   let lastCameraCentre: LngLat | null = null
+  // Traveller position history with timestamps, so the companion can trail ~150 ms behind.
+  const trail: { time: number; coordinates: LngLat }[] = []
 
   const place = () => {
     if (!graph || !position) return
@@ -101,6 +111,41 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     bearing = at.bearing
     options.moveTraveller(at.coordinates, bearing)
     followCamera(at.coordinates, bearing)
+    // Record where the traveller is so the companion can trail it.
+    const now = performance.now()
+    const previous = trail[trail.length - 1]
+    if (!previous || metresBetween(previous.coordinates, at.coordinates) > 0.01) {
+      trail.push({ time: now, coordinates: at.coordinates })
+      const cutoff = now - COMPANION_LAG_MS * 2
+      while (trail.length > 1 && trail[0].time < cutoff) trail.shift()
+    }
+  }
+
+  // Where the companion should be right now: the traveller's position ~150 ms ago ("walking beside"),
+  // or right beside the traveller otherwise.
+  const companionAt = (now: number): LngLat => {
+    if (!graph || !position || !options.companionFollows) {
+      return graph && position ? positionPoint(graph, position).coordinates : [0, 0]
+    }
+    const current = positionPoint(graph, position).coordinates
+    const target = now - COMPANION_LAG_MS
+    if (trail.length === 0 || trail[0].time > target) return current
+    let companion: LngLat = current
+    let found = false
+    for (let i = 0; i < trail.length - 1; i += 1) {
+      if (trail[i].time <= target && target <= trail[i + 1].time) {
+        const span = trail[i + 1].time - trail[i].time
+        const t = span ? (target - trail[i].time) / span : 0
+        companion = [
+          trail[i].coordinates[0] + (trail[i + 1].coordinates[0] - trail[i].coordinates[0]) * t,
+          trail[i].coordinates[1] + (trail[i + 1].coordinates[1] - trail[i].coordinates[1]) * t,
+        ]
+        found = true
+        break
+      }
+    }
+    if (!found) companion = trail[trail.length - 1].coordinates
+    return companion
   }
 
   // With 3D buildings and motion on, the camera stays behind the traveller: tilted 55°, turned to the walking
@@ -147,7 +192,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
 
   const tick = (now: number) => {
     frame = 0
-    if (stopped || !forward || !graph || !position) return
+    if (stopped || !graph || !position) return
     const seconds = Math.min((now - last) / 1000, 0.1)
     last = now
     if (map.getZoom() < WALK_MIN_ZOOM) {
@@ -160,17 +205,24 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
       paused = false
       options.onNotice(null)
     }
-    const step = walkAlong(graph, position, WALK_METRES_PER_SECOND * (fast ? 2 : 1) * seconds, pendingTurn)
-    if (step.turned) pendingTurn = null
-    position = step.position
-    place()
-    if (step.deadEnd) {
-      forward = false
-      bump()
-      return
+    if (forward) {
+      const step = walkAlong(graph, position, WALK_METRES_PER_SECOND * (fast ? 2 : 1) * seconds, pendingTurn)
+      if (step.turned) pendingTurn = null
+      position = step.position
+      place()
+      if (step.deadEnd) {
+        forward = false
+        bump()
+      } else {
+        reportJunctions()
+      }
     }
-    reportJunctions()
-    frame = requestAnimationFrame(tick)
+    // Keep the companion trailing the traveller; after the traveller stops it catches up over the lag.
+    options.moveCompanion(companionAt(now))
+    // Keep ticking while walking, or until the companion has caught up after a stop.
+    if (forward || paused || (trail.length > 0 && now - trail[trail.length - 1].time < COMPANION_LAG_MS)) {
+      frame = requestAnimationFrame(tick)
+    }
   }
 
   function reportJunctions() {
