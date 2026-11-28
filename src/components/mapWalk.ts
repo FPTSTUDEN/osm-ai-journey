@@ -31,6 +31,10 @@ type Options = {
   onJunctions: (junctions: JunctionAhead[]) => void
   /** When true the companion trails ~150 ms behind the traveller; otherwise it stays alongside. */
   companionFollows: boolean
+  /** Called with the path walked so far whenever it grows. */
+  onPath?: (path: LngLat[]) => void
+  /** Called with the final path when walking stops, so it can be saved as a walked road. */
+  onWalkStopped?: (path: LngLat[]) => void
 }
 
 /** Street lines from every loaded vector tile, clipped to their own tile. Only the most detailed zoom is used. */
@@ -104,6 +108,8 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
   let lastCameraCentre: LngLat | null = null
   // Traveller position history with timestamps, so the companion can trail ~150 ms behind.
   const trail: { time: number; coordinates: LngLat }[] = []
+  // The path walked so far, recorded so it can be drawn and saved as a walked road.
+  const path: LngLat[] = []
 
   const place = () => {
     if (!graph || !position) return
@@ -181,6 +187,19 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     else map.jumpTo({ center: coordinates })
   }
 
+  // Record where the traveller just moved to, so the walked path can be drawn and saved.
+  // Only adds a point when the traveller has moved more than a metre, so the path stays
+  // dense enough to look like a line without recording every frame.
+  const recordPath = () => {
+    if (!graph || !position) return
+    const at = positionPoint(graph, position)
+    const previous = path[path.length - 1]
+    if (!previous || metresBetween(previous, at.coordinates) > 1) {
+      path.push(at.coordinates)
+      options.onPath?.([...path])
+    }
+  }
+
   // A small nudge forward at a dead end, on the marker's contents (MapLibre owns the marker's own transform).
   const bump = () => {
     const content = options.travellerElement()?.firstElementChild as HTMLElement | null | undefined
@@ -210,6 +229,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
       if (step.turned) pendingTurn = null
       position = step.position
       place()
+      recordPath()
       if (step.deadEnd) {
         forward = false
         bump()
@@ -336,6 +356,8 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
       return
     }
     place()
+    // Seed the walked path with the snapped starting point.
+    recordPath()
     // Lets tests (and styles) see that the walk has snapped to a street and is taking keys.
     map.getContainer().dataset.walk = 'ready'
     options.onNotice({ kind: 'help', text: WALK_HELP })
@@ -362,5 +384,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     window.removeEventListener('blur', onBlur)
     document.removeEventListener('focusin', onFocusIn)
     map.off('idle', rebuild)
+    // Hand the final path back so it can be saved as a walked road.
+    options.onWalkStopped?.([...path])
   }
 }

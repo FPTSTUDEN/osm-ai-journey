@@ -78,6 +78,8 @@ type MapCanvasProps = {
   walking?: boolean
   onWalkStop?: (problem?: string) => void
   onWalkNotice?: (notice: WalkNotice | null) => void
+  /** The path walked so far; MapCanvas draws it and reports it back so it can be saved as a walked road. */
+  onWalkedPath?: (path: Coordinates[]) => void
 }
 
 /** Camera tilt on arrival when 3D buildings are on. */
@@ -347,7 +349,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor, dayPhase, walking = false, onWalkStop, onWalkNotice }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor,   dayPhase, walking = false, onWalkStop, onWalkNotice, onWalkedPath }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -405,8 +407,19 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   lookRef.current = look
   const onWalkStopRef = useRef(onWalkStop)
   const onWalkNoticeRef = useRef(onWalkNotice)
+  const onWalkedPathRef = useRef(onWalkedPath)
   onWalkStopRef.current = onWalkStop
   onWalkNoticeRef.current = onWalkNotice
+  onWalkedPathRef.current = onWalkedPath
+  const routeStyleRef = useRef(routeStyle)
+  const routeColorRef = useRef(routeColor)
+  const companionColorRef = useRef(companionColor)
+  routeStyleRef.current = routeStyle
+  routeColorRef.current = routeColor
+  companionColorRef.current = companionColor
+  // Flush the walked-path source off the walk tick so the heavy MapLibre redraw can't stall the
+  // companion's requestAnimationFrame loop. Only the latest path is flushed, once per frame.
+  const pathFlushRef = useRef<number | null>(null)
   const [junctions, setJunctions] = useState<JunctionAhead[]>([])
 
   /** Tilt for arrival fly-ins: only with 3D buildings, motion on, and the online style (archives have no heights). */
@@ -727,10 +740,67 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       onStop: (problem) => onWalkStopRef.current?.(problem),
       onNotice: (notice) => onWalkNoticeRef.current?.(notice),
       onJunctions: setJunctions,
+      onPath: (path) => {
+        const map = mapRef.current
+        if (!map || !styleReadyRef.current) return
+        containerRef.current?.setAttribute('data-walked-path-length', String(path.length))
+        // Defer the (potentially heavy) GeoJSON source redraw off the walk tick so it cannot stall
+        // the companion's requestAnimationFrame loop. Only the latest path is flushed, once per frame.
+        if (pathFlushRef.current !== null) window.cancelAnimationFrame(pathFlushRef.current)
+        pathFlushRef.current = window.requestAnimationFrame(() => {
+          pathFlushRef.current = null
+          const source = map.getSource('walked-path') as maplibregl.GeoJSONSource | undefined
+          if (source) {
+            try {
+              source.setData({
+                type: 'FeatureCollection',
+                features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: path } }],
+              })
+            } catch { /* keep the previously drawn path if the redraw fails */ }
+          }
+        })
+      },
+      // Hand the final walked path back to App once, when walking stops (not on every growth point).
+      onWalkStopped: (path) => onWalkedPathRef.current?.(path),
       companionFollows: companionMarker === 'walking-beside',
     })
     // selectedPlace is read once at the start; App stops walking when the place changes.
   }, [walking])
+
+  // Draw the path walked so far while walking, using the chosen route style (TODO-gameplay.md 4.2 "Walked path").
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !walking || !styleReadyRef.current) {
+      if (map) {
+        if (map.getLayer('walked-path-line')) map.removeLayer('walked-path-line')
+        if (map.getSource('walked-path')) map.removeSource('walked-path')
+      }
+      return
+    }
+    const sourceId = 'walked-path'
+    const layerId = 'walked-path-line'
+    const color = routeColorRef.current === 'companion' ? companionColorRef.current : '#d5ef9a'
+    const appearance = routeLineAppearance(routeStyleRef.current, color, 3, 0.8)
+    map.addSource(sourceId, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
+    const firstSymbol = map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id
+    const routeUnderlay = ['walking-route-underlay', 'journey-legs-muted-underlay', 'journey-legs-active-underlay'].find((id) => map.getLayer(id))
+    map.addLayer({
+      id: layerId,
+      type: 'line',
+      source: sourceId,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': appearance.color,
+        'line-width': appearance.width,
+        'line-opacity': appearance.opacity,
+        ...(appearance.dasharray ? { 'line-dasharray': appearance.dasharray } : {}),
+      },
+    }, firstSymbol ?? routeUnderlay)
+    return () => {
+      if (map.getLayer(layerId)) map.removeLayer(layerId)
+      if (map.getSource(sourceId)) map.removeSource(sourceId)
+    }
+  }, [walking, styleGeneration])
 
   // Draw chevrons at junctions ahead while walking.
   useEffect(() => {

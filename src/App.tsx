@@ -27,7 +27,7 @@ import { sceneEntryText, seasonFor, weatherFromCode, type SceneContext } from '.
 import { usePlacePhase } from './hooks/useMapLook'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from './providers/config'
 import { PERSONA_SPRITES } from './providers/bundledPersonaSprites'
-import type { JourneyLeg, PersonaProfile, Place, PlacePhoto, SceneChanges, SceneTag, WalkingRoute } from './types/domain'
+import type { JourneyLeg, PersonaProfile, Place, PlacePhoto, SceneChanges, SceneTag, WalkingRoute, Coordinates } from './types/domain'
 import './styles/app.css'
 import { Icon } from './components/Icon'
 import { SceneArt } from './components/SceneArt'
@@ -125,6 +125,7 @@ function App() {
   })
   const { llmState, llmError, animatedEntryId, summaryState } = chat
   const [route, setRoute] = useState<WalkingRoute | null>(null)
+  const [walkedPath, setWalkedPath] = useState<Coordinates[]>([])
   const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
   const [routeState, setRouteState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [routeMessage, setRouteMessage] = useState('')
@@ -486,6 +487,7 @@ function App() {
           onFocusComposer={() => composerInputRef.current?.focus()}
           walk={walk}
           walkAvailable={walkAvailable}
+          onWalkedPath={setWalkedPath}
           onMapWidthChange={(mapPanelWidth) => setSettings((current) => ({ ...current, mapPanelWidth }))}
           localArchive={localPmtiles.archive}
         />

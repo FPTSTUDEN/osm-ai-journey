@@ -338,3 +338,30 @@ test('walk mode: the companion follows about 150 ms behind the traveller while w
   const caughtUp = await companionPosition()
   expect(caughtUp).not.toBe(behind)
 })
+
+test('walk mode: the path walked so far is drawn on the map', async ({ page }) => {
+  test.setTimeout(120_000)
+  await arriveAtCafe(page)
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  const mapCanvas = page.locator('.map-canvas')
+  // The snapped starting point is the first point of the walked path.
+  await expect(mapCanvas).toHaveAttribute('data-walked-path-length', '1')
+
+  const header = page.locator('.map-header')
+  await page.keyboard.down('w')
+  // Walk far enough to record several points (5 km/h × 20 ≈ 27 m/s).
+  await page.waitForTimeout(1000)
+  await page.keyboard.up('w')
+  await page.waitForTimeout(300)
+  const length = await mapCanvas.getAttribute('data-walked-path-length')
+  expect(Number(length ?? 0)).toBeGreaterThan(1)
+
+  // Esc stops walking and leaves the map open.
+  await header.getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  await expect(header.getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
+})
