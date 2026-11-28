@@ -19,7 +19,8 @@ jobs:
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
         github.event.comment.author_association || github.event.review.author_association)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Longer than the agent step so the steps below still run (and upload the patch) when the agent step times out.
+    timeout-minutes: 30
     permissions:
       contents: write
       pull-requests: write
@@ -38,6 +39,7 @@ jobs:
           git config --global user.email "126749897+FPTSTUDEN@users.noreply.github.com"
 
       - name: Run opencode
+        timeout-minutes: 20
         uses: anomalyco/opencode/github@github-v1.2.28   # pin; verify the tag exists, or use a commit SHA
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -57,14 +59,14 @@ jobs:
       # Any error in the action (including its final commit or push) fails the run and the runner is thrown away.
       # Keep the agent's uncommitted changes as a patch: download the artifact, then `git apply opencode-work.patch`.
       - name: Save unpushed work
-        if: failure()
+        if: failure() || cancelled()
         run: |
           git add -A
           git diff --cached --binary > "$RUNNER_TEMP/opencode-work.patch"
           if [ -s "$RUNNER_TEMP/opencode-work.patch" ]; then echo "Saved $(git diff --cached --name-only | wc -l) changed files"; else echo "No uncommitted changes"; fi
 
       - name: Upload unpushed work
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: opencode-work
