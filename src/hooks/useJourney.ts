@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { deleteActiveJourney, loadActiveJourney, saveActiveJourney } from '../storage/journey'
 import { newEntry, starterEntries, STARTER_MESSAGE } from '../storage/messages'
-import type { ChatEntry, JourneyConversation, JourneyLeg, JourneyState, JourneyTimeline, MapViewport, NarrativeEvent, Place, SceneTag, StoryBranch, StoryCheckpoint, StoryProgress } from '../types/domain'
+import type { ChatEntry, JourneyConversation, JourneyLeg, JourneyPosition, JourneyState, JourneyTimeline, MapViewport, NarrativeEvent, Place, SceneTag, StoryBranch, StoryCheckpoint, StoryProgress } from '../types/domain'
 import { latestStoryStop } from '../providers/storyFormat'
 import { DEFAULT_PERSONA_ID } from '../providers/config'
 import { SAVED_PLACES_LIMIT } from '../storage/journeyTransfer'
@@ -29,6 +29,7 @@ export function useJourney() {
   const [selectedPlace, setSelectedPlace] = useState<Place | null>(null)
   const [personaId, setPersonaId] = useState(DEFAULT_PERSONA_ID)
   const [mapViewport, setMapViewport] = useState<MapViewport | null>(null)
+  const [walkPosition, setWalkPosition] = useState<JourneyPosition | null>(null)
   const [messages, setMessages] = useState<ChatEntry[]>(starterEntries)
   const [destinationHistory, setDestinationHistory] = useState<Place[]>([])
   const [currentScene, setCurrentScene] = useState(1)
@@ -54,7 +55,7 @@ export function useJourney() {
   const [journeyLoadAttempt, setJourneyLoadAttempt] = useState(0)
 
   function timeline(): JourneyTimeline {
-    return { personaId, currentDestination: selectedPlace, mapViewport, destinationHistory, currentScene, sceneTag, scenePhotoId, messages, knownPeople, knownEntities, userFacts, narrativeEvents, conversationSummary, storyProgress, legs }
+    return { personaId, currentDestination: selectedPlace, mapViewport, position: walkPosition, destinationHistory, currentScene, sceneTag, scenePhotoId, messages, knownPeople, knownEntities, userFacts, narrativeEvents, conversationSummary, storyProgress, legs }
   }
 
   function checkpoint(): StoryCheckpoint {
@@ -88,6 +89,7 @@ export function useJourney() {
     setPersonaId(snapshot.personaId ?? DEFAULT_PERSONA_ID)
     setSelectedPlace(snapshot.currentDestination)
     setMapViewport(snapshot.mapViewport ?? null)
+    setWalkPosition(snapshot.position ?? null)
     setDestinationHistory(snapshot.destinationHistory)
     setCurrentScene(snapshot.currentScene)
     setSceneTag(snapshot.sceneTag)
@@ -107,6 +109,7 @@ export function useJourney() {
     setPersonaId(snapshot.personaId ?? DEFAULT_PERSONA_ID)
     setSelectedPlace(snapshot.currentDestination)
     setMapViewport(snapshot.mapViewport ?? null)
+    setWalkPosition(snapshot.position ?? null)
     setDestinationHistory(snapshot.destinationHistory)
     setCurrentScene(snapshot.currentScene)
     setSceneTag(snapshot.sceneTag)
@@ -132,6 +135,7 @@ export function useJourney() {
       setPersonaId(restored.personaId ?? DEFAULT_PERSONA_ID)
       setSelectedPlace(restored.currentDestination)
       setMapViewport(restored.mapViewport ?? null)
+      setWalkPosition(restored.position ?? null)
       setDestinationHistory(restored.destinationHistory)
       setCurrentScene(restored.currentScene)
       setKnownPeople(restored.knownPeople)
@@ -179,6 +183,14 @@ export function useJourney() {
     flushSave()
   }, [activeConversationId, branches, conversationSummary, conversations, currentScene, destinationHistory, journeyReady, knownEntities, knownPeople, legs, narrativeEvents, personaId, savedPlaces, selectedPlace, storyProgress, userFacts])
 
+  // Arriving at a new place clears the saved street position: the traveller is now at the place, not between places.
+  const skipPositionClear = useRef(true)
+  useEffect(() => {
+    if (!journeyReady) return
+    if (skipPositionClear.current) { skipPositionClear.current = false; return }
+    setWalkPosition(null)
+  }, [selectedPlace, journeyReady, setWalkPosition])
+
   // Streamed replies change `messages` per token and the map reports every move: debounce only those.
   const skipDebouncedSave = useRef(true)
   useEffect(() => {
@@ -186,7 +198,7 @@ export function useJourney() {
     if (skipDebouncedSave.current) { skipDebouncedSave.current = false; return }
     window.clearTimeout(pendingSave.current)
     pendingSave.current = window.setTimeout(flushSave, 400)
-  }, [journeyReady, mapViewport, messages])
+  }, [journeyReady, mapViewport, messages, walkPosition])
 
   // Do not lose a pending debounced save when the tab is hidden, closed or the hook unmounts.
   useEffect(() => {
@@ -379,5 +391,7 @@ export function useJourney() {
     appendLeg,
     savedPlaces,
     toggleSavedPlace,
+    walkPosition,
+    setWalkPosition,
   }
 }

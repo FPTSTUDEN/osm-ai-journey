@@ -1,5 +1,5 @@
 import type { GeoJSONFeature, Map as MapLibreMap } from 'maplibre-gl'
-import { buildStreetGraph, junctionsAhead, metresBetween, positionPoint, snapToStreet, tileBounds, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type StreetGraph, type StreetLine, type Turn, type WalkPosition } from '../providers/streetGraph'
+import { buildStreetGraph, junctionsAhead, metresBetween, positionPoint, snapToStreet, streetNameAt, tileBounds, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type StreetGraph, type StreetLine, type Turn, type WalkPosition } from '../providers/streetGraph'
 import { WALK_HELP, type WalkNotice } from '../hooks/useWalkMode'
 
 /** 5 km/h with time compressed 20× (TODO-gameplay.md 4.2 "Speed"): a 10-minute walk takes about 30 s. */
@@ -34,7 +34,9 @@ type Options = {
   /** Called with the path walked so far whenever it grows. */
   onPath?: (path: LngLat[]) => void
   /** Called with the final path when walking stops, so it can be saved as a walked road. */
-  onWalkStopped?: (path: LngLat[]) => void
+  onWalkStopped?: (path: LngLat[], position?: { coordinates: LngLat; bearing: number; streetName: string } | null) => void
+  /** Called whenever the walker's position changes (coordinates, bearing, street name). */
+  onPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string }) => void
 }
 
 /** Street lines from every loaded vector tile, clipped to their own tile. Only the most detailed zoom is used. */
@@ -117,6 +119,9 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     bearing = at.bearing
     options.moveTraveller(at.coordinates, bearing)
     followCamera(at.coordinates, bearing)
+    // Report where the walker stands so the journey can save it between places.
+    const street = streetNameAt(graph, position)
+    options.onPosition?.({ coordinates: at.coordinates, bearing, streetName: street ?? '' })
     // Record where the traveller is so the companion can trail it.
     const now = performance.now()
     const previous = trail[trail.length - 1]
@@ -384,7 +389,9 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     window.removeEventListener('blur', onBlur)
     document.removeEventListener('focusin', onFocusIn)
     map.off('idle', rebuild)
-    // Hand the final path back so it can be saved as a walked road.
-    options.onWalkStopped?.([...path])
+    // Hand the final path and position back so they can be saved as a walked road.
+    const final = position && graph ? positionPoint(graph, position) : null
+    const finalStreet = position && graph ? streetNameAt(graph, position) : undefined
+    options.onWalkStopped?.([...path], final ? { coordinates: final.coordinates, bearing: final.bearing, streetName: finalStreet ?? '' } : null)
   }
 }

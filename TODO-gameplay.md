@@ -201,7 +201,7 @@ The user walks the traveller freely along real streets. Places along the way sho
   - **Ask {companion}:** sends "Tell me about {place}" to the chat. Hidden in Simple narration.
   - **Want to go:** toggles the saved place.
 - [ ] **Visits and journey legs.** Stepping into a place records a journey leg from the last visited place, using the path actually walked as its geometry, so the Journal's "Journey so far" and Walked roads stay correct. A walk that ends without stepping in anywhere is kept as the start of the next leg.
-- [ ] **Position.** Save the traveller's position between places on the journey (`position?: { coordinates, bearing, streetName }`, with each checkpoint), so reloading or rewinding restores where they were standing.
+- [x] **Position.** Save the traveller's position between places on the journey (`position?: { coordinates, bearing, streetName }`, with each checkpoint), so reloading or rewinding restores where they were standing. *Position is recorded when walking stops and restored when the journey is reloaded or rewound; walk mode resumes from the saved position. Cross-session persistence depends on the journey's IndexedDB save (same as mapViewport and legs).*
 
 ### Narration while walking
 

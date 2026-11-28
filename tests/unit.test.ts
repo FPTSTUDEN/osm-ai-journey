@@ -1245,6 +1245,20 @@ test('street names are recorded on each edge and read back at a position', () =>
   assert.equal(streetNameAt(graph, start), 'Rue de Rivoli')
 })
 
+test('a journey position is built from coordinates, bearing and street name', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor', name: 'Rue de Rivoli' },
+  ])
+  const start = snapToStreet(graph, P(0.5, 0), 150, 90)
+  assert.ok(start)
+  const at = positionPoint(graph, start)
+  const position = { coordinates: at.coordinates, bearing: at.bearing, streetName: streetNameAt(graph, start) ?? '' }
+  assert.ok(Math.abs(position.coordinates[0] - 2.3525) < 1e-6)
+  assert.ok(Math.abs(position.coordinates[1] - 48.856) < 1e-6)
+  assert.ok(Math.abs(position.bearing - 90) < 1)
+  assert.equal(position.streetName, 'Rue de Rivoli')
+})
+
 test('junctionsAhead finds a T-junction ahead with its branches', () => {
   // West-to-east street with a north branch at x=0, traveller 50 m west heading east.
   const graph = buildStreetGraph([

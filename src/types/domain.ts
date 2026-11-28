@@ -153,10 +153,13 @@ export type JourneyLeg = {
   createdAt: string
 }
 
+export type JourneyPosition = { coordinates: Coordinates; bearing: number; streetName: string }
+
 export type JourneyTimeline = {
   personaId?: string
   currentDestination: Place | null
   mapViewport?: MapViewport | null
+  position?: JourneyPosition | null
   destinationHistory: Place[]
   currentScene: number
   sceneTag?: SceneTag

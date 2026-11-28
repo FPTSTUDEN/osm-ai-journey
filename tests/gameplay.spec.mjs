@@ -365,3 +365,35 @@ test('walk mode: the path walked so far is drawn on the map', async ({ page }) =
   await expect(header.getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
   await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
 })
+
+test('walk mode: the walker position is restored when walking resumes', async ({ page }) => {
+  test.setTimeout(120_000)
+  await arriveAtCafe(page)
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  const mapCanvas = page.locator('.map-canvas')
+  const centreAtCafe = await mapCanvas.getAttribute('data-map-center')
+
+  // Walk forward a short distance.
+  await page.keyboard.down('w')
+  await page.waitForTimeout(3000)
+  await page.keyboard.up('w')
+  await page.waitForTimeout(300)
+
+  // Esc stops walking; the final position is saved with the journey.
+  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(500)
+
+  // Resume walking: the camera should ease to the saved walk position, not back to the cafe.
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  // Wait for the follow camera to ease to the saved position.
+  await page.waitForTimeout(1500)
+
+  // The map centre moved away from the cafe to the saved walk position.
+  await expect(mapCanvas).not.toHaveAttribute('data-map-center', centreAtCafe)
+})

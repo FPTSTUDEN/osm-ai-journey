@@ -80,6 +80,10 @@ type MapCanvasProps = {
   onWalkNotice?: (notice: WalkNotice | null) => void
   /** The path walked so far; MapCanvas draws it and reports it back so it can be saved as a walked road. */
   onWalkedPath?: (path: Coordinates[]) => void
+  /** The walker's final position when walking stops, so the journey can restore it on reload. */
+  onWalkPosition?: (position: { coordinates: Coordinates; bearing: number; streetName: string }) => void
+  /** The walker's saved position on the street graph, used to start walk mode from where they left off. */
+  walkPosition?: { coordinates: Coordinates; bearing: number; streetName: string } | null
 }
 
 /** Camera tilt on arrival when 3D buildings are on. */
@@ -349,7 +353,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor,   dayPhase, walking = false, onWalkStop, onWalkNotice, onWalkedPath }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor,   dayPhase,   walking = false, onWalkStop, onWalkNotice, onWalkedPath, onWalkPosition, walkPosition }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -408,9 +412,11 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const onWalkStopRef = useRef(onWalkStop)
   const onWalkNoticeRef = useRef(onWalkNotice)
   const onWalkedPathRef = useRef(onWalkedPath)
+  const onWalkPositionRef = useRef(onWalkPosition)
   onWalkStopRef.current = onWalkStop
   onWalkNoticeRef.current = onWalkNotice
   onWalkedPathRef.current = onWalkedPath
+  onWalkPositionRef.current = onWalkPosition
   const routeStyleRef = useRef(routeStyle)
   const routeColorRef = useRef(routeColor)
   const companionColorRef = useRef(companionColor)
@@ -724,7 +730,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   useEffect(() => {
     const map = mapRef.current
     if (!map || !walking || !selectedPlace) return
-    const start = markerRef.current?.getLngLat().toArray() as [number, number] | undefined
+    const start = walkPosition?.coordinates ?? markerRef.current?.getLngLat().toArray() as [number, number] | undefined ?? selectedPlace.coordinates
     return startMapWalk(map, {
       start: start ?? selectedPlace.coordinates,
       motionEnabled: () => motionEnabledRef.current,
@@ -760,8 +766,12 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
           }
         })
       },
-      // Hand the final walked path back to App once, when walking stops (not on every growth point).
-      onWalkStopped: (path) => onWalkedPathRef.current?.(path),
+      // Hand the final walked path back to App once, when walking stops (not on every growth point),
+      // together with the walker's final position so it can be restored on reload.
+      onWalkStopped: (path, position) => {
+        onWalkedPathRef.current?.(path)
+        if (position) onWalkPositionRef.current?.(position)
+      },
       companionFollows: companionMarker === 'walking-beside',
     })
     // selectedPlace is read once at the start; App stops walking when the place changes.
