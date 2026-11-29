@@ -192,7 +192,7 @@ The user walks the traveller freely along real streets. Places along the way sho
 
 ### Hints
 
-- [ ] **What becomes a hint.** Places within 40 m of the traveller ahead or to either side, from the loaded places and the local place index. Saved "Want to go" places get a gold outline and appear from 80 m. Places already visited get a small tick. Show at most 5 hints at once, closest first.
+- [x] **What becomes a hint.** Places within 40 m of the traveller ahead or to either side, from the loaded places and the local place index. Saved "Want to go" places get a gold outline and appear from 80 m. Places already visited get a small tick. Show at most 5 hints at once, closest first. *`selectHints()` in `src/providers/hints.ts`, unit-tested.*
 - [ ] **How hints look.** A small bubble with the place's icon and name, attached to the place. Only the focused hint (the closest, or the one picked with Q) shows the key prompt: "Café Marlette · E to step in". On touch devices the prompt says "Tap to step in". Hints fade in over 150ms (opacity only).
 - [ ] **Hints beyond the screen.** "Want to go" places off-screen within 1 km show as small arrows at the map edge pointing toward them, with name and distance: "Musée Picasso · 450 m". Clicking an arrow turns the traveller toward it and shows the route as a faint line, without walking.
 - [ ] **Hint card.** E (or a tap) opens a small card (sizes and placement in 4.4) with: name, type and opening hours (from the place data), and the buttons below. Focus moves to the first button. Esc or walking on closes it.

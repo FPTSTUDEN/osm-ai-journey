@@ -9,6 +9,7 @@ import { createOverpassQuery, parseOverpassResponse } from '../src/providers/ove
 import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
 import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, trailPointAt, snapToStreet, streetNameAt, tileBounds, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
+import { HINT_LIMIT, HINT_METRES, SAVED_HINT_METRES, selectHints, type Hint } from '../src/providers/hints'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
 import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
@@ -1374,4 +1375,114 @@ test('the companion trails the traveller by a fixed lag along the recorded trail
   assert.ok(Math.abs(lagged[0] - P(1, 1)[0]) < 1e-12 && Math.abs(lagged[1] - P(1, 1)[1]) < 1e-12)
   const early = trailPointAt(trail, 1050)!
   assert.ok(Math.abs(early[0] - P(0.5, 0)[0]) < 1e-12)
+})
+
+test('selectHints picks places ahead or to either side within 40 m, not behind', () => {
+  const position = P(0, 0)
+  const places = [
+    { id: 'ahead', name: 'Ahead', coordinates: P(0, 0.3), source: 'map' },      // ~33 m north, ahead
+    { id: 'right', name: 'Right', coordinates: P(0.5, 0), source: 'map' },      // ~36 m east, to the side
+    { id: 'left', name: 'Left', coordinates: P(-0.5, 0), source: 'map' },       // ~36 m west, to the side
+    { id: 'behind', name: 'Behind', coordinates: P(0, -0.5), source: 'map' },   // ~55 m south, behind
+    { id: 'too-far', name: 'Too far', coordinates: P(0, 1), source: 'map' },    // ~111 m north, out of range
+  ]
+  const hints = selectHints({ places, position, bearing: 0, savedPlaces: [], visitedPlaceIds: new Set() })
+  assert.equal(hints.length, 3)
+  assert.deepEqual(hints.map((h) => h.place.id), ['ahead', 'right', 'left'])
+})
+
+test('selectHints treats places exactly 90° off the facing direction as to the side', () => {
+  const position = P(0, 0)
+  const places = [
+    { id: 'east', name: 'East', coordinates: P(0.5, 0), source: 'map' },        // bearing 90°, angle +90°
+    { id: 'west', name: 'West', coordinates: P(-0.5, 0), source: 'map' },       // bearing 270°, angle -90°
+  ]
+  const hints = selectHints({ places, position, bearing: 0, savedPlaces: [], visitedPlaceIds: new Set() })
+  assert.equal(hints.length, 2)
+  assert.equal(hints[0].angle, 90)
+  assert.equal(hints[1].angle, -90)
+})
+
+test('selectHints flags saved and visited places', () => {
+  const position = P(0, 0)
+  const places = [
+    { id: 'saved', name: 'Saved', coordinates: P(0, 0.2), source: 'map' },
+    { id: 'visited', name: 'Visited', coordinates: P(0.2, 0), source: 'map' },
+    { id: 'plain', name: 'Plain', coordinates: P(0, 0.1), source: 'map' },
+  ]
+  const hints = selectHints({
+    places, position, bearing: 0,
+    savedPlaces: [places[0]],
+    visitedPlaceIds: new Set([places[1].id]),
+  })
+  assert.equal(hints.length, 3)
+  assert.equal(hints.find((h) => h.place.id === 'saved')?.saved, true)
+  assert.equal(hints.find((h) => h.place.id === 'saved')?.visited, false)
+  assert.equal(hints.find((h) => h.place.id === 'visited')?.saved, false)
+  assert.equal(hints.find((h) => h.place.id === 'visited')?.visited, true)
+  assert.equal(hints.find((h) => h.place.id === 'plain')?.saved, false)
+  assert.equal(hints.find((h) => h.place.id === 'plain')?.visited, false)
+})
+
+test('selectHints shows saved places from 80 m, ordinary places only from 40 m', () => {
+  const position = P(0, 0)
+  const ordinary = { id: 'ordinary', name: 'Ordinary', coordinates: P(0, 0.6), source: 'map' }  // ~66 m north
+  const saved = { id: 'saved', name: 'Saved', coordinates: P(0, 0.7), source: 'map' }          // ~77 m north
+  const hints = selectHints({
+    places: [ordinary, saved], position, bearing: 0,
+    savedPlaces: [saved],
+    visitedPlaceIds: new Set(),
+  })
+  assert.deepEqual(hints.map((h) => h.place.id), ['saved'])
+  assert.ok(hints[0].saved)
+})
+
+test('selectHints sorts by distance and caps at 5', () => {
+  const position = P(0, 0)
+  const places = [
+    { id: 'far', name: 'Far', coordinates: P(0, 0.35), source: 'map' },     // ~39 m
+    { id: 'near', name: 'Near', coordinates: P(0, 0.1), source: 'map' },    // ~11 m
+    { id: 'mid', name: 'Mid', coordinates: P(0, 0.2), source: 'map' },      // ~22 m
+    { id: 'a', name: 'A', coordinates: P(0.1, 0), source: 'map' },          // ~7 m
+    { id: 'b', name: 'B', coordinates: P(0.2, 0), source: 'map' },          // ~15 m
+    { id: 'c', name: 'C', coordinates: P(0.3, 0), source: 'map' },          // ~22 m
+  ]
+  const hints = selectHints({ places, position, bearing: 0, savedPlaces: [], visitedPlaceIds: new Set() })
+  assert.equal(hints.length, HINT_LIMIT)
+  assert.deepEqual(hints.map((h) => h.place.id), ['a', 'near', 'b', 'c', 'mid'])
+  for (let index = 0; index < hints.length - 1; index += 1) {
+    assert.ok(hints[index].distance <= hints[index + 1].distance)
+  }
+})
+
+test('selectHints uses the default constants', () => {
+  assert.equal(HINT_METRES, 40)
+  assert.equal(SAVED_HINT_METRES, 80)
+  assert.equal(HINT_LIMIT, 5)
+})
+
+test('selectHints returns an empty array when nothing is in range', () => {
+  const hints = selectHints({
+    places: [{ id: 'x', name: 'X', coordinates: P(0, 1), source: 'map' }],
+    position: P(0, 0),
+    bearing: 0,
+    savedPlaces: [],
+    visitedPlaceIds: new Set(),
+  })
+  assert.deepEqual(hints, [])
+})
+
+test('selectHints returns the bearing and angle to each hint', () => {
+  const position = P(0, 0)
+  const hints = selectHints({
+    places: [{ id: 'north', name: 'North', coordinates: P(0, 0.2), source: 'map' }],
+    position,
+    bearing: 0,
+    savedPlaces: [],
+    visitedPlaceIds: new Set(),
+  })
+  assert.equal(hints.length, 1)
+  assert.equal(hints[0].bearing, 0)
+  assert.equal(hints[0].angle, 0)
+  assert.equal(typeof hints[0].distance, 'number')
 })
