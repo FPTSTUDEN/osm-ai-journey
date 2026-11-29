@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/07/schema#",
+  "title": "opencode provider configuration",
+  "description": "Schema for opencode.json provider definitions. Each provider entry declares the ai-sdk package, display name, options, and available models.",
+  "type": "object",
+  "properties": {
+    "provider": {
+      "type": "object",
+      "description": "Map of provider id to provider configuration.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "npm": {
+            "type": "string",
+            "description": "The ai-sdk compatible package name, e.g. @ai-sdk/openai-compatible."
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable provider name shown in the UI."
+          },
+          "options": {
+            "type": "object",
+            "description": "Provider-specific options such as baseURL and apiKey. Use {env:VAR_NAME} for secrets.",
+            "additionalProperties": true
+          },
+          "models": {
+            "type": "object",
+            "description": "Map of model id to model metadata.",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Human-readable model name."
+                }
+              },
+              "required": ["name"]
+            }
+          }
+        },
+        "required": ["npm", "name", "options", "models"]
+      }
+    }
+  },
+  "required": ["provider"],
+  "additionalProperties": false
+}
