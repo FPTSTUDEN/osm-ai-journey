@@ -312,12 +312,14 @@ test('walk mode: the follow camera stays behind the traveller while walking', as
 
 test('walk mode: with motion off the camera stays flat and north-up', async ({ page }) => {
   test.setTimeout(120_000)
+  await page.goto('/')
   await page.evaluate(() => {
     const key = 'osm-ai-journey.settings.v1'
     const saved = JSON.parse(localStorage.getItem(key) || '{}')
     saved.motionPreference = 'off'
     localStorage.setItem(key, JSON.stringify(saved))
   })
+  await page.reload()
   await arriveAtCafe(page)
   const actions = page.getByRole('group', { name: 'Actions' })
   await actions.getByRole('button', { name: 'Walk', exact: true }).click()
