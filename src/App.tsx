@@ -27,7 +27,7 @@ import { sceneEntryText, seasonFor, weatherFromCode, type SceneContext } from '.
 import { usePlacePhase } from './hooks/useMapLook'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from './providers/config'
 import { PERSONA_SPRITES } from './providers/bundledPersonaSprites'
-import type { JourneyLeg, PersonaProfile, Place, PlacePhoto, SceneChanges, SceneTag, WalkingRoute, JourneyPosition } from './types/domain'
+import type { JourneyLeg, PersonaProfile, Place, PlacePhoto, SceneChanges, SceneTag, WalkingRoute, JourneyPosition, Coordinates } from './types/domain'
 import './styles/app.css'
 import { Icon } from './components/Icon'
 import { SceneArt } from './components/SceneArt'
@@ -125,8 +125,9 @@ function App() {
     onUserMessage: (text) => setNarrativeEvents((current) => [...current, newJourneyEvent('message', text)]),
   })
   const { llmState, llmError, animatedEntryId, summaryState } = chat
-  const [route, setRoute] = useState<WalkingRoute | null>(null)
-  const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
+const [route, setRoute] = useState<WalkingRoute | null>(null)
+const [walkedPath, setWalkedPath] = useState<Coordinates[]>([])
+const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
   const [routeState, setRouteState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [routeMessage, setRouteMessage] = useState('')
   const presentationMode = settings.storyPresentationMode ?? 'novel'
@@ -142,6 +143,49 @@ function App() {
   const onWalkPosition = useCallback((position: JourneyPosition) => {
     setWalkPosition(position)
   }, [setWalkPosition])
+
+  // The path walked so far while walking. Accumulates across walk sessions; cleared when the traveller steps
+  // into a place (its geometry becomes a journey leg) or arrives somewhere new (TODO-gameplay.md 4.2 "Visits and journey legs").
+  const onWalkedPath = useCallback((path: Coordinates[]) => {
+    setWalkedPath(path)
+  }, [])
+
+  // Stepping into a hinted place records a journey leg from where the walk started, using the path actually
+  // walked as its geometry, then moves to that place and steps inside (TODO-gameplay.md 4.2 "Visits and journey legs").
+  const onHintStepIn = useCallback((place: Place) => {
+    const leg: JourneyLeg = {
+      id: crypto.randomUUID(),
+      from: selectedPlace ?? null,
+      to: place,
+      routed: true,
+      geometry: walkedPath.length > 1 ? walkedPath : undefined,
+      createdAt: new Date().toISOString(),
+    }
+    appendLeg(leg)
+    setSelectedPlace(place)
+    setWalkPosition(null)
+    walk.stop()
+    setWalkedPath([])
+    scene.notifyActivity()
+    chat.performAction({ type: 'step-in', text: `You step into ${place.name}.`, placeId: place.id, requestsReply: true })
+  }, [appendLeg, selectedPlace, walkedPath, setSelectedPlace, setWalkPosition, walk, scene, chat])
+
+  const onHintLookAround = useCallback((place: Place) => {
+    setSelectedPlace(place)
+    setWalkPosition(null)
+    walk.stop()
+    setWalkedPath([])
+    scene.notifyActivity()
+    chat.performAction({ type: 'look-around', text: `You look around ${place.name}.`, placeId: place.id, requestsReply: true })
+  }, [setSelectedPlace, setWalkPosition, walk, scene, chat])
+
+  const onHintAsk = useCallback((place: Place) => {
+    sayToCompanion(`Tell me about ${place.name}.`)
+  }, [sayToCompanion])
+
+  const onHintSave = useCallback((place: Place) => {
+    toggleSavedPlace(place)
+  }, [toggleSavedPlace])
   const mapOpen = storyPanels.includes('map')
   const walkAvailable = hasKeyboard && Boolean(selectedPlace)
   const walkActionState = walkAvailable ? (walk.walking ? 'on' : 'off') : storyMode && !mapOpen ? 'open-map' : undefined
@@ -255,6 +299,7 @@ function App() {
     }
     setSelectedPlace(place)
     setWalkPosition(null)
+    setWalkedPath([])
     showArrival(place, leg)
     mapSearch.clearSearch()
     setDestinationHistory((current) => current.some((item) => item.id === place.id) ? current : [...current, place])
@@ -496,6 +541,11 @@ function App() {
           walkAvailable={walkAvailable}
           onWalkPosition={onWalkPosition}
           walkPosition={walkPosition}
+          onWalkedPath={onWalkedPath}
+          onHintStepIn={onHintStepIn}
+          onHintLookAround={onHintLookAround}
+          onHintAsk={onHintAsk}
+          onHintSave={onHintSave}
           onMapWidthChange={(mapPanelWidth) => setSettings((current) => ({ ...current, mapPanelWidth }))}
           localArchive={localPmtiles.archive}
         />

@@ -89,6 +89,8 @@ type MapCanvasProps = {
   onHintLookAround?: (place: Place) => void
   onHintAsk?: (place: Place) => void
   onHintSave?: (place: Place) => void
+  /** The path walked so far while walking (TODO-gameplay.md 4.2 "Visits and journey legs"). */
+  onWalkedPath?: (path: Coordinates[]) => void
 }
 
 /** Camera tilt on arrival when 3D buildings are on. */
@@ -511,7 +513,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase,   walking = false, onWalkStop, onWalkNotice, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase,             walking = false, onWalkStop, onWalkNotice, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -574,9 +576,11 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const onWalkStopRef = useRef(onWalkStop)
   const onWalkNoticeRef = useRef(onWalkNotice)
   const onWalkPositionRef = useRef(onWalkPosition)
+  const onWalkedPathRef = useRef(onWalkedPath)
   onWalkStopRef.current = onWalkStop
   onWalkNoticeRef.current = onWalkNotice
   onWalkPositionRef.current = onWalkPosition
+  onWalkedPathRef.current = onWalkedPath
   const routeStyleRef = useRef(routeStyle)
   const routeColorRef = useRef(routeColor)
   const companionColorRef = useRef(companionColor)
@@ -925,6 +929,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         const map = mapRef.current
         if (!map || !styleReadyRef.current) return
         containerRef.current?.setAttribute('data-walked-path-length', String(path.length))
+        onWalkedPathRef.current?.(path)
         // Defer the (potentially heavy) GeoJSON source redraw off the walk tick so it cannot stall
         // the companion's requestAnimationFrame loop. Only the latest path is flushed, once per frame.
         if (pathFlushRef.current !== null) window.cancelAnimationFrame(pathFlushRef.current)

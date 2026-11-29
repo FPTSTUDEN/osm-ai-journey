@@ -37,7 +37,7 @@ import { enumerateZoneTiles, loadOpenFreeMapTileSource, runCache, tileUrl, type 
 import { MAX_OFFLINE_TILES, selectTileEvictions } from '../src/providers/offlineTileCache'
 import { placesFromVectorTile } from '../src/providers/vectorTilePlaces'
 import { PbfWriter } from 'pbf'
-import type { ChatEntry, JourneyLeg, Place } from '../src/types/domain'
+import type { ChatEntry, JourneyLeg, Place, Coordinates } from '../src/types/domain'
 
 const place = (id: string, name: string, category?: string): Place => ({ id, name, category, coordinates: [2.35, 48.85], source: 'map' })
 
@@ -374,6 +374,39 @@ test('journey export round-trips journey legs and rejects malformed data', () =>
 
   assert.throws(() => parseJourneyJson({ id: 'wrong' }), /invalid id/)
   assert.throws(() => parseJourneyJson({ ...journey, legs: 'not-an-array' }), /invalid legs/)
+})
+
+test('a leg created from a walked path keeps its geometry through journey export', () => {
+  const walkedPath: Coordinates[] = [[2.34, 48.84], [2.345, 48.842], [2.35, 48.85]]
+  const leg: JourneyLeg = {
+    id: crypto.randomUUID(),
+    from: place('cafe-a', 'Café A', 'cafe'),
+    to: place('cafe-b', 'Café B', 'cafe'),
+    routed: true,
+    geometry: walkedPath,
+    createdAt: '2026-01-01T00:05:00.000Z',
+  }
+  const journey = {
+    id: 'active' as const,
+    personaId: 'wayfinder',
+    currentDestination: place('cafe-b', 'Café B'),
+    mapViewport: null,
+    destinationHistory: [place('cafe-a', 'Café A'), place('cafe-b', 'Café B')],
+    currentScene: 2,
+    messages: [{ id: 'm1', role: 'user' as const, text: 'hello', createdAt: '2026-01-01T00:00:00.000Z' }],
+    knownPeople: [], knownEntities: [], userFacts: [], narrativeEvents: [],
+    conversationSummary: '', storyProgress: null, legs: [leg],
+  }
+  const restored = parseJourneyJson(JSON.parse(journeyJson(journey)))
+  assert.equal(restored.legs?.length, 1)
+  assert.equal(restored.legs?.[0].routed, true)
+  assert.deepEqual(restored.legs?.[0].geometry, walkedPath)
+  assert.equal(restored.legs?.[0].from?.id, 'cafe-a')
+  assert.equal(restored.legs?.[0].to?.id, 'cafe-b')
+  // Both ends of the leg count as visited for hint ticks.
+  const visited = new Set<string>()
+  for (const l of restored.legs ?? []) { if (l.from) visited.add(l.from.id); if (l.to) visited.add(l.to.id) }
+  assert.deepEqual([...visited], ['cafe-a', 'cafe-b'])
 })
 
 test('journey export round-trips the saved walk position', () => {
