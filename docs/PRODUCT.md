@@ -21,9 +21,10 @@ The traveller steers what the scene shows instead of getting the nearest photo.
 
 The traveller walks the real streets around the current place, with no destination required.
 
-- **On and off.** Walk in the map header or the action row starts it: the map eases to street zoom and the traveller steps onto the nearest walkable street within 150 m. If there is none (or the tiles haven't loaded), a notice says so. Esc, Walk again, opening Settings, closing the map or choosing another place stops it. The traveller stays where the walk ended until the next place is chosen; the position isn't saved yet.
+- **On and off.** Walk in the map header or the action row starts it: the map eases to street zoom and the traveller steps onto the nearest walkable street within 150 m. If there is none (or the tiles haven't loaded), a notice says so. Esc, Walk again, opening Settings, closing the map or choosing another place stops it. The traveller stays where the walk ended, also after a reload, until the next place is chosen; walking again starts from there.
 - **Keys.** W or ↑ walks (hold), Shift walks twice as fast, S or ↓ turns around, A/D or ←/→ take the next junction to the left or right (straight away when standing at one). Typing in the message box never moves the traveller, and the walk keys don't step the Novel story. Zoomed out below 15, walking pauses with "Zoom in to keep walking."
-- **Not built yet:** tap-to-walk (so walk mode needs a keyboard), junction chevrons, the follow camera, the companion following on the street, the walked path, saved position, the street scene between places, a Walking speed setting, hints and narration. See `TODO-gameplay.md` 4.2.
+- **On the map.** Within 30 m of a junction, a chevron shows an arrow per branch and the street names where OpenStreetMap has them (most Paris streets, few Tokyo lanes); the branch picked with A or D turns lime. With 3D buildings and motion on, the camera follows behind the traveller, tilted and turned to the walking direction. With "Walking beside", the companion follows about 150 ms behind. The path walked so far is drawn in the route style while walking.
+- **Not built yet:** tap-to-walk (so walk mode needs a keyboard), keeping the walked path after walking stops (and adding it to Walked roads), the street scene between places, a Walking speed setting, hints and narration. See `TODO-gameplay.md` 4.2.
 
 ## Offline map zones
 

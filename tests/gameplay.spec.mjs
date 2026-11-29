@@ -50,12 +50,14 @@ const nearbyPhotos = { query: { pages: {
   3: commonsFile(3, 'Cafe terrace in summer', 'Terrace outside the cafe'),
   4: commonsFile(4, 'Pastry display', 'Pastry and cake on the counter inside'),
 } } }
+// A café on the Left Bank in Paris (real coordinates): unlike the Tokyo lanes, most streets here are named in OSM.
+const parisCafe = { ...cafe, osm_id: 316, lat: '48.85406', lon: '2.34335' }
 const searchedPhotos = { query: { pages: { 9: commonsFile(9, 'Rooftop view over the city', 'Rooftop view') } } }
 
 /** Arrive at a café with mocked photos. Returns the Commons keyword searches and model requests made. */
-async function arriveAtCafe(page, { model = false } = {}) {
+async function arriveAtCafe(page, { model = false, at = cafe } = {}) {
   const requests = { searches: [], model: 0 }
-  await page.route('https://nominatim.openstreetmap.org/search**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify([cafe]) }))
+  await page.route('https://nominatim.openstreetmap.org/search**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify([at]) }))
   await page.route('https://images.test/**', (route) => route.fulfill({ contentType: 'image/png', body: png }))
   await page.route('https://commons.wikimedia.org/w/api.php**', (route) => {
     const url = new URL(route.request().url())
@@ -247,37 +249,31 @@ test('walk mode: the traveller walks the loaded streets with the keys, typing do
 })
 
 test('walk mode: junction chevrons appear near a junction, with street names and lime highlight on the picked branch', async ({ page }) => {
+  // Real OpenFreeMap tiles in Paris: named streets close together, so a named junction is a few seconds' walk away.
   test.setTimeout(120_000)
-  await arriveAtCafe(page)
+  await arriveAtCafe(page, { at: parisCafe })
   const actions = page.getByRole('group', { name: 'Actions' })
   await actions.getByRole('button', { name: 'Walk', exact: true }).click()
   await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
 
-  // Walk forward, watching for a junction chevron to appear within 30 m ahead.
+  // Walk until a chevron with a street name appears (within 30 m ahead), then stop.
+  const chevron = page.locator('.junction-chevron', { has: page.locator('.junction-chevron-label') }).first()
   await page.keyboard.down('w')
-  let sawChevron = false
-  for (let i = 0; i < 40 && !sawChevron; i += 1) {
-    await page.waitForTimeout(100)
-    sawChevron = await page.locator('.junction-chevron').count() > 0
-  }
+  await expect(chevron).toBeVisible({ timeout: 10_000 })
   await page.keyboard.up('w')
+  // One arrow per branch, at least two (otherwise it isn't a junction).
+  expect(await chevron.locator('.junction-chevron-arrow').count()).toBeGreaterThanOrEqual(2)
+  // Names come from the transportation_name layer (the transportation lines have none). Well over a tenth of the
+  // streets here get one; with the old lookup none did.
+  const [streets, named] = (await page.locator('.map-canvas').getAttribute('data-walk-streets')).split(':').map(Number)
+  expect(named).toBeGreaterThan(streets / 10)
+  await expect(chevron.locator('.junction-chevron-label')).toHaveText(/\p{L}/u)
 
-  if (sawChevron) {
-    const chevron = page.locator('.junction-chevron').first()
-    await expect(chevron).toBeVisible()
-    // Arrows for each branch.
-    expect(await chevron.locator('.junction-chevron-arrow').count()).toBeGreaterThan(0)
-    // Street name label if the tiles recorded names.
-    const label = chevron.locator('.junction-chevron-label')
-    if (await label.count() > 0) await expect(label).toBeVisible()
-
-    // Pick the left branch: its arrow turns lime.
-    await page.keyboard.press('a')
-    await page.waitForTimeout(300)
-    expect(await chevron.locator('.junction-chevron-arrow--picked').count()).toBeGreaterThan(0)
-  }
+  // Pick a side the junction has: its arrow turns lime.
+  const side = await chevron.locator('.junction-chevron-arrow[data-side="left"]').count() ? 'left' : 'right'
+  await page.keyboard.press(side === 'left' ? 'a' : 'd')
+  await expect(page.locator(`.junction-chevron-arrow--picked[data-side="${side}"]`).first()).toBeVisible()
 })
-
 test('walk mode: the follow camera stays behind the traveller while walking', async ({ page }) => {
   test.setTimeout(120_000)
   await arriveAtCafe(page)
@@ -303,11 +299,9 @@ test('walk mode: the follow camera stays behind the traveller while walking', as
   await page.keyboard.up('w')
 })
 
-test('walk mode: the companion follows about 150 ms behind the traveller while walking', async ({ page }) => {
+test('walk mode: the companion walks with the traveller and ends up beside them', async ({ page }) => {
+  // The 150 ms lag itself is a unit test (trailPointAt): sampling it here would depend on the machine's speed.
   test.setTimeout(120_000)
-  // The companion walks beside the traveller. Motion is off so the camera stays still and the companion's
-  // catch-up after the traveller stops is visible on screen. localStorage is only readable once the page has
-  // an origin.
   await page.goto('/')
   await page.evaluate(() => {
     const key = 'osm-ai-journey.settings.v1'
@@ -322,23 +316,28 @@ test('walk mode: the companion follows about 150 ms behind the traveller while w
   await actions.getByRole('button', { name: 'Walk', exact: true }).click()
   await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
 
-  const companion = page.locator('.map-canvas .companion-marker-anchor')
+  const traveller = page.locator('.map-canvas .traveller-map-marker')
+  const companion = page.locator('.map-canvas .companion-map-token')
   await expect(companion).toBeVisible()
-
-  const companionPosition = async () => companion.evaluate((element) => getComputedStyle(element).transform)
+  const centre = async (locator) => {
+    const box = await locator.boundingBox()
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+  const startTraveller = await centre(traveller)
+  const startCompanion = await centre(companion)
+  const besideAtStart = Math.hypot(startCompanion.x - startTraveller.x, startCompanion.y - startTraveller.y)
 
   await page.keyboard.down('w')
   await page.waitForTimeout(1000)
   await page.keyboard.up('w')
-  // The traveller has stopped; the companion still trails 150 ms behind and keeps moving to catch up.
-  await page.waitForTimeout(50)
-  const behind = await companionPosition()
-  // After more than the 150 ms lag the companion catches up to where the traveller stopped.
-  await page.waitForTimeout(300)
-  const caughtUp = await companionPosition()
-  expect(caughtUp).not.toBe(behind)
+  await page.waitForTimeout(500)
+  const endTraveller = await centre(traveller)
+  const endCompanion = await centre(companion)
+  // Both moved the same way, and the companion is back at its usual distance beside the traveller.
+  expect(Math.hypot(endTraveller.x - startTraveller.x, endTraveller.y - startTraveller.y)).toBeGreaterThan(10)
+  expect(Math.hypot(endCompanion.x - startCompanion.x, endCompanion.y - startCompanion.y)).toBeGreaterThan(10)
+  expect(Math.abs(Math.hypot(endCompanion.x - endTraveller.x, endCompanion.y - endTraveller.y) - besideAtStart)).toBeLessThan(3)
 })
-
 test('walk mode: the path walked so far is drawn on the map', async ({ page }) => {
   test.setTimeout(120_000)
   await arriveAtCafe(page)
@@ -366,34 +365,36 @@ test('walk mode: the path walked so far is drawn on the map', async ({ page }) =
   await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
 })
 
-test('walk mode: the walker position is restored when walking resumes', async ({ page }) => {
-  test.setTimeout(120_000)
+test('walk mode: after a reload the traveller stands where they stopped walking', async ({ page }) => {
+  test.setTimeout(150_000)
   await arriveAtCafe(page)
   const actions = page.getByRole('group', { name: 'Actions' })
   await actions.getByRole('button', { name: 'Walk', exact: true }).click()
   await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+  const traveller = page.locator('.map-canvas .traveller-map-marker')
+  const atCafe = await traveller.getAttribute('data-coordinates')
 
-  const mapCanvas = page.locator('.map-canvas')
-  const centreAtCafe = await mapCanvas.getAttribute('data-map-center')
-
-  // Walk forward a short distance.
   await page.keyboard.down('w')
-  await page.waitForTimeout(3000)
+  await page.waitForTimeout(1500)
   await page.keyboard.up('w')
-  await page.waitForTimeout(300)
-
-  // Esc stops walking; the final position is saved with the journey.
   await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(500)
+  // Stopping puts the traveller marker where the walk ended.
+  await expect(traveller).not.toHaveAttribute('data-coordinates', atCafe)
+  const stoppedAt = await traveller.getAttribute('data-coordinates')
+  // The journey is saved (debounced 400 ms) before reloading.
+  await page.waitForTimeout(1000)
 
-  // Resume walking: the camera should ease to the saved walk position, not back to the cafe.
+  await page.reload()
+  await page.locator('.story-dock button').nth(0).click()
+  await expect(page.locator('.map-canvas .traveller-map-marker')).toHaveAttribute('data-coordinates', stoppedAt, { timeout: 30_000 })
+  // Walking again starts from there, not from the café.
   await actions.getByRole('button', { name: 'Walk', exact: true }).click()
   await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
-
-  // Wait for the follow camera to ease to the saved position.
-  await page.waitForTimeout(1500)
-
-  // The map centre moved away from the cafe to the saved walk position.
-  await expect(mapCanvas).not.toHaveAttribute('data-map-center', centreAtCafe)
+  const resumed = (await page.locator('.map-canvas .traveller-map-marker').getAttribute('data-coordinates')).split(',').map(Number)
+  const cafe = atCafe.split(',').map(Number)
+  const stopped = stoppedAt.split(',').map(Number)
+  const distance = (a, b) => Math.hypot((a[0] - b[0]) * 91_000, (a[1] - b[1]) * 111_000)
+  expect(distance(resumed, stopped)).toBeLessThan(5)
+  expect(distance(stopped, cafe)).toBeGreaterThan(10)
 })

@@ -78,11 +78,10 @@ type MapCanvasProps = {
   walking?: boolean
   onWalkStop?: (problem?: string) => void
   onWalkNotice?: (notice: WalkNotice | null) => void
-  /** The path walked so far; MapCanvas draws it and reports it back so it can be saved as a walked road. */
-  onWalkedPath?: (path: Coordinates[]) => void
   /** The walker's final position when walking stops, so the journey can restore it on reload. */
   onWalkPosition?: (position: { coordinates: Coordinates; bearing: number; streetName: string }) => void
-  /** The walker's saved position on the street graph, used to start walk mode from where they left off. */
+  /** Where the traveller stopped walking (saved with the journey). The traveller marker stands here instead of at the
+   * place, and walk mode starts from here. */
   walkPosition?: { coordinates: Coordinates; bearing: number; streetName: string } | null
 }
 
@@ -312,20 +311,32 @@ function createJunctionChevronElement(junction: JunctionAhead): HTMLElement {
   const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
   ring.setAttribute('cx', '16')
   ring.setAttribute('cy', '16')
-  ring.setAttribute('r', '13')
-  ring.setAttribute('fill', 'none')
-  ring.setAttribute('stroke', 'rgba(150,180,155,.26)')
+  ring.setAttribute('r', '15')
+  ring.setAttribute('fill', '#12201ceb')
+  ring.setAttribute('stroke', '#496b5a')
   ring.setAttribute('stroke-width', '1')
   svg.appendChild(ring)
 
+  // Arrows use compass bearings; the group is turned by the map's bearing (setChevronBearing) so they line up with
+  // the streets when the follow camera rotates the map.
+  const arrows = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+  arrows.setAttribute('class', 'junction-chevron-arrows')
   for (const branch of junction.branches) {
+    // A short stroked chevron pointing out along the branch; the picked one is lime with a 3px stroke (4.4 specs).
     const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-    arrow.setAttribute('d', 'M 16 16 L 16 3 L 15 5 L 16 3 L 17 5 Z')
+    arrow.setAttribute('d', 'M 16 15 L 16 5 M 12.5 8.5 L 16 5 L 19.5 8.5')
     arrow.setAttribute('transform', `rotate(${branch.bearing}, 16, 16)`)
-    arrow.setAttribute('fill', branch.isPicked ? '#c5e3a4' : '#9cbd83')
-    arrow.setAttribute('class', branch.isPicked ? 'junction-chevron-arrow--picked' : 'junction-chevron-arrow')
-    svg.appendChild(arrow)
+    arrow.setAttribute('fill', 'none')
+    arrow.setAttribute('stroke', branch.isPicked ? '#d5ef9a' : '#9cbd83')
+    arrow.setAttribute('stroke-width', branch.isPicked ? '3' : '2')
+    arrow.setAttribute('stroke-linecap', 'round')
+    arrow.setAttribute('stroke-linejoin', 'round')
+    arrow.setAttribute('class', branch.isPicked ? 'junction-chevron-arrow junction-chevron-arrow--picked' : 'junction-chevron-arrow')
+    // Which key picks this branch: A for left, D for right (TODO-gameplay.md 4.2 "Junctions").
+    arrow.dataset.side = branch.angle < -20 ? 'left' : branch.angle > 20 ? 'right' : 'straight'
+    arrows.appendChild(arrow)
   }
+  svg.appendChild(arrows)
 
   element.appendChild(svg)
 
@@ -338,6 +349,11 @@ function createJunctionChevronElement(junction: JunctionAhead): HTMLElement {
   }
 
   return element
+}
+
+/** Turn a chevron's arrows so compass bearings match a map rotated by `mapBearing` degrees. */
+function setChevronBearing(element: HTMLElement, mapBearing: number) {
+  element.querySelector('.junction-chevron-arrows')?.setAttribute('transform', `rotate(${-mapBearing}, 16, 16)`)
 }
 
 function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [number, number], styleReady: boolean): boolean {
@@ -353,7 +369,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor,   dayPhase,   walking = false, onWalkStop, onWalkNotice, onWalkedPath, onWalkPosition, walkPosition }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor,   dayPhase,   walking = false, onWalkStop, onWalkNotice, onWalkPosition, walkPosition }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -411,11 +427,9 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   lookRef.current = look
   const onWalkStopRef = useRef(onWalkStop)
   const onWalkNoticeRef = useRef(onWalkNotice)
-  const onWalkedPathRef = useRef(onWalkedPath)
   const onWalkPositionRef = useRef(onWalkPosition)
   onWalkStopRef.current = onWalkStop
   onWalkNoticeRef.current = onWalkNotice
-  onWalkedPathRef.current = onWalkedPath
   onWalkPositionRef.current = onWalkPosition
   const routeStyleRef = useRef(routeStyle)
   const routeColorRef = useRef(routeColor)
@@ -616,14 +630,17 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
 
     markerRef.current?.remove()
     const placeChanged = markerPlaceIdRef.current !== selectedPlace.id
-    const element = createTravellerMarkerElement(travellerMarker, selectedPlace.name, motionEnabled, travellerMarkerBearing(legs))
+    // After a walk the traveller stands where they stopped, facing the way they walked, until the next place.
+    const standing = walkPosition?.coordinates ?? selectedPlace.coordinates
+    const element = createTravellerMarkerElement(travellerMarker, selectedPlace.name, motionEnabled, walkPosition?.bearing ?? travellerMarkerBearing(legs))
+    element.dataset.coordinates = `${standing[0].toFixed(5)},${standing[1].toFixed(5)}`
     if (travelRef.current.hiddenLegId) element.classList.add('journey-marker-hidden')
     markerRef.current = new maplibregl.Marker({ element, anchor: travellerMarker === 'pin' ? 'bottom' : 'center' })
-      .setLngLat(selectedPlace.coordinates)
+      .setLngLat(standing)
       .addTo(map)
     markerPlaceIdRef.current = selectedPlace.id
     if (placeChanged) pulseMarker(markerRef.current.getElement(), motionEnabled)
-  }, [legs, motionEnabled, selectedPlace, travellerMarker])
+  }, [legs, motionEnabled, selectedPlace, travellerMarker, walkPosition])
 
   useEffect(() => {
     const map = mapRef.current
@@ -658,13 +675,13 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     if (!marker) {
       const element = createCompanionMarkerElement(options)
       marker = new maplibregl.Marker({ element, anchor: 'center', offset: companionOffset(companionMarker, travellerMarker) })
-        .setLngLat(selectedPlace.coordinates)
+        .setLngLat(walkPosition?.coordinates ?? selectedPlace.coordinates)
         .addTo(map)
       companionMarkerRef.current = marker
     } else {
       updateCompanionMarkerElement(marker.getElement(), options)
       marker.setOffset(companionOffset(companionMarker, travellerMarker))
-      marker.setLngLat(selectedPlace.coordinates)
+      marker.setLngLat(walkPosition?.coordinates ?? selectedPlace.coordinates)
     }
 
     const element = marker.getElement()
@@ -724,7 +741,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       document.removeEventListener('keydown', closeOnEscape)
       map.off('moveend', syncWhileMapMoves)
     }
-  }, [companionColor, companionMarker, companionName, companionPersonaId, companionSpriteUrl, motionEnabled, selectedPlace, styleGeneration, travellerMarker])
+  }, [companionColor, companionMarker, companionName, companionPersonaId, companionSpriteUrl, motionEnabled, selectedPlace, styleGeneration, travellerMarker, walkPosition])
 
   // Walk mode starts from where the traveller marker is and moves it (and the companion) along the streets.
   useEffect(() => {
@@ -738,7 +755,9 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       travellerElement: () => markerRef.current?.getElement(),
       moveTraveller: (coordinates, bearing) => {
         markerRef.current?.setLngLat(coordinates)
-        markerRef.current?.getElement().style.setProperty('--traveller-marker-bearing', `${bearing}deg`)
+        const element = markerRef.current?.getElement()
+        element?.style.setProperty('--traveller-marker-bearing', `${bearing}deg`)
+        if (element) element.dataset.coordinates = `${coordinates[0].toFixed(5)},${coordinates[1].toFixed(5)}`
       },
       moveCompanion: (coordinates) => {
         companionMarkerRef.current?.setLngLat(coordinates)
@@ -766,10 +785,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
           }
         })
       },
-      // Hand the final walked path back to App once, when walking stops (not on every growth point),
-      // together with the walker's final position so it can be restored on reload.
-      onWalkStopped: (path, position) => {
-        onWalkedPathRef.current?.(path)
+      // Where the traveller stopped, saved with the journey so a reload or rewind puts them back there.
+      onWalkStopped: (position) => {
         if (position) onWalkPositionRef.current?.(position)
       },
       companionFollows: companionMarker === 'walking-beside',
@@ -823,12 +840,17 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     junctionMarkersRef.current.forEach((m) => m.remove())
     junctionMarkersRef.current = []
     for (const junction of junctions) {
-      const marker = new maplibregl.Marker({ element: createJunctionChevronElement(junction), anchor: 'center' })
+      const element = createJunctionChevronElement(junction)
+      setChevronBearing(element, map.getBearing())
+      const marker = new maplibregl.Marker({ element, anchor: 'center' })
         .setLngLat(junction.coordinates)
         .addTo(map)
       junctionMarkersRef.current.push(marker)
     }
+    const onRotate = () => junctionMarkersRef.current.forEach((marker) => setChevronBearing(marker.getElement(), map.getBearing()))
+    map.on('rotate', onRotate)
     return () => {
+      map.off('rotate', onRotate)
       junctionMarkersRef.current.forEach((m) => m.remove())
       junctionMarkersRef.current = []
     }

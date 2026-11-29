@@ -1,5 +1,5 @@
 import type { GeoJSONFeature, Map as MapLibreMap } from 'maplibre-gl'
-import { buildStreetGraph, junctionsAhead, metresBetween, positionPoint, snapToStreet, streetNameAt, tileBounds, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type StreetGraph, type StreetLine, type Turn, type WalkPosition } from '../providers/streetGraph'
+import { buildStreetGraph, junctionsAhead, metresBetween, nameStreetLines, positionPoint, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type NameLine, type StreetGraph, type StreetLine, type TrailPoint, type Turn, type WalkPosition } from '../providers/streetGraph'
 import { WALK_HELP, type WalkNotice } from '../hooks/useWalkMode'
 
 /** 5 km/h with time compressed 20× (TODO-gameplay.md 4.2 "Speed"): a 10-minute walk takes about 30 s. */
@@ -33,39 +33,54 @@ type Options = {
   companionFollows: boolean
   /** Called with the path walked so far whenever it grows. */
   onPath?: (path: LngLat[]) => void
-  /** Called with the final path when walking stops, so it can be saved as a walked road. */
-  onWalkStopped?: (path: LngLat[], position?: { coordinates: LngLat; bearing: number; streetName: string } | null) => void
-  /** Called whenever the walker's position changes (coordinates, bearing, street name). */
-  onPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string }) => void
+  /** Called once when walking stops, with where the traveller is standing, so the journey can save it. */
+  onWalkStopped?: (position: { coordinates: LngLat; bearing: number; streetName: string } | null) => void
 }
 
-/** Street lines from every loaded vector tile, clipped to their own tile. Only the most detailed zoom is used. */
-export function loadedStreetLines(map: MapLibreMap): StreetLine[] {
-  const found: { feature: GeoJSONFeature; tile?: { z: number; x: number; y: number } }[] = []
+type TileFeature = GeoJSONFeature & { tile?: { z: number; x: number; y: number } }
+
+function loadedFeatures(map: MapLibreMap, sourceLayer: string): TileFeature[] {
+  const found: TileFeature[] = []
   for (const [sourceId, source] of Object.entries(map.getStyle().sources)) {
     if ((source as { type?: string }).type !== 'vector') continue
     try {
-      for (const feature of map.querySourceFeatures(sourceId, { sourceLayer: 'transportation' })) {
-        found.push({ feature, tile: (feature as GeoJSONFeature & { tile?: { z: number; x: number; y: number } }).tile })
-      }
+      found.push(...map.querySourceFeatures(sourceId, { sourceLayer }) as TileFeature[])
     } catch {
       // A source can be declared before its first tile is available.
     }
   }
+  return found
+}
+
+function lineParts(feature: GeoJSONFeature): LngLat[][] {
+  const geometry = feature.geometry
+  return (geometry.type === 'LineString' ? [geometry.coordinates] : geometry.type === 'MultiLineString' ? geometry.coordinates : []) as LngLat[][]
+}
+
+/**
+ * Street lines from every loaded vector tile, clipped to their own tile. Only the most detailed zoom is used. Names
+ * come from the `transportation_name` layer: OpenMapTiles' `transportation` lines carry no `name` (checked against a
+ * real OpenFreeMap tile in Tokyo: 197 transportation features, none named; 52 transportation_name features, all named).
+ */
+export function loadedStreetLines(map: MapLibreMap): StreetLine[] {
+  const found = loadedFeatures(map, 'transportation')
   // Parent tiles kept on screen while children load hold the same streets with less detail.
   const zoom = Math.max(-1, ...found.map(({ tile }) => tile?.z ?? -1))
   const lines: StreetLine[] = []
-  for (const { feature, tile } of found) {
+  for (const feature of found) {
+    const { tile } = feature
     if (tile && tile.z !== zoom) continue
     const kind = String(feature.properties?.class ?? '')
-    const name = String(feature.properties?.name ?? '') || undefined
     const brunnel = feature.properties?.brunnel ? String(feature.properties.brunnel) : undefined
     const bounds = tile ? tileBounds(tile.z, tile.x, tile.y) : undefined
-    const geometry = feature.geometry
-    const parts = geometry.type === 'LineString' ? [geometry.coordinates] : geometry.type === 'MultiLineString' ? geometry.coordinates : []
-    for (const coordinates of parts) lines.push({ coordinates: coordinates as LngLat[], kind, brunnel, bounds, name })
+    for (const coordinates of lineParts(feature)) lines.push({ coordinates, kind, brunnel, bounds })
   }
-  return lines
+  const names: NameLine[] = []
+  for (const feature of loadedFeatures(map, 'transportation_name')) {
+    const name = String(feature.properties?.name ?? '').trim()
+    if (name) for (const coordinates of lineParts(feature)) names.push({ coordinates, name })
+  }
+  return nameStreetLines(lines, names)
 }
 
 function isEditable(target: EventTarget | null) {
@@ -109,8 +124,8 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
   let lastCameraBearing: number | null = null
   let lastCameraCentre: LngLat | null = null
   // Traveller position history with timestamps, so the companion can trail ~150 ms behind.
-  const trail: { time: number; coordinates: LngLat }[] = []
-  // The path walked so far, recorded so it can be drawn and saved as a walked road.
+  const trail: TrailPoint[] = []
+  // The path walked so far, drawn on the map while walking (not saved yet).
   const path: LngLat[] = []
 
   const place = () => {
@@ -119,44 +134,23 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     bearing = at.bearing
     options.moveTraveller(at.coordinates, bearing)
     followCamera(at.coordinates, bearing)
-    // Report where the walker stands so the journey can save it between places.
-    const street = streetNameAt(graph, position)
-    options.onPosition?.({ coordinates: at.coordinates, bearing, streetName: street ?? '' })
     // Record where the traveller is so the companion can trail it.
     const now = performance.now()
     const previous = trail[trail.length - 1]
     if (!previous || metresBetween(previous.coordinates, at.coordinates) > 0.01) {
       trail.push({ time: now, coordinates: at.coordinates })
       const cutoff = now - COMPANION_LAG_MS * 2
-      while (trail.length > 1 && trail[0].time < cutoff) trail.shift()
+      // Keep one point from before the lag window, so the companion still walks from it after a pause.
+      while (trail.length > 2 && trail[1].time < cutoff) trail.shift()
     }
   }
 
-  // Where the companion should be right now: the traveller's position ~150 ms ago ("walking beside"),
-  // or right beside the traveller otherwise.
-  const companionAt = (now: number): LngLat => {
-    if (!graph || !position || !options.companionFollows) {
-      return graph && position ? positionPoint(graph, position).coordinates : [0, 0]
-    }
+  // Where the companion should be right now: where the traveller was ~150 ms ago ("walking beside"), or right
+  // beside the traveller otherwise.
+  const companionAt = (now: number): LngLat | null => {
+    if (!graph || !position) return null
     const current = positionPoint(graph, position).coordinates
-    const target = now - COMPANION_LAG_MS
-    if (trail.length === 0 || trail[0].time > target) return current
-    let companion: LngLat = current
-    let found = false
-    for (let i = 0; i < trail.length - 1; i += 1) {
-      if (trail[i].time <= target && target <= trail[i + 1].time) {
-        const span = trail[i + 1].time - trail[i].time
-        const t = span ? (target - trail[i].time) / span : 0
-        companion = [
-          trail[i].coordinates[0] + (trail[i + 1].coordinates[0] - trail[i].coordinates[0]) * t,
-          trail[i].coordinates[1] + (trail[i + 1].coordinates[1] - trail[i].coordinates[1]) * t,
-        ]
-        found = true
-        break
-      }
-    }
-    if (!found) companion = trail[trail.length - 1].coordinates
-    return companion
+    return options.companionFollows ? trailPointAt(trail, now - COMPANION_LAG_MS) ?? current : current
   }
 
   // With 3D buildings and motion on, the camera stays behind the traveller: tilted 55°, turned to the walking
@@ -243,7 +237,8 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
       }
     }
     // Keep the companion trailing the traveller; after the traveller stops it catches up over the lag.
-    options.moveCompanion(companionAt(now))
+    const companion = companionAt(now)
+    if (companion) options.moveCompanion(companion)
     // Keep ticking while walking, or until the companion has caught up after a stop.
     if (forward || paused || (trail.length > 0 && now - trail[trail.length - 1].time < COMPANION_LAG_MS)) {
       frame = requestAnimationFrame(tick)
@@ -331,6 +326,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     if (!again) return
     graph = next
     position = again
+    showGraphSize()
   }
 
   let easeAttempts = 0
@@ -346,6 +342,12 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     map.once('idle', begin)
     map.easeTo({ center: options.start, zoom: WALK_ZOOM, duration: options.motionEnabled() ? 600 : 0 })
     map.triggerRepaint()
+  }
+
+  // For tests: how many streets the graph has and how many have names.
+  const showGraphSize = () => {
+    if (!graph) return
+    map.getContainer().dataset.walkStreets = `${graph.edges.length}:${graph.edges.filter((edge) => edge.name).length}`
   }
 
   const begin = () => {
@@ -365,6 +367,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     recordPath()
     // Lets tests (and styles) see that the walk has snapped to a street and is taking keys.
     map.getContainer().dataset.walk = 'ready'
+    showGraphSize()
     options.onNotice({ kind: 'help', text: WALK_HELP })
     reportJunctions()
     window.addEventListener('keydown', onKeyDown, true)
@@ -383,15 +386,16 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     map.off('idle', settle)
     map.off('idle', begin)
     delete map.getContainer().dataset.walk
+    delete map.getContainer().dataset.walkStreets
     if (!listening) return
     window.removeEventListener('keydown', onKeyDown, true)
     window.removeEventListener('keyup', onKeyUp, true)
     window.removeEventListener('blur', onBlur)
     document.removeEventListener('focusin', onFocusIn)
     map.off('idle', rebuild)
-    // Hand the final path and position back so they can be saved as a walked road.
+    // Hand back where the traveller stopped so the journey can save it (the walked path isn't saved yet).
     const final = position && graph ? positionPoint(graph, position) : null
     const finalStreet = position && graph ? streetNameAt(graph, position) : undefined
-    options.onWalkStopped?.([...path], final ? { coordinates: final.coordinates, bearing: final.bearing, streetName: finalStreet ?? '' } : null)
+    options.onWalkStopped?.(final ? { coordinates: final.coordinates, bearing: final.bearing, streetName: finalStreet ?? '' } : null)
   }
 }

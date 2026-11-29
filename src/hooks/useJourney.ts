@@ -183,14 +183,6 @@ export function useJourney() {
     flushSave()
   }, [activeConversationId, branches, conversationSummary, conversations, currentScene, destinationHistory, journeyReady, knownEntities, knownPeople, legs, narrativeEvents, personaId, savedPlaces, selectedPlace, storyProgress, userFacts])
 
-  // Arriving at a new place clears the saved street position: the traveller is now at the place, not between places.
-  const skipPositionClear = useRef(true)
-  useEffect(() => {
-    if (!journeyReady) return
-    if (skipPositionClear.current) { skipPositionClear.current = false; return }
-    setWalkPosition(null)
-  }, [selectedPlace, journeyReady, setWalkPosition])
-
   // Streamed replies change `messages` per token and the map reports every move: debounce only those.
   const skipDebouncedSave = useRef(true)
   useEffect(() => {
@@ -218,6 +210,7 @@ export function useJourney() {
     setPersonaId(journey.personaId ?? DEFAULT_PERSONA_ID)
     setSelectedPlace(journey.currentDestination)
     setMapViewport(journey.mapViewport ?? null)
+    setWalkPosition(journey.position ?? null)
     setDestinationHistory(journey.destinationHistory)
     setCurrentScene(journey.currentScene)
     setSceneTag(journey.sceneTag)
@@ -243,6 +236,7 @@ export function useJourney() {
     setPersonaId(DEFAULT_PERSONA_ID)
     setSelectedPlace(journey.currentDestination)
     setMapViewport(journey.mapViewport ?? null)
+    setWalkPosition(null)
     setDestinationHistory(journey.destinationHistory)
     setCurrentScene(journey.currentScene)
     setSceneTag(journey.sceneTag)

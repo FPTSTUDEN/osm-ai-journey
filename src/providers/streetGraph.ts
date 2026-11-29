@@ -405,3 +405,93 @@ export function turnAtJunction(graph: StreetGraph, position: WalkPosition, turn:
   }
   return null
 }
+
+/** A named line from the OpenMapTiles `transportation_name` layer. */
+export type NameLine = { coordinates: LngLat[]; name: string }
+
+/** Metres from a point to the nearest point of a line. */
+function metresToLine(point: LngLat, line: LngLat[]): number {
+  const scale = Math.cos(point[1] * RADIANS)
+  let best = Number.POSITIVE_INFINITY
+  for (let index = 0; index < line.length - 1; index += 1) {
+    const a = line[index]
+    const b = line[index + 1]
+    const ax = (a[0] - point[0]) * scale
+    const ay = a[1] - point[1]
+    const dx = (b[0] - a[0]) * scale
+    const dy = b[1] - a[1]
+    const lengthSquared = dx * dx + dy * dy
+    const t = lengthSquared > 0 ? Math.min(Math.max(-(ax * dx + ay * dy) / lengthSquared, 0), 1) : 0
+    best = Math.min(best, metresBetween([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], point))
+  }
+  return best
+}
+
+/** The point halfway along a line. */
+function midpoint(line: LngLat[]): LngLat {
+  let total = 0
+  for (let index = 1; index < line.length; index += 1) total += metresBetween(line[index - 1], line[index])
+  let walked = 0
+  for (let index = 1; index < line.length; index += 1) {
+    const step = metresBetween(line[index - 1], line[index])
+    if (walked + step >= total / 2) {
+      const t = step > 0 ? (total / 2 - walked) / step : 0
+      const [a, b] = [line[index - 1], line[index]]
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+    }
+    walked += step
+  }
+  return line[0]
+}
+
+/**
+ * Name each street line after the `transportation_name` line running along it. OpenMapTiles keeps street names only
+ * in that layer; the `transportation` lines the graph is built from have none. A line takes the name of the nearest
+ * named line within `maxMetres` of its midpoint, and lines that already have a name keep it.
+ */
+export function nameStreetLines(lines: StreetLine[], names: NameLine[], maxMetres = 3): StreetLine[] {
+  if (!names.length) return lines
+  const margin = maxMetres / 111_000 * 2
+  const boxes = names.map(({ coordinates }) => {
+    const lngs = coordinates.map((point) => point[0])
+    const lats = coordinates.map((point) => point[1])
+    return [Math.min(...lngs) - margin, Math.min(...lats) - margin, Math.max(...lngs) + margin, Math.max(...lats) + margin]
+  })
+  return lines.map((line) => {
+    if (line.name || line.coordinates.length < 2) return line
+    const middle = midpoint(line.coordinates)
+    let bestName: string | undefined
+    let bestDistance = maxMetres
+    for (let index = 0; index < names.length; index += 1) {
+      const [west, south, east, north] = boxes[index]
+      if (middle[0] < west || middle[0] > east || middle[1] < south || middle[1] > north) continue
+      const distance = metresToLine(middle, names[index].coordinates)
+      if (distance <= bestDistance) {
+        bestDistance = distance
+        bestName = names[index].name
+      }
+    }
+    return bestName ? { ...line, name: bestName } : line
+  })
+}
+
+/** A position the traveller passed through, with the time it was there (performance.now()). */
+export type TrailPoint = { time: number; coordinates: LngLat }
+
+/**
+ * Where the traveller was at `time`, interpolated along the recorded trail. Before the trail starts it is the first
+ * point; after it ends, the last. The companion uses this to trail the traveller by a fixed lag.
+ */
+export function trailPointAt(trail: TrailPoint[], time: number): LngLat | null {
+  if (!trail.length) return null
+  if (time <= trail[0].time) return trail[0].coordinates
+  for (let index = 0; index < trail.length - 1; index += 1) {
+    const a = trail[index]
+    const b = trail[index + 1]
+    if (time <= b.time) {
+      const t = b.time > a.time ? (time - a.time) / (b.time - a.time) : 1
+      return [a.coordinates[0] + (b.coordinates[0] - a.coordinates[0]) * t, a.coordinates[1] + (b.coordinates[1] - a.coordinates[1]) * t]
+    }
+  }
+  return trail[trail.length - 1].coordinates
+}

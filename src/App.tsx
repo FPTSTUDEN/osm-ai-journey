@@ -27,7 +27,7 @@ import { sceneEntryText, seasonFor, weatherFromCode, type SceneContext } from '.
 import { usePlacePhase } from './hooks/useMapLook'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from './providers/config'
 import { PERSONA_SPRITES } from './providers/bundledPersonaSprites'
-import type { JourneyLeg, PersonaProfile, Place, PlacePhoto, SceneChanges, SceneTag, WalkingRoute, Coordinates, JourneyPosition } from './types/domain'
+import type { JourneyLeg, PersonaProfile, Place, PlacePhoto, SceneChanges, SceneTag, WalkingRoute, JourneyPosition } from './types/domain'
 import './styles/app.css'
 import { Icon } from './components/Icon'
 import { SceneArt } from './components/SceneArt'
@@ -126,7 +126,6 @@ function App() {
   })
   const { llmState, llmError, animatedEntryId, summaryState } = chat
   const [route, setRoute] = useState<WalkingRoute | null>(null)
-  const [walkedPath, setWalkedPath] = useState<Coordinates[]>([])
   const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
   const [routeState, setRouteState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [routeMessage, setRouteMessage] = useState('')
@@ -138,8 +137,8 @@ function App() {
   // Walk mode needs a keyboard until tap-to-walk is built (TODO-gameplay.md 4.2 "Phones and touch").
   const [hasKeyboard] = useState(() => !window.matchMedia('(hover: none) and (pointer: coarse)').matches)
 
-  // The walker's position on the street graph while walking between places. Saved with each checkpoint so
-  // reloading or rewinding restores where they were standing (TODO-gameplay.md 4.2 "Position").
+  // Where the traveller stopped walking between places. Saved with the journey and each checkpoint, so reloading or
+  // rewinding restores where they were standing (TODO-gameplay.md 4.2 "Position"). Arriving at a place clears it.
   const onWalkPosition = useCallback((position: JourneyPosition) => {
     setWalkPosition(position)
   }, [setWalkPosition])
@@ -255,6 +254,7 @@ function App() {
       createdAt: new Date().toISOString(),
     }
     setSelectedPlace(place)
+    setWalkPosition(null)
     showArrival(place, leg)
     mapSearch.clearSearch()
     setDestinationHistory((current) => current.some((item) => item.id === place.id) ? current : [...current, place])
@@ -477,7 +477,7 @@ function App() {
           pendingDestination={pendingDestination}
           onChoosePlace={choosePlace}
           onCompleteTransition={completeTransition}
-          onClearRoute={() => { setSelectedPlace(null); setRoute(null) }}
+          onClearRoute={() => { setSelectedPlace(null); setWalkPosition(null); setRoute(null) }}
           routeState={routeState}
           routeMessage={routeMessage}
           destinationHistory={destinationHistory}
@@ -494,8 +494,8 @@ function App() {
           onFocusComposer={() => composerInputRef.current?.focus()}
           walk={walk}
           walkAvailable={walkAvailable}
-          onWalkedPath={setWalkedPath}
           onWalkPosition={onWalkPosition}
+          walkPosition={walkPosition}
           onMapWidthChange={(mapPanelWidth) => setSettings((current) => ({ ...current, mapPanelWidth }))}
           localArchive={localPmtiles.archive}
         />

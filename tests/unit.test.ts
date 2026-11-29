@@ -8,7 +8,7 @@ import { weatherLabel } from '../src/providers/weather'
 import { createOverpassQuery, parseOverpassResponse } from '../src/providers/overpass'
 import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
-import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, positionPoint, snapToStreet, streetNameAt, tileBounds, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
+import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, trailPointAt, snapToStreet, streetNameAt, tileBounds, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
 import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
@@ -1314,4 +1314,45 @@ test('junctionsAhead skips junctions beyond maxMetres', () => {
   // Junction is about 36 m away (half of 0.001° of longitude ≈ 73 m).
   assert.deepEqual(junctionsAhead(graph, start, 30), [])
   assert.equal(junctionsAhead(graph, start, 200).length, 1)
+})
+
+test('street lines take their names from transportation_name lines running along them', () => {
+  // OpenMapTiles puts names only in transportation_name, whose lines are merged per street and drawn slightly apart.
+  const streets: { coordinates: LngLat[]; kind: string }[] = [
+    { coordinates: [P(-1, 0), P(0, 0)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(0, 1)], kind: 'path' },
+    { coordinates: [P(3, 3), P(4, 3)], kind: 'service' },
+  ]
+  // One named line along both east-west pieces, 1 m north of them; one along the path; nothing near the service road.
+  const offset = 1 / 111_000
+  const names = [
+    { coordinates: [[P(-1, 0)[0], P(-1, 0)[1] + offset], [P(1, 0)[0], P(1, 0)[1] + offset]] as LngLat[], name: '神田川沿い' },
+    { coordinates: [P(0, 0.2), P(0, 1)], name: 'Path of Trees' },
+  ]
+  const named = nameStreetLines(streets, names)
+  assert.deepEqual(named.map((line) => line.name), ['神田川沿い', '神田川沿い', 'Path of Trees', undefined])
+  // The graph keeps the names on its edges.
+  const graph = buildStreetGraph(named)
+  assert.deepEqual(graph.edges.map((edge) => edge.name ?? '-').sort(), ['-', 'Path of Trees', '神田川沿い', '神田川沿い'].sort())
+  // Lines that already have a name keep it; no name lines means nothing changes.
+  assert.equal(nameStreetLines([{ ...streets[0], name: 'Kept' }], names)[0].name, 'Kept')
+  assert.equal(nameStreetLines(streets, []), streets)
+})
+
+test('the companion trails the traveller by a fixed lag along the recorded trail', () => {
+  const trail = [
+    { time: 1000, coordinates: P(0, 0) },
+    { time: 1100, coordinates: P(1, 0) },
+    { time: 1300, coordinates: P(1, 2) },
+  ]
+  assert.equal(trailPointAt([], 1000), null)
+  // Before the trail starts and after it ends, the end points.
+  assert.deepEqual(trailPointAt(trail, 500), P(0, 0))
+  assert.deepEqual(trailPointAt(trail, 2000), P(1, 2))
+  // Between points, interpolated by time: 150 ms behind a traveller at 1350 ms is halfway along the second segment.
+  const lagged = trailPointAt(trail, 1350 - 150)!
+  assert.ok(Math.abs(lagged[0] - P(1, 1)[0]) < 1e-12 && Math.abs(lagged[1] - P(1, 1)[1]) < 1e-12)
+  const early = trailPointAt(trail, 1050)!
+  assert.ok(Math.abs(early[0] - P(0.5, 0)[0]) < 1e-12)
 })
