@@ -20,7 +20,7 @@ import { closeCompanionCard, createCompanionMarkerElement, updateCompanionMarker
 import { startMapWalk } from './mapWalk'
 import type { WalkNotice } from '../hooks/useWalkMode'
 import { metresBetween, type JunctionAhead, type LngLat } from '../providers/streetGraph'
-import type { Hint as MapHint } from '../providers/hints'
+import type { Hint, Hint as MapHint } from '../providers/hints'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl)
@@ -89,6 +89,11 @@ type MapCanvasProps = {
   onHintLookAround?: (place: Place) => void
   onHintAsk?: (place: Place) => void
   onHintSave?: (place: Place) => void
+  /** Walk narration callbacks (TODO-gameplay.md 4.2 "Narration while walking"). */
+  onNarrationHints?: (hints: Hint[]) => void
+  onNarrationPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string }) => void
+  /** Walking speed multiplier from the user's setting (stroll=0.5, normal=1, brisk=2). */
+  walkSpeed?: number
   /** The path walked so far while walking (TODO-gameplay.md 4.2 "Visits and journey legs"). */
   onWalkedPath?: (path: Coordinates[]) => void
 }
@@ -513,7 +518,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase,             walking = false, onWalkStop, onWalkNotice, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase,             walking = false, onWalkStop, onWalkNotice, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath, onNarrationHints, onNarrationPosition, walkSpeed }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -526,7 +531,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const hintMarkersRef = useRef<Marker[]>([])
   const hintCardMarkerRef = useRef<Marker | null>(null)
   const walkControlRef = useRef<{ turnTowards: (bearing: number) => void } | null>(null)
-  const travellerPosRef = useRef<{ coordinates: LngLat; bearing: number } | null>(null)
+  const travellerPosRef = useRef<{ coordinates: LngLat; bearing: number; streetName: string } | null>(null)
   const activeArchiveKeyRef = useRef<string | null>(null)
   const onPlaceSelectedRef = useRef(onPlaceSelected)
   const onPlacesLoadedRef = useRef(onPlacesLoaded)
@@ -577,10 +582,14 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const onWalkNoticeRef = useRef(onWalkNotice)
   const onWalkPositionRef = useRef(onWalkPosition)
   const onWalkedPathRef = useRef(onWalkedPath)
+  const onNarrationPositionRef = useRef(onNarrationPosition)
+  const onNarrationHintsRef = useRef(onNarrationHints)
   onWalkStopRef.current = onWalkStop
   onWalkNoticeRef.current = onWalkNotice
   onWalkPositionRef.current = onWalkPosition
   onWalkedPathRef.current = onWalkedPath
+  onNarrationPositionRef.current = onNarrationPosition
+  onNarrationHintsRef.current = onNarrationHints
   const routeStyleRef = useRef(routeStyle)
   const routeColorRef = useRef(routeColor)
   const companionColorRef = useRef(companionColor)
@@ -954,9 +963,13 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       places: () => loadedPlacesRef.current,
       savedPlaces: () => savedPlaces ?? [],
       visitedPlaceIds: () => visitedIdsRef.current,
-      onHints: setHints,
+      onHints: (hints) => {
+        setHints(hints)
+        onNarrationHintsRef.current?.(hints)
+      },
       onPosition: (pos) => {
         travellerPosRef.current = pos
+        onNarrationPositionRef.current?.(pos)
       },
       hintCardOpen: () => hintCardOpen,
       onHintAction: (hint) => {
@@ -969,6 +982,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         }
       },
       onHintFocused: setFocusedHint,
+      speedMultiplier: () => walkSpeed ?? 1,
     })
     walkControlRef.current = control
     return control.stop

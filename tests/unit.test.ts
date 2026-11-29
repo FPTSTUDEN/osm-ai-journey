@@ -10,6 +10,8 @@ import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
 import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, trailPointAt, snapToStreet, streetNameAt, tileBounds, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
 import { HINT_LIMIT, HINT_METRES, SAVED_HINT_METRES, selectHints, type Hint } from '../src/providers/hints'
+import { walkNarrationEvents, narrationTemplate, NARRATION_MIN_INTERVAL_MS, canNarrate, type WalkNarrationEvent } from '../src/providers/walkNarration'
+import { walkSpeedMultiplier } from '../src/components/mapWalk'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
 import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
@@ -1518,4 +1520,174 @@ test('selectHints returns the bearing and angle to each hint', () => {
   assert.equal(hints[0].bearing, 0)
   assert.equal(hints[0].angle, 0)
   assert.equal(typeof hints[0].distance, 'number')
+})
+
+test('walkNarrationEvents detects first hint appearance', () => {
+  const place = { id: 'cafe', name: 'Café Marlette', category: 'café', openingHours: '22:00', coordinates: [2.35, 48.85], source: 'map' }
+  const hint: Hint = { place, distance: 15, bearing: 10, angle: -30, saved: false, visited: false }
+  const events = walkNarrationEvents({
+    hints: [hint],
+    shownHintIds: new Set(),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 1)
+  assert.equal(events[0].type, 'hint-first-seen')
+  assert.equal((events[0] as Extract<WalkNarrationEvent, { type: 'hint-first-seen' }>).place.id, 'cafe')
+})
+
+test('walkNarrationEvents does not repeat already-shown hints', () => {
+  const place = { id: 'cafe', name: 'Café Marlette', category: 'café', coordinates: [2.35, 48.85], source: 'map' }
+  const hint: Hint = { place, distance: 15, bearing: 10, angle: -30, saved: false, visited: false }
+  const events = walkNarrationEvents({
+    hints: [hint],
+    shownHintIds: new Set(['cafe']),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 0)
+})
+
+test('walkNarrationEvents detects landmarks', () => {
+  const place = { id: 'landmark', name: 'Hôtel de Ville', wikipediaTitle: 'Hôtel de Ville, Paris', coordinates: [2.35, 48.85], source: 'map' }
+  const events = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [place],
+    shownLandmarkIds: new Set(),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 1)
+  assert.equal(events[0].type, 'landmark')
+})
+
+test('walkNarrationEvents does not repeat already-shown landmarks', () => {
+  const place = { id: 'landmark', name: 'Hôtel de Ville', wikipediaTitle: 'Hôtel de Ville, Paris', coordinates: [2.35, 48.85], source: 'map' }
+  const events = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [place],
+    shownLandmarkIds: new Set(['landmark']),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 0)
+})
+
+test('walkNarrationEvents detects weather changes', () => {
+  const events = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: 'Rain',
+    previousWeather: 'Clear sky',
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 1)
+  assert.equal(events[0].type, 'weather')
+  assert.equal((events[0] as Extract<WalkNarrationEvent, { type: 'weather' }>).weather, 'Rain')
+})
+
+test('walkNarrationEvents does not report unchanged weather', () => {
+  const events = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: 'Rain',
+    previousWeather: 'Rain',
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 0)
+})
+
+test('walkNarrationEvents detects step in and step out', () => {
+  const place = { id: 'cafe', name: 'Café Marlette', category: 'café', coordinates: [2.35, 48.85], source: 'map' }
+  const events = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: null,
+    previousWeather: null,
+    stepIn: place,
+    stepOut: null,
+  })
+  assert.equal(events.length, 1)
+  assert.equal(events[0].type, 'step-in')
+
+  const events2 = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: place,
+  })
+  assert.equal(events2.length, 1)
+  assert.equal(events2[0].type, 'step-out')
+})
+
+test('narrationTemplate builds lines for each event type', () => {
+  const place = { id: 'cafe', name: 'Café Marlette', category: 'café', openingHours: '22:00', coordinates: [2.35, 48.85], source: 'map' }
+
+  const hintLine = narrationTemplate({ type: 'hint-first-seen', place, distance: 15, angle: -30 })
+  assert.ok(hintLine.includes('on your left'))
+  assert.ok(hintLine.includes('Café Marlette'))
+  assert.ok(hintLine.includes('café'))
+  assert.ok(hintLine.includes('open until 22:00'))
+
+  const aheadLine = narrationTemplate({ type: 'hint-first-seen', place, distance: 15, angle: 0 })
+  assert.ok(aheadLine.includes('ahead'))
+
+  const rightLine = narrationTemplate({ type: 'hint-first-seen', place, distance: 15, angle: 30 })
+  assert.ok(rightLine.includes('on your right'))
+
+  const landmarkLine = narrationTemplate({ type: 'landmark', place: { ...place, name: 'Hôtel de Ville' }, distance: 0 })
+  assert.ok(landmarkLine.includes('Ahead: Hôtel de Ville'))
+
+  const weatherLine = narrationTemplate({ type: 'weather', weather: 'Rain' })
+  assert.ok(weatherLine.includes('Rain'))
+
+  const stepInLine = narrationTemplate({ type: 'step-in', place })
+  assert.ok(stepInLine.includes('You step into Café Marlette'))
+
+  const stepOutLine = narrationTemplate({ type: 'step-out', place })
+  assert.ok(stepOutLine.includes('You step out of Café Marlette'))
+})
+
+test('canNarrate allows first line immediately', () => {
+  assert.ok(canNarrate(1000, null))
+})
+
+test('canNarrate blocks within 20 s', () => {
+  assert.ok(!canNarrate(1000 + NARRATION_MIN_INTERVAL_MS - 1, 1000))
+})
+
+test('canNarrate allows after 20 s', () => {
+  assert.ok(canNarrate(1000 + NARRATION_MIN_INTERVAL_MS, 1000))
+})
+
+test('walkSpeedMultiplier returns stroll, normal and brisk multipliers', () => {
+  assert.equal(walkSpeedMultiplier('stroll'), 0.5)
+  assert.equal(walkSpeedMultiplier('normal'), 1)
+  assert.equal(walkSpeedMultiplier('brisk'), 2)
 })

@@ -172,14 +172,14 @@ The user walks the traveller freely along real streets. Places along the way sho
 - [x] **Junctions.** When a junction is within 30 m ahead, show small chevrons on the map for each branch, labelled with street names when known. The branch picked with A or D is highlighted in lime. With nothing picked, the traveller continues on the straightest branch. At a dead end, the traveller stops with a soft bump (a 4px nudge, none with motion off). *Chevrons with street-name labels; the branch picked with A or D turns lime. Arrows turn with the map when the follow camera rotates it. Browser test in Paris (named streets).*
 - [ ] **Phones and touch.** Tap anywhere on a street and the traveller walks there along the shortest path on the street graph. Tap a hint to walk to it and open its card. On phones the Walk button in the map header turns into a 44px "Stop" button while walking, replacing Esc. There's no on-screen joystick. Tapping the map while walking cancels the current walk and starts a new one.
 - [ ] **Mouse on desktop.** Tap-to-walk works with a click too, so walk mode is usable without the keyboard.
-- [~] **Speed.** The traveller moves at a walking pace with time compressed, so a 10-minute walk takes about 30 s (20×). Shift doubles it. Add a "Walking speed" choice in Settings: Stroll (10×), Normal (20×) and Brisk (40×). The story clock shown in the scene advances by real walking time (5 km/h). *20× and Shift 2× are built; the Walking speed setting and the story clock aren't.*
+- [~] **Speed.** The traveller moves at a walking pace with time compressed, so a 10-minute walk takes about 30 s (20×). Shift doubles it. Add a "Walking speed" choice in Settings: Stroll (10×), Normal (20×) and Brisk (40×). The story clock shown in the scene advances by real walking time (5 km/h). *20× and Shift 2× are built. Walking speed setting is built (Stroll/Normal/Brisk in Settings). The story clock isn't.*
 
 ### Street graph
 
 - [x] **Build the graph from the map tiles already loaded.** Read the `transportation` source layer with `querySourceFeatures`, querying each source layer as the place collection does. Include the OpenMapTiles classes `path` (footways, pedestrian streets, steps), `track`, `minor` (residential and living streets), `service`, `tertiary`, `secondary` and `primary`. Exclude `motorway`, `trunk`, `rail`, `transit` and `ferry`.
 - [x] **Join segments.** Merge points that are within 0.5 m of each other into one junction, so streets connect across tile edges. Record each street's name and class for labels and narration. *Points join within 0.5 m, including across tile edges. Names come from the `transportation_name` layer (the `transportation` lines have none: checked on a real OpenFreeMap tile).*
 - [x] **Bridges and tunnels.** Respect the `brunnel` property: a bridge only connects to streets at its ends, not to the street passing underneath.
-- [~] **Update as the user walks.** Rebuild the nearby part of the graph when new tiles load. Run the build in an idle callback (or a web worker if it takes over 8 ms in tests) so movement stays smooth. *Rebuilt on each map `idle` and the traveller is found again on the new graph; not yet in an idle callback, and the build time isn't measured.*
+- [~] **Update as the user walks.** Rebuild the nearby part of the graph when new tiles load. Run the build in an idle callback (or a web worker if it takes over 8 ms in tests) so movement stays smooth. *Rebuilt on each map `idle` via `requestIdleCallback` (with `setTimeout` fallback). Build time measured and exposed via `data-walk-build-ms` on the map container. Web worker fallback not yet implemented.*
 - [ ] **Offline.** In a cached zone, the graph builds from cached tiles. Outside it with no network, walking stops at the zone edge with "End of your offline map."
 - [ ] **Routing for tap-to-walk.** Run a shortest-path search on the local graph. Don't call the external router, so tapping is instant and works offline.
 
@@ -205,19 +205,19 @@ The user walks the traveller freely along real streets. Places along the way sho
 
 ### Narration while walking
 
-- [ ] **Events.** Narration is triggered only by events, never by each step:
+- [~] **Events.** Narration is triggered only by events, never by each step:
   - the first time a hint appears for a place in this journey;
   - entering a new neighbourhood (the nearest neighbourhood label in the tiles changes);
   - reaching a landmark (a place with a Wikipedia article within 60 m);
   - weather changes (from `weather.ts`);
-  - stepping in or out.
-- [ ] **Template lines first.** Each event gets an immediate line built from data, for example:
+  - stepping in or out. *Hint first seen, landmark, weather and step in/out are built (`walkNarrationEvents`, `useWalkNarration`). Neighbourhood changes from tile labels are not yet built.*
+- [x] **Template lines first.** Each event gets an immediate line built from data, for example:
   - "On your left: Café Marlette · café · open until 22:00"
   - "You're now in Le Marais."
   - "Ahead: Hôtel de Ville. {first sentence of the Wikipedia summary}"
-- [ ] **The model rewrites, if available.** With AI narration, the template line is sent to the model to be retold in the companion's voice. The rewrite replaces the template in place when it arrives (cross-fade, instant with motion off). If it fails, is slow (over 8 s) or the user has walked on to another event, the template stays.
-- [ ] **Pacing.** At most one narration line every 20 s of walking. Newer events replace waiting ones, so the narration never falls behind. A narration line never moves focus.
-- [ ] **Screen readers.** Announce street name changes, new hints and narration through a polite live region, at most once every 5 s.
+- [x] **The model rewrites, if available.** With AI narration, the template line is sent to the model to be retold in the companion's voice. The rewrite replaces the template in place when it arrives (cross-fade, instant with motion off). If it fails, is slow (over 8 s) or the user has walked on to another event, the template stays. *`narration` action type added to `JourneyActionType`; `useWalkNarration` sends templates to the model via `chat.performAction` and replaces the line when the reply arrives; 8 s timeout keeps the template if the rewrite is slow or the user walks on.*
+- [x] **Pacing.** At most one narration line every 20 s of walking. Newer events replace waiting ones, so the narration never falls behind. A narration line never moves focus.
+- [x] **Screen readers.** Announce street name changes, new hints and narration through a polite live region, at most once every 5 s.
 
 ## 4.3 Docs, tests and review
 

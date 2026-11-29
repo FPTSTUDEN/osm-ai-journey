@@ -14,6 +14,8 @@ import { ZoneControls } from './ZoneControls'
 import type { JourneyLeg, MapViewport, PersonaProfile, Place, PlacePhoto, UserSettings, WalkingRoute, Coordinates } from '../types/domain'
 import type { NarrativeEvent, JourneyPosition } from '../types/domain'
 import type { LocalPmtilesArchive } from '../providers/localPmtiles'
+import type { Hint } from '../providers/hints'
+import type { LngLat } from '../providers/streetGraph'
 import { Icon } from './Icon'
 import { MapResizeHandle } from './MapResizeHandle'
 import { PlaceHighlightPanel } from './PlaceHighlightPanel'
@@ -88,6 +90,8 @@ type Props = {
   walk: WalkModeState
   /** Walk mode needs a place to start from and a keyboard (tap-to-walk isn't built yet). */
   walkAvailable: boolean
+  /** Walking speed multiplier from the user's setting (stroll=0.5, normal=1, brisk=2). */
+  walkSpeed: number
   /** Reports the walker's final position when walking stops, so the journey can restore it on reload. */
   onWalkPosition?: (position: JourneyPosition) => void
   /** The walker's saved position on the street graph, used to start walk mode from where they left off. */
@@ -99,6 +103,9 @@ type Props = {
   onHintLookAround?: (place: Place) => void
   onHintAsk?: (place: Place) => void
   onHintSave?: (place: Place) => void
+  /** Walk narration callbacks fed by mapWalk while walking (TODO-gameplay.md 4.2 "Narration while walking"). */
+  onNarrationHints?: (hints: Hint[]) => void
+  onNarrationPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string }) => void
 }
 
 function photoToPlace(photo: PlacePhoto, fallback: Place): Place {
@@ -148,6 +155,7 @@ export function StoryPanels({
   onFocusComposer,
   walk,
   walkAvailable,
+  walkSpeed,
   onWalkPosition,
   walkPosition,
   onWalkedPath,
@@ -155,6 +163,8 @@ export function StoryPanels({
   onHintLookAround,
   onHintAsk,
   onHintSave,
+  onNarrationHints,
+  onNarrationPosition,
 }: Props) {
   const { storyMode, storyPanels, fieldNotesOpen, setFieldNotesOpen, mapExpanded, setMapExpanded, toggleStoryPanel, closeStoryPanel, toggleMode, dockButtons } = panels
   const mapOpen = storyPanels.includes('map')
@@ -315,7 +325,7 @@ export function StoryPanels({
             {search.query && search.onlineQuery === search.query.trim() && search.onlineState === 'ready' && search.onlineResults.length === 0 && <div className="online-search">No online places matched. <button onClick={() => void search.searchOnline()}>Try another search</button></div>}
             {search.query && search.mapStatus === 'unavailable' && <div className="search-state">Loaded map data is unavailable. <button onClick={() => void search.searchOnline()}>Search online</button></div>}
             {journeyReady
-              ? <Suspense fallback={<div className="map-loading">Loading map…</div>}><MapCanvas motionEnabled={motionEnabled} selectedPlace={mapPlace} initialViewport={mapViewport} onViewportChange={setMapViewport} route={route} localArchive={localArchive} legs={legs} flyToLegsSignal={flyToLegsSignal} offlineZone={offlineZone.zone} zoneEditing={offlineZone.editing} onZoneBoundsChange={(bounds) => { if (offlineZone.zone) void offlineZone.replaceZone({ ...offlineZone.zone, bounds }) }} onPlaceSelected={onChoosePlace} onPlacesLoaded={search.setPlaces} onMapStatusChange={search.setMapStatus} savedPlaces={savedPlaces} highlights={highlight.filter ? highlight.allMatches : undefined} searchResults={mapSearchResults} visitedPhotoUrls={visitedPhotoUrls} highlightFocusId={highlight.focusId} onHighlightHover={highlight.setFocusId} onBoundsChange={highlight.setBounds} look={mapLook.look} travellerMarker={mapStyle.style.travellerMarker} companionMarker={mapStyle.style.companionMarker} routeStyle={mapStyle.style.routeStyle} routeColor={mapStyle.style.routeColor} visitedMarkers={mapStyle.style.visitedMarkers} placeIcons={mapStyle.style.placeIcons} labelLanguage={mapStyle.style.labelLanguage} labelDensity={mapStyle.style.labelDensity} fogOfWar={mapStyle.style.fogOfWar} walkedRoads={mapStyle.style.walkedRoads} roadEmphasis={mapStyle.style.roadEmphasis} companionPersonaId={activePersona.id} companionName={companionName} companionColor={companionColor} companionSpriteUrl={companionSpriteUrl} onCompanionTalk={onFocusComposer} onHideCompanion={() => mapStyle.setCompanionMarker('hidden')} highlightSuggestedBy={highlight.suggestedBy} highlightColor={highlight.suggestedColor ?? '#d5ef9a'} dayPhase={mapLook.phase} walking={walk.walking} onWalkStop={walk.stop} onWalkNotice={walk.setNotice} onWalkPosition={onWalkPosition} walkPosition={selectedPhoto ? null : walkPosition} onWalkedPath={onWalkedPath} onHintStepIn={onHintStepIn} onHintLookAround={onHintLookAround} onHintAsk={onHintAsk} onHintSave={onHintSave} /></Suspense>
+              ? <Suspense fallback={<div className="map-loading">Loading map…</div>}><MapCanvas motionEnabled={motionEnabled} selectedPlace={mapPlace} initialViewport={mapViewport} onViewportChange={setMapViewport} route={route} localArchive={localArchive} legs={legs} flyToLegsSignal={flyToLegsSignal} offlineZone={offlineZone.zone} zoneEditing={offlineZone.editing} onZoneBoundsChange={(bounds) => { if (offlineZone.zone) void offlineZone.replaceZone({ ...offlineZone.zone, bounds }) }} onPlaceSelected={onChoosePlace} onPlacesLoaded={search.setPlaces} onMapStatusChange={search.setMapStatus} savedPlaces={savedPlaces} highlights={highlight.filter ? highlight.allMatches : undefined} searchResults={mapSearchResults} visitedPhotoUrls={visitedPhotoUrls} highlightFocusId={highlight.focusId} onHighlightHover={highlight.setFocusId} onBoundsChange={highlight.setBounds} look={mapLook.look} travellerMarker={mapStyle.style.travellerMarker} companionMarker={mapStyle.style.companionMarker} routeStyle={mapStyle.style.routeStyle} routeColor={mapStyle.style.routeColor} visitedMarkers={mapStyle.style.visitedMarkers} placeIcons={mapStyle.style.placeIcons} labelLanguage={mapStyle.style.labelLanguage} labelDensity={mapStyle.style.labelDensity} fogOfWar={mapStyle.style.fogOfWar} walkedRoads={mapStyle.style.walkedRoads} roadEmphasis={mapStyle.style.roadEmphasis} companionPersonaId={activePersona.id} companionName={companionName} companionColor={companionColor} companionSpriteUrl={companionSpriteUrl} onCompanionTalk={onFocusComposer} onHideCompanion={() => mapStyle.setCompanionMarker('hidden')} highlightSuggestedBy={highlight.suggestedBy} highlightColor={highlight.suggestedColor ?? '#d5ef9a'} dayPhase={mapLook.phase} walking={walk.walking} onWalkStop={walk.stop} onWalkNotice={walk.setNotice} onWalkPosition={onWalkPosition} walkPosition={selectedPhoto ? null : walkPosition} onWalkedPath={onWalkedPath} onHintStepIn={onHintStepIn} onHintLookAround={onHintLookAround} onHintAsk={onHintAsk} onHintSave={onHintSave} onNarrationHints={onNarrationHints} onNarrationPosition={onNarrationPosition} walkSpeed={walkSpeed} /></Suspense>
               : <div className="map-loading">Restoring journey…</div>}
             {journeyReady && <WalkStatus notice={walk.notice} />}
             {journeyReady && search.mapStatus === 'ready' && !search.query && <PlaceHighlightPanel highlight={highlight} savedIds={savedIds} onToggleSaved={onToggleSavedPlace} originName={selectedPlace?.name ?? null} liveDataEnabled={settings.liveDataEnabled} onChoosePlace={onChoosePlace} />}

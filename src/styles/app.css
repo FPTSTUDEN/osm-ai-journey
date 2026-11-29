@@ -1276,6 +1276,32 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
   :root[data-motion-preference='auto'] .walk-status-pill { animation: none; }
 }
 
+/* Walk mode narration line (TODO-gameplay.md 4.2 "Narration while walking"). */
+.walk-narration {
+  position: absolute;
+  z-index: 4;
+  top: 92px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #12201ceb;
+  color: #cdd8ce;
+  font-size: 13px;
+  font-style: italic;
+  line-height: 1.4;
+  border: 1px solid #496b5a;
+  box-shadow: 0 10px 26px #07110d99;
+  backdrop-filter: blur(14px);
+  pointer-events: none;
+  animation: walk-narration-in 160ms ease-out;
+}
+@keyframes walk-narration-in { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion-preference='auto'] .walk-narration { animation: none; }
+}
+
 /* Walk mode junction chevrons (TODO-gameplay.md 4.2 "Junctions"). */
 .junction-chevron { display: flex; flex-direction: column; align-items: center; }
 .junction-chevron-label { position: absolute; top: 34px; left: 50%; transform: translateX(-50%); font-size: 10px; color: #cdd8ce; white-space: nowrap; pointer-events: none; background: rgba(18,32,29,0.85); padding: 1px 4px; border-radius: 3px; border: 1px solid #496b5a; }

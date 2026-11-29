@@ -10,6 +10,11 @@ export const WALK_ZOOM = 17
 export const WALK_MIN_ZOOM = 15
 const SNAP_METRES = 150
 
+/** Walking speed multiplier from the user's setting: stroll = 0.5 (10×), normal = 1 (20×), brisk = 2 (40×). */
+export function walkSpeedMultiplier(speed: 'stroll' | 'normal' | 'brisk'): number {
+  return speed === 'stroll' ? 0.5 : speed === 'brisk' ? 2 : 1
+}
+
 export const NO_STREETS_MESSAGE = 'No walkable streets here yet. Zoom in or wait for the map to load.'
 export const ZOOM_IN_MESSAGE = 'Zoom in to keep walking.'
 
@@ -33,6 +38,8 @@ type Options = {
   onJunctions: (junctions: JunctionAhead[]) => void
   /** When true the companion trails ~150 ms behind the traveller; otherwise it stays alongside. */
   companionFollows: boolean
+  /** Walking speed multiplier from the user's setting (stroll=0.5, normal=1, brisk=2). Defaults to 1. */
+  speedMultiplier?: () => number
   /** Loaded places, used to compute hints for places ahead or to either side. */
   places: () => Place[]
   /** Saved "Want to go" places, shown from farther away and with a gold outline. */
@@ -45,8 +52,8 @@ type Options = {
   onWalkStopped?: (position: { coordinates: LngLat; bearing: number; streetName: string } | null) => void
   /** Called whenever the hints ahead or to either side change. */
   onHints?: (hints: Hint[]) => void
-  /** Called each frame with the traveller's current position and bearing while walking. */
-  onPosition?: (position: { coordinates: LngLat; bearing: number }) => void
+  /** Called each frame with the traveller's current position, bearing and street name while walking. */
+  onPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string }) => void
   /** True while a hint card is open; Escape closes the card instead of stopping walking. */
   hintCardOpen: () => boolean
   /** Called when the user presses E on the focused hint (hint is null to close the card). */
@@ -147,6 +154,9 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
   const trail: TrailPoint[] = []
   // The path walked so far, drawn on the map while walking (not saved yet).
   const path: LngLat[] = []
+  // How long the last graph rebuild took, in milliseconds. Used to decide whether to defer
+  // the rebuild off the main thread (TODO-gameplay.md 4.2 "Update as the user walks").
+  let graphBuildMs = 0
 
   const place = () => {
     if (!graph || !position) return
@@ -179,7 +189,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
       options.onHints?.(hints)
       options.onHintFocused?.(focusedHintIndex >= 0 ? hints[focusedHintIndex] : null)
     }
-    options.onPosition?.({ coordinates: at.coordinates, bearing })
+    options.onPosition?.({ coordinates: at.coordinates, bearing, streetName: streetNameAt(graph, position) ?? '' })
   }
 
   // Where the companion should be right now: where the traveller was ~150 ms ago ("walking beside"), or right
@@ -261,7 +271,8 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
       options.onNotice(null)
     }
     if (forward) {
-      const step = walkAlong(graph, position, WALK_METRES_PER_SECOND * (fast ? 2 : 1) * seconds, pendingTurn)
+      const speedMultiplier = options.speedMultiplier ? options.speedMultiplier() : 1
+      const step = walkAlong(graph, position, WALK_METRES_PER_SECOND * speedMultiplier * (fast ? 2 : 1) * seconds, pendingTurn)
       if (step.turned) pendingTurn = null
       position = step.position
       place()
@@ -380,12 +391,26 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
   const rebuild = () => {
     if (stopped || !graph || !position) return
     const here = positionPoint(graph, position)
+    const start = performance.now()
     const next = buildStreetGraph(loadedStreetLines(map))
+    graphBuildMs = performance.now() - start
     const again = snapToStreet(next, here.coordinates, 5, here.bearing)
     if (!again) return
     graph = next
     position = again
     showGraphSize()
+  }
+
+  // Schedule the graph rebuild off the main thread using requestIdleCallback when available,
+  // falling back to a timeout. This keeps movement smooth while new tiles load.
+  const scheduleRebuild = () => {
+    if (stopped) return
+    const idleCallback = (window as typeof window & { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback
+    if (idleCallback) {
+      idleCallback(rebuild)
+    } else {
+      window.setTimeout(rebuild, 0)
+    }
   }
 
   let easeAttempts = 0
@@ -403,10 +428,11 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
     map.triggerRepaint()
   }
 
-  // For tests: how many streets the graph has and how many have names.
+  // For tests: how many streets the graph has and how many have names, plus the last rebuild time in ms.
   const showGraphSize = () => {
     if (!graph) return
     map.getContainer().dataset.walkStreets = `${graph.edges.length}:${graph.edges.filter((edge) => edge.name).length}`
+    map.getContainer().dataset.walkBuildMs = String(Math.round(graphBuildMs))
   }
 
   const begin = () => {
@@ -433,7 +459,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
     window.addEventListener('keyup', onKeyUp, true)
     window.addEventListener('blur', onBlur)
     document.addEventListener('focusin', onFocusIn)
-    map.on('idle', rebuild)
+    map.on('idle', scheduleRebuild)
     listening = true
   }
 
@@ -462,7 +488,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
       window.removeEventListener('keyup', onKeyUp, true)
       window.removeEventListener('blur', onBlur)
       document.removeEventListener('focusin', onFocusIn)
-      map.off('idle', rebuild)
+      map.off('idle', scheduleRebuild)
       // Hand back where the traveller stopped so the journey can save it (the walked path isn't saved yet).
       const final = position && graph ? positionPoint(graph, position) : null
       const finalStreet = position && graph ? streetNameAt(graph, position) : undefined

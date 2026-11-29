@@ -58,7 +58,7 @@ export type StoryPresentationMode = 'novel' | 'visual-novel' | 'chat'
 export type MotionPreference = 'on' | 'auto' | 'off'
 export type NarrationMode = 'ai' | 'simple'
 /** `set-scene` records a scene the user picked (a card, a chip on the photo or a search result). It asks for no reply. */
-export type JourneyActionType = 'step-in' | 'step-out' | 'look-around' | 'sit-down' | 'stand-up' | 'walk' | 'set-scene'
+export type JourneyActionType = 'step-in' | 'step-out' | 'look-around' | 'sit-down' | 'stand-up' | 'walk' | 'set-scene' | 'narration'
 
 export type SceneSetting = string
 export type SceneTime = 'dawn' | 'sunrise' | 'day' | 'sunset' | 'dusk' | 'night'
@@ -95,6 +95,8 @@ export type PersonaProfile = {
 export type UserSettings = {
   storyPresentationMode?: StoryPresentationMode
   narrationMode?: NarrationMode
+  /** Walking speed multiplier: "stroll" (10×), "normal" (20×, the default) or "brisk" (40×). */
+  walkingSpeed?: 'stroll' | 'normal' | 'brisk'
   motionPreference?: MotionPreference
   /** Map column width in px set with the divider; undefined uses the layout default. */
   mapPanelWidth?: number

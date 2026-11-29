@@ -20,10 +20,13 @@ import { usePlaceHighlight } from './hooks/usePlaceHighlight'
 import { useMapLook } from './hooks/useMapLook'
 import { useMapStyle } from './hooks/useMapStyle'
 import { useWalkMode } from './hooks/useWalkMode'
+import { useWalkNarration } from './hooks/useWalkNarration'
+import { walkSpeedMultiplier } from './components/mapWalk'
 import { placeFilterById } from './providers/placeFilters'
 import { availableDoActions, currentPlaceActivity, recordJourneyAction } from './providers/journeyActions'
 import { filterUsablePhotos } from './providers/photos'
 import { sceneEntryText, seasonFor, weatherFromCode, type SceneContext } from './providers/sceneTags'
+import { weatherLabel } from './providers/weather'
 import { usePlacePhase } from './hooks/useMapLook'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from './providers/config'
 import { PERSONA_SPRITES } from './providers/bundledPersonaSprites'
@@ -162,6 +165,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
       createdAt: new Date().toISOString(),
     }
     appendLeg(leg)
+    narration.onStepIn(place)
     setSelectedPlace(place)
     setWalkPosition(null)
     walk.stop()
@@ -200,6 +204,9 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
   const [scenePanelOpen, setScenePanelOpen] = useState(false)
   const importInputRef = useRef<HTMLInputElement>(null)
   const arrivalTimer = useRef<number | undefined>(undefined)
+  // Pending narration rewrite callback: when the model replies to a narration action, the rewrite replaces
+  // the template line in place (TODO-gameplay.md 4.2 "The model rewrites").
+  const narrationRewritePending = useRef<{ templateText: string; onRewrite: (rewritten: string) => void } | null>(null)
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -212,6 +219,18 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
     if (narrationMode === 'simple' && chat.llmState === 'loading') chat.cancel()
   }, [chat, narrationMode])
 
+  // When the model replies to a narration action, the rewrite replaces the template line in place.
+  useEffect(() => {
+    const pending = narrationRewritePending.current
+    if (!pending || messages.length < 2) return
+    const last = messages[messages.length - 1]
+    const previous = messages[messages.length - 2]
+    if (last.role === 'assistant' && previous.role === 'action' && previous.actionType === 'narration' && previous.text === pending.templateText) {
+      narrationRewritePending.current = null
+      pending.onRewrite(last.text)
+    }
+  }, [messages, narrationMode])
+
   useEffect(() => {
     document.documentElement.dataset.motionPreference = motionPreference
   }, [motionPreference])
@@ -223,6 +242,19 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
     onChoosePlace: choosePlace,
     onQueryChanged: () => setPendingDestination(null),
   })
+  // Walk narration: lines triggered by events (hint first seen, landmark, weather, step in/out),
+  // paced at most once every 20 s and announced through a polite live region (TODO-gameplay.md 4.2).
+  const narration = useWalkNarration({
+    places: mapSearch.places,
+    weather: weather ? weatherLabel(weather.data.weatherCode) : null,
+    narrationMode,
+    narrationRewrite: (text, onRewrite) => {
+      narrationRewritePending.current = { templateText: text, onRewrite }
+      chat.performAction({ type: 'narration', text, placeId: selectedPlace?.id, requestsReply: true })
+    },
+  })
+  // Walking speed multiplier from the user's setting (TODO-gameplay.md 4.2 "Speed").
+  const walkSpeed = walkSpeedMultiplier(settings.walkingSpeed ?? 'normal')
   const placeHighlight = usePlaceHighlight({ loadedPlaces: mapSearch.places, origin: selectedPlace?.coordinates ?? mapViewport?.center ?? null, settings })
   function showSuggestedPlaces(filterId: string, suggestedBy: string, suggestedColor: string) {
     const filter = placeFilterById(filterId)
@@ -354,6 +386,8 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
       return
     }
     scene.notifyActivity()
+    if (action.type === 'step-in' && selectedPlace) narration.onStepIn(selectedPlace)
+    if (action.type === 'step-out' && selectedPlace) narration.onStepOut(selectedPlace)
     void scene.applyAction(action.type)
     chat.performAction({ type: action.type, text: action.text, placeId, requestsReply: action.requestsReply })
   }
@@ -472,6 +506,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
 
   return (
     <>
+      <div id="walk-narration-live-region" aria-live="polite" className="sr-only" />
       <StartupScreen state={journeyLoadState} stage={journeyLoadStage} error={journeyLoadError} onRetry={retryJourneyLoad} onContinue={continueWithoutSavedJourney} />
       <main inert={journeyLoadState !== 'ready'} style={storyMode && settings.mapPanelWidth ? { '--map-width': `${settings.mapPanelWidth}px` } as CSSProperties : undefined} className={`app-shell presentation-${presentationMode} ${storyMode ? 'story-mode' : 'explore-mode'} ${storyOpening ? 'story-opening' : ''}       ${storyMode && storyPanels.length === 0 && !scenePanelOpen && (Boolean(selectedPlace) || messages.some((entry) => entry.role === 'user' || entry.role === 'action')) ? 'story-no-side-panels' : ''} ${storyMode && storyPanels.includes('map') ? 'story-map-open' : ''} ${storyMode && (storyPanels.includes('destination') || scenePanelOpen) ? 'story-destination-open' : ''} ${storyMode && storyPanels.includes('map') && (storyPanels.includes('destination') || scenePanelOpen) ? 'story-map-and-destination' : ''} ${storyMode && storyPanels.includes('destination') && storyPanels.includes('travelogue') ? 'story-panels-stacked' : ''}`}>
       <header className="topbar">
@@ -539,6 +574,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
           onFocusComposer={() => composerInputRef.current?.focus()}
           walk={walk}
           walkAvailable={walkAvailable}
+          walkSpeed={walkSpeed}
           onWalkPosition={onWalkPosition}
           walkPosition={walkPosition}
           onWalkedPath={onWalkedPath}
@@ -546,9 +582,12 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
           onHintLookAround={onHintLookAround}
           onHintAsk={onHintAsk}
           onHintSave={onHintSave}
+          onNarrationHints={narration.onHints}
+          onNarrationPosition={narration.onPosition}
           onMapWidthChange={(mapPanelWidth) => setSettings((current) => ({ ...current, mapPanelWidth }))}
           localArchive={localPmtiles.archive}
         />
+        {walk.walking && narration.line && <div className="walk-narration" role="status" aria-live="polite">{narration.line}</div>}
         <DialogueBox
           entries={messages}
           speakerFor={speakerFor}
