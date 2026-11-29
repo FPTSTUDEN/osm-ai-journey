@@ -4,6 +4,10 @@ This file is loaded only by `.github/workflows/opencode.yml` (copied from `main`
 
 The run has no one watching and stops after 20 minutes. Nobody can answer a question or approve a permission, and reads outside the repository are denied.
 
+- **Start with what's already wrong.** Before taking a new TODO item, look at this PR:
+  - Checks: `gh pr checks <number>`. For a failed run, `gh run view <run-id> --log-failed | tail -150`. A run waiting for approval ("action_required") hasn't run: say so in your reply; you can't approve it.
+  - Review notes: `gh pr view <number> --comments`, and `gh api repos/{owner}/{repo}/pulls/<number>/comments` for comments on lines. A comment headed **Review** lists problems as checkboxes: unchecked ones come before any new item.
+  - Fix failing checks and unchecked review points first (one per run if they're big), then reply with which you fixed and which are left. If nothing is wrong, take the next TODO item.
 - **Stay in the repository.** Use paths relative to the repository root (`tests/…`, `src/…`). If a read fails, check the path rather than retrying it.
 - **One item per run.** Take the single TODO item the comment names. If it names none ("do next todo items"), take the first `[ ]` or `[~]` item in the current plan section. `[~]` means partial, not done: read its note.
 - **Budget the time.** Aim to commit and push by about 12 minutes in. If the item is bigger than that, push the part that works (wired up, ticked `[~]` with a note) and list the rest in your reply.
