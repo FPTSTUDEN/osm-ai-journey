@@ -19,7 +19,8 @@ import { createTravellerMarkerElement } from './travellerMarker'
 import { closeCompanionCard, createCompanionMarkerElement, updateCompanionMarkerElement } from './companionMarker'
 import { startMapWalk } from './mapWalk'
 import type { WalkNotice } from '../hooks/useWalkMode'
-import type { JunctionAhead } from '../providers/streetGraph'
+import { metresBetween, type JunctionAhead, type LngLat } from '../providers/streetGraph'
+import type { Hint as MapHint } from '../providers/hints'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl)
@@ -83,6 +84,11 @@ type MapCanvasProps = {
   /** Where the traveller stopped walking (saved with the journey). The traveller marker stands here instead of at the
    * place, and walk mode starts from here. */
   walkPosition?: { coordinates: Coordinates; bearing: number; streetName: string } | null
+  /** Hint card actions (TODO-gameplay.md 4.2 "Hint card"). */
+  onHintStepIn?: (place: Place) => void
+  onHintLookAround?: (place: Place) => void
+  onHintAsk?: (place: Place) => void
+  onHintSave?: (place: Place) => void
 }
 
 /** Camera tilt on arrival when 3D buildings are on. */
@@ -356,6 +362,142 @@ function setChevronBearing(element: HTMLElement, mapBearing: number) {
   element.querySelector('.junction-chevron-arrows')?.setAttribute('transform', `rotate(${-mapBearing}, 16, 16)`)
 }
 
+/** HTML element for a hint bubble (TODO-gameplay.md 4.2 "How hints look"). A pill with the place's icon and name;
+ * the focused hint also shows the key prompt ("E to step in" or "Tap to step in" on touch). */
+function createHintBubbleElement(hint: MapHint, isFocused: boolean, isTouch: boolean): HTMLElement {
+  const element = document.createElement('div')
+  element.className = `hint-bubble ${isFocused ? 'hint-bubble--focused' : ''} ${hint.saved ? 'hint-bubble--saved' : ''}`
+  element.style.position = 'absolute'
+  element.style.pointerEvents = 'auto'
+  element.style.zIndex = '20'
+
+  const icon = document.createElement('span')
+  icon.className = 'hint-bubble-icon'
+  icon.textContent = '●'
+  element.appendChild(icon)
+
+  const name = document.createElement('span')
+  name.className = 'hint-bubble-name'
+  name.textContent = hint.place.name
+  element.appendChild(name)
+
+  if (isFocused) {
+    const prompt = document.createElement('span')
+    prompt.className = 'hint-bubble-prompt'
+    prompt.textContent = isTouch ? 'Tap to step in' : 'E to step in'
+    element.appendChild(prompt)
+  }
+
+  return element
+}
+
+/** Where the ray from centre through point hits the edge of a width×height rectangle. */
+function edgeIntersection(centre: { x: number; y: number }, point: { x: number; y: number }, width: number, height: number): { x: number; y: number } {
+  const dx = point.x - centre.x
+  const dy = point.y - centre.y
+  let t = Infinity
+  if (dx > 0) t = Math.min(t, (width - centre.x) / dx)
+  else if (dx < 0) t = Math.min(t, (0 - centre.x) / dx)
+  if (dy > 0) t = Math.min(t, (height - centre.y) / dy)
+  else if (dy < 0) t = Math.min(t, (0 - centre.y) / dy)
+  return { x: centre.x + t * dx, y: centre.y + t * dy }
+}
+
+/** HTML element for an edge arrow (TODO-gameplay.md 4.2 "Hints beyond the screen"). An arrow at the map edge
+ * pointing toward an off-screen saved place, with name and distance. Clicking turns the traveller toward it. */
+function createEdgeArrowElement(arrow: { place: Place; distance: number; bearing: number }): HTMLElement {
+  const element = document.createElement('div')
+  element.className = 'edge-arrow'
+  element.style.position = 'absolute'
+  element.style.pointerEvents = 'auto'
+  element.style.zIndex = '20'
+
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('width', '24')
+  svg.setAttribute('height', '24')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.style.transform = `rotate(${arrow.bearing}deg)`
+  svg.style.transformOrigin = '12px 12px'
+
+  const arrowPath = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  arrowPath.setAttribute('d', 'M 12 2 L 18 8 L 12 10 L 6 8 Z')
+  arrowPath.setAttribute('fill', '#e3c48a')
+  svg.appendChild(arrowPath)
+  element.appendChild(svg)
+
+  const label = document.createElement('div')
+  label.className = 'edge-arrow-label'
+  label.textContent = `${arrow.place.name} · ${Math.round(arrow.distance)} m`
+  element.appendChild(label)
+
+  return element
+}
+
+/** HTML element for a hint card (TODO-gameplay.md 4.2 "Hint card"). Shows place info and action buttons;
+ * floating next to the hint on desktop, docked to the map bottom on phones. */
+function createHintCardElement(hint: MapHint, isTouch: boolean, onStepIn: () => void, onLookAround: () => void, onAsk: () => void, onSave: () => void): HTMLElement {
+  const element = document.createElement('div')
+  element.className = 'hint-card'
+  element.style.position = 'absolute'
+  element.style.pointerEvents = 'auto'
+  element.style.zIndex = '30'
+  element.style.width = '240px'
+
+  const name = document.createElement('h3')
+  name.className = 'hint-card-name'
+  name.textContent = hint.place.name
+  element.appendChild(name)
+
+  const details = document.createElement('div')
+  details.className = 'hint-card-details'
+  const type = (hint.place.subcategory ?? hint.place.category ?? 'place').replace(/_/g, ' ')
+  const hours = hint.place.openingHours ? ` · ${hint.place.openingHours}` : ''
+  details.textContent = `${type}${hours}`
+  element.appendChild(details)
+
+  const buttons = document.createElement('div')
+  buttons.className = 'hint-card-buttons'
+
+  const stepIn = document.createElement('button')
+  stepIn.type = 'button'
+  stepIn.className = 'hint-card-button'
+  stepIn.textContent = 'Step in'
+  stepIn.onclick = (event) => { event.stopPropagation(); onStepIn() }
+  buttons.appendChild(stepIn)
+
+  const lookAround = document.createElement('button')
+  lookAround.type = 'button'
+  lookAround.className = 'hint-card-button'
+  lookAround.textContent = 'Look around'
+  lookAround.onclick = (event) => { event.stopPropagation(); onLookAround() }
+  buttons.appendChild(lookAround)
+
+  const ask = document.createElement('button')
+  ask.type = 'button'
+  ask.className = 'hint-card-button'
+  ask.textContent = `Ask {companion}`
+  ask.onclick = (event) => { event.stopPropagation(); onAsk() }
+  buttons.appendChild(ask)
+
+  const save = document.createElement('button')
+  save.type = 'button'
+  save.className = 'hint-card-button hint-card-button--save'
+  save.textContent = hint.saved ? 'Saved' : 'Want to go'
+  save.onclick = (event) => { event.stopPropagation(); onSave() }
+  buttons.appendChild(save)
+
+  element.appendChild(buttons)
+
+  if (isTouch) {
+    const tapHint = document.createElement('div')
+    tapHint.className = 'hint-card-tap-hint'
+    tapHint.textContent = 'Tap a button or walk on to close'
+    element.appendChild(tapHint)
+  }
+
+  return element
+}
+
 function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [number, number], styleReady: boolean): boolean {
   if (!styleReady) return false
   const symbolLayers = map.getStyle().layers.filter((layer) => layer.type === 'symbol').map((layer) => layer.id)
@@ -369,7 +511,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion, highlightSuggestedBy, highlightColor,   dayPhase,   walking = false, onWalkStop, onWalkNotice, onWalkPosition, walkPosition }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase,   walking = false, onWalkStop, onWalkNotice, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -379,6 +521,10 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const flyTargetRef = useRef<{ center: [number, number]; zoom: number; pitch?: number } | null>(null)
   const zoneMarkersRef = useRef<Marker[]>([])
   const junctionMarkersRef = useRef<Marker[]>([])
+  const hintMarkersRef = useRef<Marker[]>([])
+  const hintCardMarkerRef = useRef<Marker | null>(null)
+  const walkControlRef = useRef<{ turnTowards: (bearing: number) => void } | null>(null)
+  const travellerPosRef = useRef<{ coordinates: LngLat; bearing: number } | null>(null)
   const activeArchiveKeyRef = useRef<string | null>(null)
   const onPlaceSelectedRef = useRef(onPlaceSelected)
   const onPlacesLoadedRef = useRef(onPlacesLoaded)
@@ -441,6 +587,13 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   // companion's requestAnimationFrame loop. Only the latest path is flushed, once per frame.
   const pathFlushRef = useRef<number | null>(null)
   const [junctions, setJunctions] = useState<JunctionAhead[]>([])
+  const [hints, setHints] = useState<MapHint[]>([])
+  const [focusedHint, setFocusedHint] = useState<MapHint | null>(null)
+  const [hintCardOpen, setHintCardOpen] = useState(false)
+  const [edgeArrows, setEdgeArrows] = useState<Array<{ place: Place; point: [number, number]; distance: number; bearing: number }>>([])
+  const loadedPlacesRef = useRef<Place[]>([])
+  const visitedIdsRef = useRef<Set<string>>(new Set())
+  const edgeArrowMarkersRef = useRef<Marker[]>([])
 
   /** Tilt for arrival fly-ins: only with 3D buildings, motion on, and the online style (archives have no heights). */
   const arrivalPitch = () => lookRef.current.buildings3d && motionEnabledRef.current && !activeArchiveKeyRef.current ? ARRIVAL_PITCH : undefined
@@ -506,6 +659,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       }
 
       const deduped = deduplicatePlaces(places)
+      loadedPlacesRef.current = deduped
       onPlacesLoadedRef.current(deduped)
     }
 
@@ -750,7 +904,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const map = mapRef.current
     if (!map || !walking || !selectedPlace) return
     const start = walkPosition?.coordinates ?? markerRef.current?.getLngLat().toArray() as [number, number] | undefined ?? selectedPlace.coordinates
-    return startMapWalk(map, {
+    const control = startMapWalk(map, {
       start: start ?? selectedPlace.coordinates,
       motionEnabled: () => motionEnabledRef.current,
       buildings3d: () => Boolean(lookRef.current?.buildings3d),
@@ -792,7 +946,27 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         if (position) onWalkPositionRef.current?.(position)
       },
       companionFollows: companionMarker === 'walking-beside',
+      places: () => loadedPlacesRef.current,
+      savedPlaces: () => savedPlaces ?? [],
+      visitedPlaceIds: () => visitedIdsRef.current,
+      onHints: setHints,
+      onPosition: (pos) => {
+        travellerPosRef.current = pos
+      },
+      hintCardOpen: () => hintCardOpen,
+      onHintAction: (hint) => {
+        if (hint) {
+          setFocusedHint(hint)
+          setHintCardOpen(true)
+        } else {
+          setHintCardOpen(false)
+          setFocusedHint(null)
+        }
+      },
+      onHintFocused: setFocusedHint,
     })
+    walkControlRef.current = control
+    return control.stop
     // selectedPlace is read once at the start; App stops walking when the place changes.
   }, [walking])
 
@@ -857,6 +1031,133 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       junctionMarkersRef.current = []
     }
   }, [walking, junctions])
+
+  useEffect(() => {
+    const ids = new Set<string>()
+    for (const leg of legs ?? []) {
+      if (leg.from) ids.add(leg.from.id)
+      if (leg.to) ids.add(leg.to.id)
+    }
+    visitedIdsRef.current = ids
+  }, [legs])
+
+  // Draw hint bubbles at hinted places while walking (TODO-gameplay.md 4.2 "How hints look").
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !walking) {
+      hintMarkersRef.current.forEach((m) => m.remove())
+      hintMarkersRef.current = []
+      return
+    }
+    hintMarkersRef.current.forEach((m) => m.remove())
+    hintMarkersRef.current = []
+    const isTouch = window.matchMedia('(hover: none) and (pointer: coarse)').matches
+    const focused = hints[0]
+    for (const hint of hints) {
+      const element = createHintBubbleElement(hint, hint === focused, isTouch)
+      const marker = new maplibregl.Marker({ element, anchor: 'bottom', offset: [0, -8] })
+        .setLngLat(hint.place.coordinates)
+        .addTo(map)
+      hintMarkersRef.current.push(marker)
+    }
+    return () => {
+      hintMarkersRef.current.forEach((m) => m.remove())
+      hintMarkersRef.current = []
+    }
+  }, [walking, hints])
+
+  // Compute edge arrows for off-screen saved places within 1 km of the traveller (TODO-gameplay.md 4.2 "Hints beyond the screen").
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !walking) return
+    const recompute = () => {
+      const bounds = map.getBounds()
+      const centre = map.getCenter()
+      const centrePoint = map.project(centre)
+      const container = map.getContainer()
+      const width = container.clientWidth
+      const height = container.clientHeight
+      const traveller = travellerPosRef.current
+      const arrows: Array<{ place: Place; point: [number, number]; distance: number; bearing: number }> = []
+      for (const place of savedPlaces ?? []) {
+        if (bounds.contains(place.coordinates)) continue
+        if (traveller) {
+          const distance = metresBetween(traveller.coordinates, place.coordinates)
+          if (distance > 1000) continue
+        }
+        const placePoint = map.project(place.coordinates)
+        const edge = edgeIntersection(centrePoint, placePoint, width, height)
+        const geoPoint = map.unproject(new maplibregl.Point(edge.x, edge.y))
+        const dx = placePoint.x - centrePoint.x
+        const dy = placePoint.y - centrePoint.y
+        const screenBearing = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360
+        const distance = traveller ? metresBetween(traveller.coordinates, place.coordinates) : 0
+        arrows.push({ place, point: [geoPoint.lng, geoPoint.lat], distance, bearing: screenBearing })
+      }
+      setEdgeArrows(arrows)
+    }
+    map.on('moveend', recompute)
+    recompute()
+    return () => { map.off('moveend', recompute) }
+  }, [walking, savedPlaces])
+
+  // Render edge arrows at the map edge while walking.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !walking) {
+      edgeArrowMarkersRef.current.forEach((m) => m.remove())
+      edgeArrowMarkersRef.current = []
+      return
+    }
+    edgeArrowMarkersRef.current.forEach((m) => m.remove())
+    edgeArrowMarkersRef.current = []
+    for (const arrow of edgeArrows) {
+      const element = createEdgeArrowElement(arrow)
+      element.onclick = (event) => {
+        event.stopPropagation()
+        walkControlRef.current?.turnTowards(arrow.bearing)
+      }
+      const marker = new maplibregl.Marker({ element, anchor: 'center' })
+        .setLngLat(arrow.point)
+        .addTo(map)
+      edgeArrowMarkersRef.current.push(marker)
+    }
+    return () => {
+      edgeArrowMarkersRef.current.forEach((m) => m.remove())
+      edgeArrowMarkersRef.current = []
+    }
+  }, [walking, edgeArrows])
+
+  // Render hint card when open (TODO-gameplay.md 4.2 "Hint card").
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !walking || !hintCardOpen || !focusedHint) {
+      hintCardMarkerRef.current?.remove()
+      hintCardMarkerRef.current = null
+      return
+    }
+    hintCardMarkerRef.current?.remove()
+    const isTouch = window.matchMedia('(hover: none) and (pointer: coarse)').matches
+    const element = createHintCardElement(
+      focusedHint,
+      isTouch,
+      () => { onHintStepIn?.(focusedHint.place); setHintCardOpen(false) },
+      () => { onHintLookAround?.(focusedHint.place); setHintCardOpen(false) },
+      () => { onHintAsk?.(focusedHint.place); setHintCardOpen(false) },
+      () => { onHintSave?.(focusedHint.place); setHintCardOpen(false) },
+    )
+    const marker = new maplibregl.Marker({ element, anchor: 'top' })
+      .setLngLat(focusedHint.place.coordinates)
+      .addTo(map)
+    hintCardMarkerRef.current = marker
+    // Focus the first button so keyboard users can act immediately.
+    const firstButton = element.querySelector('button')
+    if (firstButton) firstButton.focus()
+    return () => {
+      hintCardMarkerRef.current?.remove()
+      hintCardMarkerRef.current = null
+    }
+  }, [walking, hintCardOpen, focusedHint, onHintStepIn, onHintLookAround, onHintAsk, onHintSave])
 
   useEffect(() => {
     const map = mapRef.current

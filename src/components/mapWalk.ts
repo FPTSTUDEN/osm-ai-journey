@@ -1,5 +1,7 @@
 import type { GeoJSONFeature, Map as MapLibreMap } from 'maplibre-gl'
+import type { Place } from '../types/domain'
 import { buildStreetGraph, junctionsAhead, metresBetween, nameStreetLines, positionPoint, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type NameLine, type StreetGraph, type StreetLine, type TrailPoint, type Turn, type WalkPosition } from '../providers/streetGraph'
+import { selectHints, type Hint } from '../providers/hints'
 import { WALK_HELP, type WalkNotice } from '../hooks/useWalkMode'
 
 /** 5 km/h with time compressed 20× (TODO-gameplay.md 4.2 "Speed"): a 10-minute walk takes about 30 s. */
@@ -31,10 +33,26 @@ type Options = {
   onJunctions: (junctions: JunctionAhead[]) => void
   /** When true the companion trails ~150 ms behind the traveller; otherwise it stays alongside. */
   companionFollows: boolean
+  /** Loaded places, used to compute hints for places ahead or to either side. */
+  places: () => Place[]
+  /** Saved "Want to go" places, shown from farther away and with a gold outline. */
+  savedPlaces: () => Place[]
+  /** Place IDs already visited, shown with a small tick. */
+  visitedPlaceIds: () => Set<string>
   /** Called with the path walked so far whenever it grows. */
   onPath?: (path: LngLat[]) => void
   /** Called once when walking stops, with where the traveller is standing, so the journey can save it. */
   onWalkStopped?: (position: { coordinates: LngLat; bearing: number; streetName: string } | null) => void
+  /** Called whenever the hints ahead or to either side change. */
+  onHints?: (hints: Hint[]) => void
+  /** Called each frame with the traveller's current position and bearing while walking. */
+  onPosition?: (position: { coordinates: LngLat; bearing: number }) => void
+  /** True while a hint card is open; Escape closes the card instead of stopping walking. */
+  hintCardOpen: () => boolean
+  /** Called when the user presses E on the focused hint (hint is null to close the card). */
+  onHintAction?: (hint: Hint | null) => void
+  /** Called when the user presses Q to focus the next hint. */
+  onHintFocused?: (hint: Hint | null) => void
 }
 
 type TileFeature = GeoJSONFeature & { tile?: { z: number; x: number; y: number } }
@@ -108,7 +126,7 @@ const KEY_ACTIONS: Record<string, 'forward' | 'back' | 'left' | 'right'> = {
  * Walk the traveller along the loaded streets with the keyboard. Eases to street zoom, snaps to the nearest street
  * and listens for keys until the returned function is called. The marker stays wherever the walk ended.
  */
-export function startMapWalk(map: MapLibreMap, options: Options): () => void {
+export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => void; turnTowards: (bearing: number) => void } {
   let stopped = false
   let graph: StreetGraph | null = null
   let position: WalkPosition | null = null
@@ -121,6 +139,8 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
   let last = 0
   let listening = false
   let lastJunctions: JunctionAhead[] = []
+  let lastHints: Hint[] = []
+  let focusedHintIndex = -1
   let lastCameraBearing: number | null = null
   let lastCameraCentre: LngLat | null = null
   // Traveller position history with timestamps, so the companion can trail ~150 ms behind.
@@ -143,6 +163,23 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
       // Keep one point from before the lag window, so the companion still walks from it after a pause.
       while (trail.length > 2 && trail[1].time < cutoff) trail.shift()
     }
+    // Hints: places ahead or to either side within range. Recompute when the traveller moves.
+    const hints = selectHints({
+      places: options.places(),
+      position: at.coordinates,
+      bearing,
+      savedPlaces: options.savedPlaces(),
+      visitedPlaceIds: options.visitedPlaceIds(),
+    })
+    const changed = hints.length !== lastHints.length ||
+      hints.some((h, i) => h.place.id !== lastHints[i]?.place.id)
+    if (changed) {
+      lastHints = hints
+      focusedHintIndex = hints.length > 0 ? 0 : -1
+      options.onHints?.(hints)
+      options.onHintFocused?.(focusedHintIndex >= 0 ? hints[focusedHintIndex] : null)
+    }
+    options.onPosition?.({ coordinates: at.coordinates, bearing })
   }
 
   // Where the companion should be right now: where the traveller was ~150 ms ago ("walking beside"), or right
@@ -259,6 +296,12 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.ctrlKey || event.altKey || event.metaKey || isEditable(event.target)) return
     if (event.key === 'Escape') {
+      if (options.hintCardOpen()) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        options.onHintAction?.(null)
+        return
+      }
       if (escapeBelongsElsewhere()) return
       event.preventDefault()
       // Before the story panels' own Escape handler, which would close the map.
@@ -269,6 +312,22 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
     if (event.key === 'Shift') {
       fast = true
       event.stopImmediatePropagation()
+      return
+    }
+    if (event.key === 'e' || event.key === 'E') {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      const hint = focusedHintIndex >= 0 ? lastHints[focusedHintIndex] : null
+      options.onHintAction?.(hint)
+      return
+    }
+    if (event.key === 'q' || event.key === 'Q') {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (lastHints.length > 0) {
+        focusedHintIndex = (focusedHintIndex + 1) % lastHints.length
+        options.onHintFocused?.(lastHints[focusedHintIndex])
+      }
       return
     }
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
@@ -380,22 +439,35 @@ export function startMapWalk(map: MapLibreMap, options: Options): () => void {
 
   settle()
 
-  return () => {
-    stopped = true
-    cancelAnimationFrame(frame)
-    map.off('idle', settle)
-    map.off('idle', begin)
-    delete map.getContainer().dataset.walk
-    delete map.getContainer().dataset.walkStreets
-    if (!listening) return
-    window.removeEventListener('keydown', onKeyDown, true)
-    window.removeEventListener('keyup', onKeyUp, true)
-    window.removeEventListener('blur', onBlur)
-    document.removeEventListener('focusin', onFocusIn)
-    map.off('idle', rebuild)
-    // Hand back where the traveller stopped so the journey can save it (the walked path isn't saved yet).
-    const final = position && graph ? positionPoint(graph, position) : null
-    const finalStreet = position && graph ? streetNameAt(graph, position) : undefined
-    options.onWalkStopped?.(final ? { coordinates: final.coordinates, bearing: final.bearing, streetName: finalStreet ?? '' } : null)
+  // Turn the traveller to face a given bearing, updating the marker immediately.
+  const turnTowards = (newBearing: number) => {
+    bearing = newBearing
+    if (position && graph) {
+      const at = positionPoint(graph, position)
+      options.moveTraveller(at.coordinates, bearing)
+      followCamera(at.coordinates, bearing)
+    }
+  }
+
+  return {
+    stop: () => {
+      stopped = true
+      cancelAnimationFrame(frame)
+      map.off('idle', settle)
+      map.off('idle', begin)
+      delete map.getContainer().dataset.walk
+      delete map.getContainer().dataset.walkStreets
+      if (!listening) return
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('blur', onBlur)
+      document.removeEventListener('focusin', onFocusIn)
+      map.off('idle', rebuild)
+      // Hand back where the traveller stopped so the journey can save it (the walked path isn't saved yet).
+      const final = position && graph ? positionPoint(graph, position) : null
+      const finalStreet = position && graph ? streetNameAt(graph, position) : undefined
+      options.onWalkStopped?.(final ? { coordinates: final.coordinates, bearing: final.bearing, streetName: finalStreet ?? '' } : null)
+    },
+    turnTowards,
   }
 }

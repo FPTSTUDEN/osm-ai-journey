@@ -397,9 +397,66 @@ test('walk mode: the path walked so far is drawn on the map', async ({ page }) =
   expect(Number(length ?? 0)).toBeGreaterThan(1)
 
   // Esc stops walking and leaves the map open.
-  await header.getByRole('button', { name: 'Walking' }).focus()
+  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
   await page.keyboard.press('Escape')
-  await expect(header.getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
+})
+
+test('walk mode: E opens a hint card with place info and action buttons', async ({ page }) => {
+  test.setTimeout(120_000)
+  await arriveAtCafe(page, { at: parisCafe })
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  // Walk until a hint bubble appears, then press E to open its card.
+  const hint = page.locator('.hint-bubble').first()
+  await page.keyboard.down('w')
+  await expect(hint).toBeVisible({ timeout: 15_000 })
+  await page.keyboard.up('w')
+  await page.keyboard.press('e')
+
+  // The hint card shows the place name and action buttons.
+  const card = page.locator('.hint-card')
+  await expect(card).toBeVisible({ timeout: 5_000 })
+  await expect(card.locator('.hint-card-name')).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Step in' })).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Look around' })).toBeVisible()
+
+  // Esc closes the card but keeps walking.
+  await page.keyboard.press('Escape')
+  await expect(card).toHaveCount(0)
+
+  // Esc again stops walking.
+  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
+})
+
+test('walk mode: hint bubbles appear for places ahead or to either side', async ({ page }) => {
+  // Real OpenFreeMap tiles in Paris: named streets and places close together, so a hint is within 40 m.
+  test.setTimeout(120_000)
+  await arriveAtCafe(page, { at: parisCafe })
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  // Walk forward until a hint bubble appears for a place ahead or to either side.
+  const hint = page.locator('.hint-bubble').first()
+  await page.keyboard.down('w')
+  await expect(hint).toBeVisible({ timeout: 15_000 })
+  await page.keyboard.up('w')
+
+  // The closest hint is focused and shows the key prompt.
+  await expect(page.locator('.hint-bubble--focused')).toHaveCount(1)
+  await expect(page.locator('.hint-bubble--focused .hint-bubble-prompt')).toHaveText('E to step in')
+
+  // Esc stops walking and leaves the map open.
+  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
   await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
 })
 
@@ -435,4 +492,35 @@ test('walk mode: after a reload the traveller stands where they stopped walking'
   const distance = (a, b) => Math.hypot((a[0] - b[0]) * 91_000, (a[1] - b[1]) * 111_000)
   expect(distance(resumed, stopped)).toBeLessThan(5)
   expect(distance(stopped, cafe)).toBeGreaterThan(10)
+})
+
+test('walk mode: edge arrows appear for saved places off-screen', async ({ page }) => {
+  // Real OpenFreeMap tiles in Paris: places within 1 km, so a saved place walked past shows an edge arrow.
+  test.setTimeout(120_000)
+  await arriveAtCafe(page, { at: parisCafe })
+
+  // Save the café as "Want to go" via the Place panel.
+  await page.locator('.story-dock button').nth(1).click()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await page.locator('.story-dock button').nth(1).click()
+
+  // Walk forward so the café goes off-screen behind the traveller.
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  const edgeArrow = page.locator('.edge-arrow').first()
+  await page.keyboard.down('w')
+  await expect(edgeArrow).toBeVisible({ timeout: 15_000 })
+  await page.keyboard.up('w')
+
+  // The arrow shows the place name and distance.
+  await expect(edgeArrow).toContainText(/Test Café/)
+  await expect(edgeArrow).toContainText(/m/)
+
+  // Esc stops walking and leaves the map open.
+  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
 })
