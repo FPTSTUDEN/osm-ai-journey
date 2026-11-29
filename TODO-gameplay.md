@@ -185,7 +185,7 @@ The user walks the traveller freely along real streets. Places along the way sho
 
 ### Camera and traveller
 
-- [~] **Follow camera.** With 3D buildings on and motion on, the camera stays behind the traveller, tilted 55° and turned to the walking direction. Changes in direction ease over 300ms. With motion off, the camera stays flat and north-up, and recentres in one step when the traveller gets within 20% of the map edge. *Built (`followCamera` in `components/mapWalk.ts`). The browser test only checks that the traveller stays near the centre; the 55° tilt, the turn and the motion-off behaviour aren't tested.*
+- [~] **Follow camera.** With 3D buildings on and motion on, the camera stays behind the traveller, tilted 55° and turned to the walking direction. Changes in direction ease over 300ms. With motion off, the camera stays flat and north-up, and recentres in one step when the traveller gets within 20% of the map edge. *Built (`followCamera` in `components/mapWalk.ts`). Browser test added for the 55° tilt, the turn to the walking direction, and flat north-up with motion off; not yet run in CI.*
 - [~] **Traveller marker.** Use the marker chosen in section 3.1. The direction arrow turns with the walking direction. Move the marker with `requestAnimationFrame` and transforms only, aiming for 60 fps. *The direction arrow turns with the walking direction. Frame rate not measured.*
 - [x] **Companion.** If "Walking beside" is on (section 3.2), the companion token follows about 150ms behind, on the same street. *The 150 ms lag is a unit test (`trailPointAt`); the browser test checks the companion walks along and ends up beside the traveller.*
 - [~] **Walked path.** Draw the path walked so far with the route style from section 3.3, and add it to Walked roads (3.4) when it's saved. *Drawn while walking with the route style. It disappears when walking stops and isn't added to Walked roads yet; that needs the visit legs in part D.*
@@ -201,7 +201,7 @@ The user walks the traveller freely along real streets. Places along the way sho
   - **Ask {companion}:** sends "Tell me about {place}" to the chat. Hidden in Simple narration.
   - **Want to go:** toggles the saved place.
 - [ ] **Visits and journey legs.** Stepping into a place records a journey leg from the last visited place, using the path actually walked as its geometry, so the Journal's "Journey so far" and Walked roads stay correct. A walk that ends without stepping in anywhere is kept as the start of the next leg.
-- [~] **Position.** Save the traveller's position between places on the journey (`position?: { coordinates, bearing, streetName }`, with each checkpoint), so reloading or rewinding restores where they were standing. *Saved when walking stops; after a reload the traveller stands there and walking resumes from there (browser test). Rewinding restores it in code, with no browser test yet.*
+- [~] **Position.** Save the traveller's position between places on the journey (`position?: { coordinates, bearing, streetName }`, with each checkpoint), so reloading or rewinding restores where they were standing. *Saved when walking stops; after a reload the traveller stands there and walking resumes from there (browser test). Position now survives journey serialization (`parseTimeline`, `normalizeTimeline`, `parseJourneyJson` keep it), so rewinding to a checkpoint restores it in code too; covered by a unit test, no browser rewind test yet.*
 
 ### Narration while walking
 

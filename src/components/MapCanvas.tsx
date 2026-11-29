@@ -479,6 +479,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       const bounds = map.getBounds()
       onBoundsChangeRef.current?.([bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()])
       containerRef.current?.setAttribute('data-map-center', `${center.lng.toFixed(4)},${center.lat.toFixed(4)}`)
+      containerRef.current?.setAttribute('data-map-pitch', `${Math.round(map.getPitch())}`)
+      containerRef.current?.setAttribute('data-map-bearing', `${Math.round(map.getBearing())}`)
     }
 
     const collectLoadedPlaces = () => {

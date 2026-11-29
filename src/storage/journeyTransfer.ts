@@ -65,6 +65,7 @@ function parseTimeline(value: unknown): JourneyTimeline {
     conversationSummary: typeof timeline.conversationSummary === 'string' ? timeline.conversationSummary : '',
     storyProgress,
     legs: parseLegs(timeline.legs),
+    ...(timeline.position !== undefined ? { position: timeline.position } : {}),
   }
 }
 
@@ -156,6 +157,7 @@ export function parseJourneyJson(value: unknown): JourneyState {
     storyProgress: parseTimeline({ ...journey, storyProgress: journey.storyProgress }).storyProgress ?? null,
     legs: parseLegs(journey.legs),
     branches: parseBranches(journey.branches),
+    ...(journey.position !== undefined ? { position: journey.position } : {}),
     // Left out when empty so files from before this field round-trip unchanged.
     ...(savedPlaces.length ? { savedPlaces } : {}),
     ...(conversations ? { conversations, activeConversationId: journey.activeConversationId ?? conversations[0].id } : {}),

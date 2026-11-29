@@ -296,7 +296,45 @@ test('walk mode: the follow camera stays behind the traveller while walking', as
     const at = await centreOf(marker)
     expect(Math.hypot(at.x - canvasCentre.x, at.y - canvasCentre.y)).toBeLessThan(110)
   }
+  // The follow camera tilts to 55° and turns to the walking direction while walking.
+  await page.waitForTimeout(400)
   await page.keyboard.up('w')
+  const pitch = Number(await canvas.getAttribute('data-map-pitch'))
+  const cameraBearing = Number(await canvas.getAttribute('data-map-bearing'))
+  expect(pitch).toBe(55)
+  const travellerBearing = await marker.evaluate((el) => {
+    const value = el.style.getPropertyValue('--traveller-marker-bearing')
+    return value ? Number(value.replace('deg', '')) : null
+  })
+  expect(travellerBearing).not.toBeNull()
+  expect(Math.abs(cameraBearing - Math.round(travellerBearing))).toBeLessThanOrEqual(2)
+})
+
+test('walk mode: with motion off the camera stays flat and north-up', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.evaluate(() => {
+    const key = 'osm-ai-journey.settings.v1'
+    const saved = JSON.parse(localStorage.getItem(key) || '{}')
+    saved.motionPreference = 'off'
+    localStorage.setItem(key, JSON.stringify(saved))
+  })
+  await arriveAtCafe(page)
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  const canvas = page.locator('.map-canvas')
+  await page.keyboard.down('w')
+  await page.waitForTimeout(800)
+  await page.keyboard.up('w')
+  await page.waitForTimeout(300)
+  // Motion off keeps the camera flat (pitch 0) and north-up (bearing 0).
+  expect(Number(await canvas.getAttribute('data-map-pitch'))).toBe(0)
+  expect(Number(await canvas.getAttribute('data-map-bearing'))).toBe(0)
+  await expect(page.locator('.map-header').getByRole('button', { name: 'Walking' })).toHaveAttribute('aria-pressed', 'true')
+  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
 })
 
 test('walk mode: the companion walks with the traveller and ends up beside them', async ({ page }) => {

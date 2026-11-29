@@ -375,6 +375,25 @@ test('journey export round-trips journey legs and rejects malformed data', () =>
   assert.throws(() => parseJourneyJson({ ...journey, legs: 'not-an-array' }), /invalid legs/)
 })
 
+test('journey export round-trips the saved walk position', () => {
+  const position = { coordinates: [2.352, 48.856], bearing: 90, streetName: 'Rue de Rivoli' }
+  const journeyWithPosition = {
+    id: 'active' as const,
+    currentDestination: place('current', 'Current'),
+    mapViewport: null,
+    destinationHistory: [place('current', 'Current')],
+    currentScene: 1,
+    messages: [entry('user', 'hello')],
+    knownPeople: [], knownEntities: [], userFacts: [], narrativeEvents: [],
+    conversationSummary: '', storyProgress: null, legs: [], position,
+  }
+  const restored = parseJourneyJson(JSON.parse(journeyJson(journeyWithPosition)))
+  assert.deepEqual(restored.position, position)
+  // A branch snapshot keeps the position too, so rewinding to it restores where the traveller stood.
+  const branch = { ...journeyWithPosition, branches: [{ id: 'b', label: 'Rewound', createdAt: '2026-01-01T00:00:00.000Z', snapshot: { ...journeyWithPosition, position } }] }
+  assert.deepEqual(parseJourneyJson(JSON.parse(journeyJson(branch))).branches?.[0].snapshot.position, position)
+})
+
 test('journey export preserves conversation history and validates the active conversation', () => {
   const conversationJourney = {
     id: 'active' as const,

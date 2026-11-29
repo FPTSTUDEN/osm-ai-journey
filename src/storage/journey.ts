@@ -45,6 +45,7 @@ function normalizeTimeline(value: unknown): JourneyTimeline | null {
     conversationSummary: typeof timeline.conversationSummary === 'string' ? timeline.conversationSummary : '',
     storyProgress: normalizeProgress(timeline.storyProgress, messages),
     legs: normalizeLegs(timeline.legs),
+    ...(timeline.position !== undefined ? { position: timeline.position } : {}),
   }
 }
 
