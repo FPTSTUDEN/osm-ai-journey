@@ -25,6 +25,9 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      # Read-only, so the agent can look up the PR's checks and failure logs with gh (see .github/opencode-ci.md).
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -48,6 +51,8 @@ jobs:
         uses: anomalyco/opencode/github@github-v1.2.28   # pin; verify the tag exists, or use a commit SHA
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # gh in the agent's shell uses this token; the job's permissions above limit what it can do.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # CI-only opencode config, merged over opencode.json; local sessions don't set it. Denies reads outside the
           # repo and the question tool (nobody can answer a prompt here, so a run would wait until the timeout) and
           # loads the CI rules copied from .github/opencode-ci.md above.
