@@ -67,10 +67,14 @@ async function arriveAtCafe(page, { model = false, at = cafe } = {}) {
     }
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify(nearbyPhotos) })
   })
-  await page.route('https://llm.test/**', (route) => {
-    requests.model += 1
-    return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"message":"mock"}}' })
-  })
+  // When the caller provides its own llm route (model: true), don't install the 500 fallback here
+  // so the caller's route is the first registered and wins for llm.test requests.
+  if (!model) {
+    await page.route('https://llm.test/**', (route) => {
+      requests.model += 1
+      return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"message":"mock"}}' })
+    })
+  }
   await page.goto('/')
   if (model) {
     await page.evaluate(() => {
@@ -587,11 +591,11 @@ test('walk mode: rewinding to a checkpoint restores where the traveller stood', 
     localStorage.setItem(key, JSON.stringify(saved))
   })
   await page.reload()
-  // Mock a successful model reply so companion stops are created.
+  // Mock a successful streaming model reply so companion stops are created.
   await page.route('https://llm.test/v1/chat/completions', async (route) => {
     await route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'OK' } }] })
+      contentType: 'text/event-stream',
+      body: `data: ${JSON.stringify({ choices: [{ delta: { content: 'OK' } }] })}\n\ndata: [DONE]\n\n`
     })
   })
   await arriveAtCafe(page, { model: true })
@@ -611,6 +615,8 @@ test('walk mode: rewinding to a checkpoint restores where the traveller stood', 
   await page.waitForTimeout(1000)
 
   // Walk away from the café and stop. The position is saved with the journey.
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
   await page.keyboard.down('w')
   await page.waitForTimeout(1000)
   await page.keyboard.up('w')
