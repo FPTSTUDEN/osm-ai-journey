@@ -495,3 +495,52 @@ export function trailPointAt(trail: TrailPoint[], time: number): LngLat | null {
   }
   return trail[trail.length - 1].coordinates
 }
+
+/** Shortest path from `fromNode` to `toNode` on the street graph, as a list of edge IDs (Dijkstra, edge length = weight). */
+export function shortestPath(graph: StreetGraph, fromNode: number, toNode: number): number[] | null {
+  if (fromNode === toNode) return []
+  const n = graph.nodes.length
+  const dist = new Array(n).fill(Infinity)
+  const prevEdge = new Array<number | null>(n).fill(null)
+  const visited = new Uint8Array(n)
+  dist[fromNode] = 0
+
+  // Simple O(V^2) Dijkstra; the local graph is small enough for instant routing.
+  for (let guard = 0; guard < n; guard += 1) {
+    let u = -1
+    let best = Infinity
+    for (let i = 0; i < n; i += 1) {
+      if (!visited[i] && dist[i] < best) {
+        best = dist[i]
+        u = i
+      }
+    }
+    if (u < 0 || u === toNode) break
+    visited[u] = 1
+
+    for (const edgeId of graph.edgesAt[u]) {
+      const edge = graph.edges[edgeId]
+      const v = edge.from === u ? edge.to : edge.from
+      if (v === u || visited[v]) continue
+      const nd = dist[u] + edge.length
+      if (nd < dist[v]) {
+        dist[v] = nd
+        prevEdge[v] = edgeId
+      }
+    }
+  }
+
+  if (prevEdge[toNode] === null) return null
+
+  const path: number[] = []
+  let current = toNode
+  while (current !== fromNode) {
+    const edgeId = prevEdge[current]
+    if (edgeId === null) return null
+    path.push(edgeId)
+    const edge = graph.edges[edgeId]
+    current = edge.from === current ? edge.to : edge.from
+  }
+  path.reverse()
+  return path
+}

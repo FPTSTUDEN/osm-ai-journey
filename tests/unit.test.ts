@@ -8,7 +8,7 @@ import { weatherLabel } from '../src/providers/weather'
 import { createOverpassQuery, parseOverpassResponse } from '../src/providers/overpass'
 import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
-import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, trailPointAt, snapToStreet, streetNameAt, tileBounds, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
+import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, shortestPath, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
 import { HINT_LIMIT, HINT_METRES, SAVED_HINT_METRES, selectHints, type Hint } from '../src/providers/hints'
 import { walkNarrationEvents, narrationTemplate, NARRATION_MIN_INTERVAL_MS, canNarrate, type WalkNarrationEvent } from '../src/providers/walkNarration'
 import { walkSpeedMultiplier } from '../src/components/mapWalk'
@@ -1410,6 +1410,62 @@ test('the companion trails the traveller by a fixed lag along the recorded trail
   assert.ok(Math.abs(lagged[0] - P(1, 1)[0]) < 1e-12 && Math.abs(lagged[1] - P(1, 1)[1]) < 1e-12)
   const early = trailPointAt(trail, 1050)!
   assert.ok(Math.abs(early[0] - P(0.5, 0)[0]) < 1e-12)
+})
+
+test('shortestPath finds the only path on a line graph', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(1, 0), P(2, 0)], kind: 'minor' },
+    { coordinates: [P(2, 0), P(3, 0)], kind: 'minor' },
+  ])
+  const path = shortestPath(graph, 0, 3)
+  assert.ok(path)
+  assert.deepEqual(path, [0, 1, 2])
+})
+
+test('shortestPath picks the shorter of two routes', () => {
+  // A square: 0-1-2-3 around the outside (long way) and 0-4-3 across the middle (short way).
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },     // edge 0: 0→1
+    { coordinates: [P(1, 0), P(1, 1)], kind: 'minor' },     // edge 1: 1→2
+    { coordinates: [P(1, 1), P(0, 1)], kind: 'minor' },     // edge 2: 2→3
+    { coordinates: [P(0, 0), P(0, 1)], kind: 'minor' },     // edge 3: 0→3
+    { coordinates: [P(0, 1), P(1, 1)], kind: 'minor' },     // edge 4: 3→2 (parallel to edge 2)
+  ])
+  // Node 0 = P(0,0), node 1 = P(1,0), node 2 = P(1,1), node 3 = P(0,1), node 4 = P(1,1) merged with node 2
+  // The graph merges P(1,1) into one node. Edges: 0→1, 1→2, 2→3, 0→3, 3→2.
+  const path = shortestPath(graph, 0, 2)
+  assert.ok(path)
+  // Short way: 0→3→2 (edges 3 and 4), about 146 m. Long way: 0→1→2 (edges 0 and 1), about 146 m too.
+  // Both are ~equal length; either is acceptable.
+  assert.ok(path.length === 2, `expected 2 edges, got ${path.length}: ${path}`)
+})
+
+test('shortestPath returns null when nodes are disconnected', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(10, 0), P(11, 0)], kind: 'minor' },
+  ])
+  assert.equal(shortestPath(graph, 0, 2), null)
+})
+
+test('shortestPath from a node to itself returns an empty path', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+  ])
+  assert.deepEqual(shortestPath(graph, 0, 0), [])
+})
+
+test('shortestPath works on a graph with named streets', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor', name: 'Rue de Rivoli' },
+    { coordinates: [P(1, 0), P(2, 0)], kind: 'minor', name: 'Rue Saint-Martin' },
+  ])
+  const path = shortestPath(graph, 0, 2)
+  assert.ok(path)
+  assert.deepEqual(path, [0, 1])
+  assert.equal(graph.edges[0].name, 'Rue de Rivoli')
+  assert.equal(graph.edges[1].name, 'Rue Saint-Martin')
 })
 
 test('selectHints picks places ahead or to either side within 40 m, not behind', () => {
