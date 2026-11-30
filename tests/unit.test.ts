@@ -1142,5 +1142,5 @@ test('thumbnail URLs only use widths Wikimedia serves', () => {
 })
 
 test('demo: this fails on purpose to try the CI failure comment', () => {
-  assert.deepEqual({ street: 'Rue Gît-le-Cœur', named: true }, { street: 'Rue Gît-le-Cœur', named: false })
+  assert.deepEqual({ street: 'Rue Gît-le-Cœur', named: true }, { street: 'Rue Gît-le-Cœur', named: 0 })
 })
