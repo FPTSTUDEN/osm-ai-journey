@@ -25,7 +25,7 @@ import { walkSpeedMultiplier } from './components/mapWalk'
 import { placeFilterById } from './providers/placeFilters'
 import { availableDoActions, currentPlaceActivity, recordJourneyAction } from './providers/journeyActions'
 import { filterUsablePhotos } from './providers/photos'
-import { sceneEntryText, seasonFor, weatherFromCode, type SceneContext } from './providers/sceneTags'
+import { sceneEntryText, seasonFor, tagsForAction, weatherFromCode, type SceneContext } from './providers/sceneTags'
 import { weatherLabel } from './providers/weather'
 import { usePlacePhase } from './hooks/useMapLook'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from './providers/config'
@@ -166,13 +166,14 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
     }
     appendLeg(leg)
     narration.onStepIn(place)
+    setSceneTag({ ...tagsForAction('step-in', place, sceneTag)[0], placeId: place.id })
     setSelectedPlace(place)
     setWalkPosition(null)
     walk.stop()
     setWalkedPath([])
     scene.notifyActivity()
     chat.performAction({ type: 'step-in', text: `You step into ${place.name}.`, placeId: place.id, requestsReply: true })
-  }, [appendLeg, selectedPlace, walkedPath, setSelectedPlace, setWalkPosition, walk, scene, chat])
+  }, [appendLeg, selectedPlace, walkedPath, sceneTag, setSelectedPlace, setSceneTag, setWalkPosition, walk, scene, chat])
 
   const onHintLookAround = useCallback((place: Place) => {
     setSelectedPlace(place)
