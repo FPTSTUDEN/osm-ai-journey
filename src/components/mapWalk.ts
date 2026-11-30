@@ -1,6 +1,6 @@
 import type { GeoJSONFeature, Map as MapLibreMap } from 'maplibre-gl'
 import type { Place } from '../types/domain'
-import { buildStreetGraph, junctionsAhead, metresBetween, nameStreetLines, positionPoint, shortestPath, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type NameLine, type StreetGraph, type StreetLine, type TrailPoint, type Turn, type WalkPosition } from '../providers/streetGraph'
+import { buildStreetGraph, enter, junctionsAhead, metresBetween, nameStreetLines, positionPoint, shortestPath, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type NameLine, type StreetGraph, type StreetLine, type TrailPoint, type Turn, type WalkPosition } from '../providers/streetGraph'
 import { selectHints, type Hint } from '../providers/hints'
 import { WALK_HELP, type WalkNotice } from '../hooks/useWalkMode'
 
@@ -348,26 +348,27 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
 
   // Walk along the precomputed target path, one edge at a time. Returns true when the target is reached.
   const walkTargetStep = (seconds: number, speedMultiplier: number, fast: boolean): boolean => {
+    if (!graph || !position) return true
     if (targetPath.length === 0 || targetPathIndex >= targetPath.length) return true
     const step = WALK_METRES_PER_SECOND * speedMultiplier * (fast ? 2 : 1) * seconds
     const edgeId = targetPath[targetPathIndex]
-    const edge = graph.edges[edgeId]
+    const edge = graph!.edges[edgeId]
 
     // Ensure the traveller is on this edge; enter from the nearest node if not.
-    if (position.edge !== edgeId) {
-      const here = positionPoint(graph, position).coordinates
-      const distFrom = metresBetween(graph.nodes[edge.from], here)
-      const distTo = metresBetween(graph.nodes[edge.to], here)
-      position = enter(graph, edgeId, distFrom <= distTo ? edge.from : edge.to)
+    if (position!.edge !== edgeId) {
+      const here = positionPoint(graph!, position!).coordinates
+      const distFrom = metresBetween(graph!.nodes[edge.from], here)
+      const distTo = metresBetween(graph!.nodes[edge.to], here)
+      position = enter(graph!, edgeId, distFrom <= distTo ? edge.from : edge.to)
       place()
       recordPath()
     }
 
     // Walk along this edge, but not past its end.
-    const currentEdge = graph.edges[position.edge]
-    const remaining = position.direction === 1 ? currentEdge.length - position.along : position.along
+    const currentEdge = graph!.edges[position!.edge]
+    const remaining = position!.direction === 1 ? currentEdge.length - position!.along : position!.along
     const walkMetres = Math.min(step, remaining)
-    const walkStep = walkAlong(graph, position, walkMetres, null)
+    const walkStep = walkAlong(graph!, position!, walkMetres, null)
     position = walkStep.position
     place()
     recordPath()

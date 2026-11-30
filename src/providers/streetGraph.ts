@@ -278,7 +278,7 @@ export function chooseBranch(graph: StreetGraph, node: number, bearing: number, 
   return { edge: straight.id, turned: false }
 }
 
-function enter(graph: StreetGraph, edgeId: number, node: number): WalkPosition {
+export function enter(graph: StreetGraph, edgeId: number, node: number): WalkPosition {
   const edge = graph.edges[edgeId]
   return edge.from === node ? { edge: edgeId, along: 0, direction: 1 } : { edge: edgeId, along: edge.length, direction: -1 }
 }
