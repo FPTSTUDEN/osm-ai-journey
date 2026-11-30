@@ -201,7 +201,7 @@ The user walks the traveller freely along real streets. Places along the way sho
   - **Ask {companion}:** sends "Tell me about {place}" to the chat. Hidden in Simple narration.
   - **Want to go:** toggles the saved place.
 - [ ] **Visits and journey legs.** Stepping into a place records a journey leg from the last visited place, using the path actually walked as its geometry, so the Journal's "Journey so far" and Walked roads stay correct. A walk that ends without stepping in anywhere is kept as the start of the next leg.
-- [~] **Position.** Save the traveller's position between places on the journey (`position?: { coordinates, bearing, streetName }`, with each checkpoint), so reloading or rewinding restores where they were standing. *Saved when walking stops; after a reload the traveller stands there and walking resumes from there (browser test). Position now survives journey serialization (`parseTimeline`, `normalizeTimeline`, `parseJourneyJson` keep it), so rewinding to a checkpoint restores it in code too; covered by a unit test, no browser rewind test yet.*
+- [x] **Position.** Save the traveller's position between places on the journey (`position?: { coordinates, bearing, streetName }`, with each checkpoint), so reloading or rewinding restores where they were standing. *Saved when walking stops; after a reload the traveller stands there and walking resumes from there (browser test). Position survives journey serialization (`parseTimeline`, `normalizeTimeline`, `parseJourneyJson` keep it), so rewinding to a checkpoint restores it in code too; covered by a unit test and a browser rewind test.*
 
 ### Narration while walking
 
