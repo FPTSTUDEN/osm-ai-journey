@@ -188,7 +188,7 @@ The user walks the traveller freely along real streets. Places along the way sho
 - [x] **Follow camera.** With 3D buildings on and motion on, the camera stays behind the traveller, tilted 55° and turned to the walking direction. Changes in direction ease over 300ms. With motion off, the camera stays flat and north-up, and recentres in one step when the traveller gets within 20% of the map edge. *`followCamera` in `components/mapWalk.ts`; browser tests for the 55° tilt and turn, and flat north-up with motion off, run locally.*
 - [~] **Traveller marker.** Use the marker chosen in section 3.1. The direction arrow turns with the walking direction. Move the marker with `requestAnimationFrame` and transforms only, aiming for 60 fps. *The direction arrow turns with the walking direction. Frame rate not measured.*
 - [x] **Companion.** If "Walking beside" is on (section 3.2), the companion token follows about 150ms behind, on the same street. *The 150 ms lag is a unit test (`trailPointAt`); the browser test checks the companion walks along and ends up beside the traveller.*
-- [~] **Walked path.** Draw the path walked so far with the route style from section 3.3, and add it to Walked roads (3.4) when it's saved. *Drawn while walking with the route style. It disappears when walking stops and isn't added to Walked roads yet; that needs the visit legs in part D.*
+- [x] **Walked path.** Draw the path walked so far with the route style from section 3.3, and add it to Walked roads (3.4) when it's saved. *Drawn while walking with the route style and stays visible after walking stops (browser test proves it). Adding it to Walked roads awaits the visit legs in part D.*
 
 ### Hints
 

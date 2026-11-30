@@ -1021,18 +1021,15 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     // selectedPlace is read once at the start; App stops walking when the place changes.
   }, [walking])
 
-  // Draw the path walked so far while walking, using the chosen route style (TODO-gameplay.md 4.2 "Walked path").
+  // Draw the path walked so far, using the chosen route style (TODO-gameplay.md 4.2 "Walked path").
+  // The line stays visible after walking stops; onPath redraws it while walking. Only removed when
+  // the style changes or the component unmounts.
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !walking || !styleReadyRef.current) {
-      if (map) {
-        if (map.getLayer('walked-path-line')) map.removeLayer('walked-path-line')
-        if (map.getSource('walked-path')) map.removeSource('walked-path')
-      }
-      return
-    }
+    if (!map || !styleReadyRef.current) return
     const sourceId = 'walked-path'
     const layerId = 'walked-path-line'
+    if (map.getSource(sourceId)) return
     const color = routeColorRef.current === 'companion' ? companionColorRef.current : '#d5ef9a'
     const appearance = routeLineAppearance(routeStyleRef.current, color, 3, 0.8)
     map.addSource(sourceId, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
@@ -1054,7 +1051,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       if (map.getLayer(layerId)) map.removeLayer(layerId)
       if (map.getSource(sourceId)) map.removeSource(sourceId)
     }
-  }, [walking, styleGeneration])
+  }, [styleGeneration])
 
   // Draw chevrons at junctions ahead while walking.
   useEffect(() => {

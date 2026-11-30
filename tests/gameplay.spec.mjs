@@ -403,9 +403,10 @@ test('walk mode: the path walked so far is drawn on the map', async ({ page }) =
   const length = await mapCanvas.getAttribute('data-walked-path-length')
   expect(Number(length ?? 0)).toBeGreaterThan(1)
 
-  // Esc stops walking and leaves the map open.
+  // Esc stops walking; the walked path stays drawn on the map.
   await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
   await page.keyboard.press('Escape')
+  await expect(mapCanvas).toHaveAttribute('data-walked-path-length', length)
   await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
   await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
 })
