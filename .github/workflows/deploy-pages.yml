@@ -20,6 +20,11 @@ jobs:
   test:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    # Write access so the last step can comment what failed on the PR (it skips itself where the token is read-only).
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,17 +43,43 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Each step's output is kept (tee) so the last step can say what failed on the PR.
       - name: Type check
-        run: pnpm exec tsc -b
+        id: tsc
+        shell: bash
+        run: pnpm exec tsc -b 2>&1 | tee "$RUNNER_TEMP/tsc.log"
 
       - name: Run unit tests
-        run: pnpm test:unit
+        id: unit
+        shell: bash
+        run: pnpm test:unit 2>&1 | tee "$RUNNER_TEMP/unit.log"
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Run browser tests
-        run: pnpm test:e2e
+        id: e2e
+        shell: bash
+        run: pnpm test:e2e 2>&1 | tee "$RUNNER_TEMP/e2e.log"
+
+      # One PR comment, updated in place: the failing step with test names and error excerpts (or "passing" once it
+      # passes). The opencode agent gets PR comments in its prompt, so it starts from what failed instead of looking.
+      - name: Say what failed on the PR
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('.github/opencode_tools.py') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TSC_OUTCOME: ${{ steps.tsc.outcome }}
+          UNIT_OUTCOME: ${{ steps.unit.outcome }}
+          E2E_OUTCOME: ${{ steps.e2e.outcome }}
+          TSC_LOG: ${{ runner.temp }}/tsc.log
+          UNIT_LOG: ${{ runner.temp }}/unit.log
+          E2E_LOG: ${{ runner.temp }}/e2e.log
+        run: python3 .github/opencode_tools.py ci-failure
 
       - name: Upload Playwright report
         if: failure()
