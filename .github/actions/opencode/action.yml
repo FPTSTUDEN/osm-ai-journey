@@ -44,10 +44,13 @@ runs:
         VERSION=$(curl -fsSL --max-time 10 https://registry.npmjs.org/opencode-ai/latest 2>/dev/null | grep -o '"version": *"[^"]*"' | head -n 1 | cut -d'"' -f4 || true)
         if [[ "$VERSION" =~ ^1\.[0-9]+\.[0-9]+$ ]]; then echo "version=$VERSION" >> "$GITHUB_OUTPUT"; else echo "Couldn't read the opencode version; installing without the cache."; fi
 
-    - name: Cache opencode
+    # Restore and save are separate steps, not actions/cache: its save runs as a post step at the end of the job, and
+    # GitHub then reads this file again. By then the agent has checked out the PR branch, which may not have this
+    # copy ("Can't find 'action.yml' under .github/actions/opencode", run 46333697692). Neither step has a post step.
+    - name: Restore cached opencode
       id: cache
       if: steps.version.outputs.version != ''
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ~/.opencode/bin
         key: opencode-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}
@@ -63,6 +66,14 @@ runs:
           echo "::error title=opencode install failed::Couldn't install opencode ${VERSION:-(latest)} from opencode.ai/install. Usually a network problem on the runner: run the oc comment again."
           exit 1
         }
+
+    - name: Cache opencode
+      if: steps.version.outputs.version != '' && steps.cache.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.opencode/bin
+        key: opencode-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}
 
     - name: Add opencode to PATH
       shell: bash

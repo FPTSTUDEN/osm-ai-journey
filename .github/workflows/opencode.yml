@@ -101,6 +101,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
           JOB_STATUS: ${{ job.status }}
+          # Keep in step with the opencode step's timeout-minutes: the report uses it to tell a timeout from an error.
+          AGENT_TIMEOUT_MINUTES: 20
           PATCH: ${{ runner.temp }}/opencode-work.patch
           FILES: ${{ runner.temp }}/opencode-work-files.txt
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
