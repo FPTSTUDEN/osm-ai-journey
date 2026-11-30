@@ -25,6 +25,9 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      # Read-only, so the agent can look up the PR's checks and failure logs with gh (see .github/opencode-ci.md).
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -38,16 +41,25 @@ jobs:
           git config --global user.name "FPTSTUDEN"
           git config --global user.email "126749897+FPTSTUDEN@users.noreply.github.com"
 
-      # The action checks out the PR branch before the agent starts, and older branches don't have this file.
-      # Copy main's version outside the repo so the same rules load on every branch.
-      - name: Copy CI rules
-        run: cp .github/opencode-ci.md "$RUNNER_TEMP/opencode-ci.md"
+      # The action checks out the PR branch before the agent starts, and older branches don't have these files.
+      # Copy main's versions outside the repo so the same rules and report script are used on every branch.
+      - name: Copy CI rules and report script
+        run: cp .github/opencode-ci.md .github/opencode-report.sh "$RUNNER_TEMP/"
 
+      # The agent has no clock of its own: the CI rules tell it to check minutes used against this before each test run.
+      - name: Note the start time
+        run: echo "OPENCODE_RUN_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      # A local copy of anomalyco/opencode/github@github-v1.2.28 whose version lookup can't fail the run (see its
+      # description). Local actions are read when the step starts, before the PR branch is checked out.
       - name: Run opencode
+        id: opencode
         timeout-minutes: 20
-        uses: anomalyco/opencode/github@github-v1.2.28   # pin; verify the tag exists, or use a commit SHA
+        uses: ./.github/actions/opencode
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # gh in the agent's shell uses this token; the job's permissions above limit what it can do.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # CI-only opencode config, merged over opencode.json; local sessions don't set it. Denies reads outside the
           # repo and the question tool (nobody can answer a prompt here, so a run would wait until the timeout) and
           # loads the CI rules copied from .github/opencode-ci.md above.
@@ -66,11 +78,14 @@ jobs:
       - name: Save unpushed work
         if: failure() || cancelled()
         run: |
-          git add -A
+          # Leave out what the agent's own checks produce: lock files from `npm install` and Playwright's test-results.
+          git add -A -- . ':!package-lock.json' ':!test-results'
           git diff --cached --binary > "$RUNNER_TEMP/opencode-work.patch"
-          if [ -s "$RUNNER_TEMP/opencode-work.patch" ]; then echo "Saved $(git diff --cached --name-only | wc -l) changed files"; else echo "No uncommitted changes"; fi
+          git diff --cached --name-only > "$RUNNER_TEMP/opencode-work-files.txt"
+          if [ -s "$RUNNER_TEMP/opencode-work.patch" ]; then echo "Saved $(wc -l < "$RUNNER_TEMP/opencode-work-files.txt") changed files"; else echo "No uncommitted changes"; fi
 
       - name: Upload unpushed work
+        id: upload
         if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
@@ -78,3 +93,22 @@ jobs:
           path: ${{ runner.temp }}/opencode-work.patch
           if-no-files-found: ignore
           retention-days: 7
+
+      # Comment on the issue or PR: which step failed, the error messages, and the saved work. The action only comments
+      # when its own code catches an error, so failures before or around it (like the version lookup) said nothing.
+      - name: Report the failed run
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          JOB_STATUS: ${{ job.status }}
+          # Keep in step with the opencode step's timeout-minutes: the report uses it to tell a timeout from an error.
+          AGENT_TIMEOUT_MINUTES: 20
+          PATCH: ${{ runner.temp }}/opencode-work.patch
+          FILES: ${{ runner.temp }}/opencode-work-files.txt
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: bash "$RUNNER_TEMP/opencode-report.sh"
