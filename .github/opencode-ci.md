@@ -7,6 +7,7 @@ Loaded only by `.github/workflows/opencode.yml`, so these apply to `oc` comment 
 2. **What's already wrong.** Run `gh pr view <number> --comments` and `gh pr checks <number>` (for a failed run: `gh run view <run-id> --log-failed | tail -150`). Then:
    - A comment headed **Review** lists problems as checkboxes. Fix the unchecked ones first.
    - A comment headed **opencode run failed** or **timed out** means an earlier run didn't finish. If it saved work, apply it (`gh run download <run-id> -n opencode-work && git apply opencode-work.patch`), check it, and continue from it.
+   - Comments written by the workflow (they are in your prompt, no `gh` call needed): **Run summary** is what your last run did, with the context size and anything that needs a look. **CI failed on …** names the failing step, the failing tests and the first lines of each error. **Test check** lists tests you added that still pass without your change: they prove nothing, so make them fail without it. Fix what these list before anything new.
    - A check shown as "action_required" hasn't run. Say so; you can't approve it.
    - Only when nothing is wrong, take the item the comment names, or the first `[ ]` or `[~]` item in the current plan section (`grep -n '^- \[[ ~]\]' TODO-gameplay.md`). One item per run.
 
@@ -25,4 +26,4 @@ Loaded only by `.github/workflows/opencode.yml`, so these apply to `oc` comment 
 - Don't commit `package-lock.json`, other lock files, `test-results/`, build output or screenshots. The workflow removes them with a follow-up commit and a comment.
 
 ## Your reply
-End with **Not done / not checked**: what the item still lacks, placeholders, tests you didn't run, and assumptions about data. Write "Nothing" only if that's true. The commit message is a one-line summary, so this list is the only record of the gaps.
+Before replying run `python3 .github/opencode_tools.py agent-check` (skip it if the file isn't there): it prints the minutes used, files that mustn't be committed, items you ticked `[x]` and the tests you changed. Use what it shows. End with **Not done / not checked**: what the item still lacks, placeholders, tests you didn't run, and assumptions about data. Write "Nothing" only if that's true. The commit message is a one-line summary, so this list is the only record of the gaps.
