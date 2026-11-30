@@ -1140,3 +1140,7 @@ test('thumbnail URLs only use widths Wikimedia serves', () => {
   assert.match(thumbnailAtWidth('https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Small.jpg/330px-Small.jpg', 500), /330px-Small\.jpg$/)
   assert.equal(thumbnailAtWidth('https://upload.wikimedia.org/wikipedia/commons/a/ab/Small.jpg', 500), 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Small.jpg')
 })
+
+test('demo: this fails on purpose to try the CI failure comment', () => {
+  assert.deepEqual({ street: 'Rue Gît-le-Cœur', named: true }, { street: 'Rue Gît-le-Cœur', named: false })
+})
