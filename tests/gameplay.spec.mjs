@@ -296,19 +296,20 @@ test('walk mode: the follow camera stays behind the traveller while walking', as
     const at = await centreOf(marker)
     expect(Math.hypot(at.x - canvasCentre.x, at.y - canvasCentre.y)).toBeLessThan(110)
   }
-  // The follow camera tilts to 55° and turns to the walking direction while walking.
+  // The follow camera tilts to 55° and turns to the walking direction. The turn eases over 300 ms, so check where
+  // the camera settles after the traveller stops, not a moment in the middle of a turn.
   await page.waitForTimeout(400)
   await page.keyboard.up('w')
-  const pitch = Number(await canvas.getAttribute('data-map-pitch'))
-  const cameraBearing = Number(await canvas.getAttribute('data-map-bearing'))
-  expect(pitch).toBe(55)
   const travellerBearing = await marker.evaluate((el) => {
     const value = el.style.getPropertyValue('--traveller-marker-bearing')
     return value ? Number(value.replace('deg', '')) : null
   })
   expect(travellerBearing).not.toBeNull()
-  const bearingDiff = ((cameraBearing - Math.round(travellerBearing) + 540) % 360) - 180
-  expect(Math.abs(bearingDiff)).toBeLessThanOrEqual(2)
+  await expect.poll(async () => Number(await canvas.getAttribute('data-map-pitch')), { timeout: 3_000 }).toBe(55)
+  await expect.poll(async () => {
+    const cameraBearing = Number(await canvas.getAttribute('data-map-bearing'))
+    return Math.abs(((cameraBearing - Math.round(travellerBearing) + 540) % 360) - 180)
+  }, { timeout: 3_000 }).toBeLessThanOrEqual(2)
 })
 
 test('walk mode: with motion off the camera stays flat and north-up', async ({ page }) => {
@@ -528,33 +529,34 @@ test('walk mode: edge arrows appear for saved places off-screen', async ({ page 
 })
 
 test('walk mode: tap-to-walk walks to a clicked point along the street graph', async ({ page }) => {
-  // Real OpenFreeMap tiles around the café in Tokyo.
+  // Real OpenFreeMap tiles around the café in Tokyo: a dense grid, so a street is within 60 m of any point.
   test.setTimeout(120_000)
   await arriveAtCafe(page)
   const actions = page.getByRole('group', { name: 'Actions' })
   await actions.getByRole('button', { name: 'Walk', exact: true }).click()
-  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
-
   const mapCanvas = page.locator('.map-canvas')
-  const mapCentre = async () => {
-    const value = await mapCanvas.getAttribute('data-map-center')
-    const [lng, lat] = value.split(',').map(Number)
-    return { lng, lat }
-  }
-  const beforeCentre = await mapCentre()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+  const traveller = page.locator('.map-canvas .traveller-map-marker')
+  const lngLat = (value) => value.split(',').map(Number)
+  const metres = (a, b) => Math.hypot((a[0] - b[0]) * 90_000, (a[1] - b[1]) * 111_000)
+  const start = lngLat(await traveller.getAttribute('data-coordinates'))
 
-  // Click on the map background to walk there.
-  await mapCanvas.click({ position: { x: 100, y: 100 } })
+  // Click the map 60 px from the traveller (about 55 m at street zoom): the traveller walks there.
+  const box = await traveller.boundingBox()
+  const canvasBox = await mapCanvas.boundingBox()
+  await mapCanvas.click({ position: { x: box.x + box.width / 2 - canvasBox.x - 60, y: box.y + box.height / 2 - canvasBox.y + 10 } })
+  await expect(mapCanvas).toHaveAttribute('data-walk-route', /,/, { timeout: 5_000 })
+  const end = lngLat(await mapCanvas.getAttribute('data-walk-route'))
+  expect(metres(start, end)).toBeGreaterThan(5)
 
-  // The traveller starts walking toward the clicked point.
-  await expect(page.locator('.walk-status-pill')).toContainText('Walking')
-  await page.waitForTimeout(2000)
-  const afterCentre = await mapCentre()
-  // Walking toward the tap target moved the traveller, and the camera followed.
-  expect(afterCentre).not.toEqual(beforeCentre)
+  // It arrives at the route's end (the attribute goes when it does), and walk mode stays on.
+  await expect(mapCanvas).not.toHaveAttribute('data-walk-route', /,/, { timeout: 15_000 })
+  expect(metres(lngLat(await traveller.getAttribute('data-coordinates')), end)).toBeLessThan(2)
+  await expect(page.locator('.map-header').getByRole('button', { name: 'Walking' })).toHaveAttribute('aria-pressed', 'true')
 
-  // Esc stops walking.
-  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
-  await page.keyboard.press('Escape')
-  await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
+  // A walk key takes over from a route.
+  await mapCanvas.click({ position: { x: box.x + box.width / 2 - canvasBox.x + 60, y: box.y + box.height / 2 - canvasBox.y - 10 } })
+  await expect(mapCanvas).toHaveAttribute('data-walk-route', /,/, { timeout: 5_000 })
+  await page.keyboard.press('s')
+  await expect(mapCanvas).not.toHaveAttribute('data-walk-route', /,/)
 })

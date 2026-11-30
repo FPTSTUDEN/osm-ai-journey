@@ -8,7 +8,7 @@ import { weatherLabel } from '../src/providers/weather'
 import { createOverpassQuery, parseOverpassResponse } from '../src/providers/overpass'
 import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
-import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, shortestPath, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
+import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, routeBetween, shortestPath, walkRoute, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
 import { HINT_LIMIT, HINT_METRES, SAVED_HINT_METRES, selectHints, type Hint } from '../src/providers/hints'
 import { walkNarrationEvents, narrationTemplate, NARRATION_MIN_INTERVAL_MS, canNarrate, type WalkNarrationEvent } from '../src/providers/walkNarration'
 import { walkSpeedMultiplier } from '../src/components/mapWalk'
@@ -1746,4 +1746,44 @@ test('walkSpeedMultiplier returns stroll, normal and brisk multipliers', () => {
   assert.equal(walkSpeedMultiplier('stroll'), 0.5)
   assert.equal(walkSpeedMultiplier('normal'), 1)
   assert.equal(walkSpeedMultiplier('brisk'), 2)
+})
+
+test('tap-to-walk routes from where the traveller stands to the tapped street, without jumping to a node', () => {
+  // A square block: four streets around it, plus a stub off the north-east corner. Paris coordinates.
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(1, 0), P(1, 1)], kind: 'minor' },
+    { coordinates: [P(1, 1), P(0, 1)], kind: 'minor' },
+    { coordinates: [P(0, 1), P(0, 0)], kind: 'minor' },
+    { coordinates: [P(1, 1), P(2, 1)], kind: 'minor' },
+  ])
+  const start = snapToStreet(graph, P(0.25, 0), 5)!
+  const target = snapToStreet(graph, P(1.5, 1), 5)!
+  const legs = routeBetween(graph, start, target)!
+  assert.ok(legs.length >= 3)
+  // It starts where the traveller stands and ends at the tapped point.
+  const first = legs[0]
+  assert.equal(first.edge, start.edge)
+  assert.ok(Math.abs(first.from - start.along) < 1e-9)
+  const last = legs[legs.length - 1]
+  assert.equal(last.edge, target.edge)
+  assert.ok(Math.abs(last.to - target.along) < 1e-9)
+  // The short way round: east along the bottom, up the east side (about 55 + 111 + 36 m), not west and over the top.
+  const length = legs.reduce((sum, leg) => sum + Math.abs(leg.to - leg.from), 0)
+  assert.ok(length < 230, `route is ${length} m`)
+  // Walking it: partway, then all the way to the tapped point.
+  const partway = walkRoute(graph, legs, { leg: 0, walked: 0 }, 60)
+  assert.equal(partway.arrived, false)
+  assert.ok(metresBetween(positionPoint(graph, partway.position).coordinates, P(0.25, 0)) > 50)
+  const done = walkRoute(graph, legs, partway.progress, 1000)
+  assert.equal(done.arrived, true)
+  assert.ok(metresBetween(positionPoint(graph, done.position).coordinates, P(1.5, 1)) < 0.5)
+  // On the same street it walks straight there, backwards if the target is behind.
+  const behind = routeBetween(graph, start, snapToStreet(graph, P(0.1, 0), 5)!)!
+  assert.equal(behind.length, 1)
+  assert.ok(behind[0].to < behind[0].from)
+  assert.equal(walkRoute(graph, behind, { leg: 0, walked: 0 }, 1).position.direction, -1)
+  // Streets that aren't connected: no route.
+  const apart = buildStreetGraph([{ coordinates: [P(0, 0), P(1, 0)], kind: 'minor' }, { coordinates: [P(0, 3), P(1, 3)], kind: 'minor' }])
+  assert.equal(routeBetween(apart, snapToStreet(apart, P(0.5, 0), 5)!, snapToStreet(apart, P(0.5, 3), 5)!), null)
 })

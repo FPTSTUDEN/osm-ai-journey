@@ -544,3 +544,71 @@ export function shortestPath(graph: StreetGraph, fromNode: number, toNode: numbe
   path.reverse()
   return path
 }
+
+/** One stretch of a route: along `edge` from `from` metres to `to` metres (from > to means walking backwards). */
+export type RouteLeg = { edge: number; from: number; to: number }
+
+function nodeAlong(edge: StreetEdge, node: number): number {
+  return edge.from === node ? 0 : edge.length
+}
+
+/**
+ * The shortest walk from one position to another along the streets (tap-to-walk). It starts exactly where the
+ * traveller stands and ends exactly at the target: no jumps to a node. Tries leaving by either end of the current
+ * street and arriving by either end of the target street; on the same street it walks straight there. Null when
+ * the two aren't connected.
+ */
+export function routeBetween(graph: StreetGraph, start: WalkPosition, target: WalkPosition): RouteLeg[] | null {
+  const startEdge = graph.edges[start.edge]
+  const targetEdge = graph.edges[target.edge]
+  let best: { length: number; legs: RouteLeg[] } | null = null
+  const consider = (legs: RouteLeg[]) => {
+    const length = legs.reduce((sum, leg) => sum + Math.abs(leg.to - leg.from), 0)
+    if (!best || length < best.length) best = { length, legs }
+  }
+  if (start.edge === target.edge) consider([{ edge: start.edge, from: start.along, to: target.along }])
+  for (const leaveBy of [startEdge.from, startEdge.to]) {
+    for (const arriveBy of [targetEdge.from, targetEdge.to]) {
+      const middle = shortestPath(graph, leaveBy, arriveBy)
+      if (!middle) continue
+      const legs: RouteLeg[] = [{ edge: start.edge, from: start.along, to: nodeAlong(startEdge, leaveBy) }]
+      let node = leaveBy
+      for (const id of middle) {
+        const edge = graph.edges[id]
+        const next = edge.from === node ? edge.to : edge.from
+        legs.push({ edge: id, from: nodeAlong(edge, node), to: nodeAlong(edge, next) })
+        node = next
+      }
+      legs.push({ edge: target.edge, from: nodeAlong(targetEdge, arriveBy), to: target.along })
+      consider(legs.filter((leg) => leg.from !== leg.to))
+    }
+  }
+  return best ? (best as { legs: RouteLeg[] }).legs : null
+}
+
+/** Progress along a route: which leg, and how far along it (metres from the leg's start). */
+export type RouteProgress = { leg: number; walked: number }
+
+/**
+ * Walk `metres` further along a route. Returns where the traveller now stands (facing the walking direction), the
+ * new progress, and whether the end was reached.
+ */
+export function walkRoute(graph: StreetGraph, legs: RouteLeg[], progress: RouteProgress, metres: number): { position: WalkPosition; progress: RouteProgress; arrived: boolean } {
+  let { leg, walked } = progress
+  let remaining = metres
+  while (leg < legs.length) {
+    const length = Math.abs(legs[leg].to - legs[leg].from)
+    if (walked + remaining < length) {
+      walked += remaining
+      break
+    }
+    remaining -= length - walked
+    leg += 1
+    walked = 0
+  }
+  const arrived = leg >= legs.length
+  const current = legs[Math.min(leg, legs.length - 1)]
+  const direction: 1 | -1 = current.to >= current.from ? 1 : -1
+  const along = arrived ? current.to : current.from + direction * walked
+  return { position: { edge: current.edge, along, direction }, progress: { leg, walked }, arrived }
+}

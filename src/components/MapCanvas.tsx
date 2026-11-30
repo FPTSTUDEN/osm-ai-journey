@@ -531,7 +531,9 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const junctionMarkersRef = useRef<Marker[]>([])
   const hintMarkersRef = useRef<Marker[]>([])
   const hintCardMarkerRef = useRef<Marker | null>(null)
-  const walkControlRef = useRef<{ turnTowards: (bearing: number) => void } | null>(null)
+  const walkControlRef = useRef<{ turnTowards: (bearing: number) => void; walkTo: (point: LngLat) => boolean } | null>(null)
+  // A tap that starts walk mode: walked to as soon as the walk has snapped to a street.
+  const pendingWalkTargetRef = useRef<LngLat | null>(null)
   const travellerPosRef = useRef<{ coordinates: LngLat; bearing: number; streetName: string } | null>(null)
   const activeArchiveKeyRef = useRef<string | null>(null)
   const onPlaceSelectedRef = useRef(onPlaceSelected)
@@ -608,12 +610,20 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const [hints, setHints] = useState<MapHint[]>([])
   const [focusedHint, setFocusedHint] = useState<MapHint | null>(null)
   const [hintCardOpen, setHintCardOpen] = useState(false)
+  // The walk session is started once per walk (its effect depends only on `walking`), so the getters it's given must
+  // read refs: a getter over state or props would keep the value from when walking started. Esc with a hint card
+  // open read `false` here and stopped walking instead of closing the card.
+  const hintCardOpenRef = useRef(hintCardOpen)
+  hintCardOpenRef.current = hintCardOpen
+  const walkSpeedRef = useRef(walkSpeed)
+  walkSpeedRef.current = walkSpeed
+  const savedPlacesRef = useRef(savedPlaces)
+  savedPlacesRef.current = savedPlaces
   const [edgeArrows, setEdgeArrows] = useState<Array<{ place: Place; point: [number, number]; distance: number; bearing: number }>>([])
   const loadedPlacesRef = useRef<Place[]>([])
   const visitedIdsRef = useRef<Set<string>>(new Set())
   const edgeArrowMarkersRef = useRef<Marker[]>([])
   /** Tap-to-walk destination: the traveller walks here automatically when set. */
-  const walkTargetRef = useRef<LngLat | null>(null)
 
   /** Tilt for arrival fly-ins: only with 3D buildings, motion on, and the online style (archives have no heights). */
   const arrivalPitch = () => lookRef.current.buildings3d && motionEnabledRef.current && !activeArchiveKeyRef.current ? ARRIVAL_PITCH : undefined
@@ -699,9 +709,13 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       const hit = placeAt(event.point)
       if (hit) { clearHover(); onPlaceSelectedRef.current(hit.place) }
       else {
-        // Tap-to-walk: click on map background walks to that point along the street graph.
-        walkTargetRef.current = [event.lngLat.lng, event.lngLat.lat]
-        if (!walkingRef.current) onWalkStartRef.current?.()
+        // Tap-to-walk: a click on the map background walks there along the streets, starting walk mode if needed.
+        const point: LngLat = [event.lngLat.lng, event.lngLat.lat]
+        if (walkingRef.current && walkControlRef.current) walkControlRef.current.walkTo(point)
+        else if (onWalkStartRef.current) {
+          pendingWalkTargetRef.current = point
+          onWalkStartRef.current()
+        }
       }
     }
 
@@ -973,7 +987,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       },
       companionFollows: companionMarker === 'walking-beside',
       places: () => loadedPlacesRef.current,
-      savedPlaces: () => savedPlaces ?? [],
+      savedPlaces: () => savedPlacesRef.current ?? [],
       visitedPlaceIds: () => visitedIdsRef.current,
       onHints: (hints) => {
         setHints(hints)
@@ -983,7 +997,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         travellerPosRef.current = pos
         onNarrationPositionRef.current?.(pos)
       },
-      hintCardOpen: () => hintCardOpen,
+      hintCardOpen: () => hintCardOpenRef.current,
       onHintAction: (hint) => {
         if (hint) {
           setFocusedHint(hint)
@@ -994,10 +1008,13 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         }
       },
       onHintFocused: setFocusedHint,
-      target: () => walkTargetRef.current,
-      speedMultiplier: () => walkSpeed ?? 1,
+      speedMultiplier: () => walkSpeedRef.current ?? 1,
     })
     walkControlRef.current = control
+    if (pendingWalkTargetRef.current) {
+      control.walkTo(pendingWalkTargetRef.current)
+      pendingWalkTargetRef.current = null
+    }
     return control.stop
     // selectedPlace is read once at the start; App stops walking when the place changes.
   }, [walking])
