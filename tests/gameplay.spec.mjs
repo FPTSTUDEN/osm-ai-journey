@@ -516,8 +516,17 @@ test('walk mode: edge arrows appear for saved places off-screen', async ({ page 
   await actions.getByRole('button', { name: 'Walk', exact: true }).click()
   await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
 
+  const mapCanvas = page.locator('.map-canvas')
+  const traveller = page.locator('.map-canvas .traveller-map-marker')
+  const atStart = await traveller.getAttribute('data-coordinates')
+
   const edgeArrow = page.locator('.edge-arrow').first()
   await page.keyboard.down('w')
+  // Wait until the traveller has actually moved away from the café, so the café is off-screen behind.
+  await expect.poll(async () => {
+    const coords = await traveller.getAttribute('data-coordinates')
+    return coords !== atStart
+  }, { timeout: 10_000 }).toBe(true)
   await expect(edgeArrow).toBeVisible({ timeout: 15_000 })
   await page.keyboard.up('w')
 
@@ -563,4 +572,84 @@ test('walk mode: tap-to-walk walks to a clicked point along the street graph', a
   await expect(mapCanvas).toHaveAttribute('data-walk-route', /,/, { timeout: 5_000 })
   await page.keyboard.press('s')
   await expect(mapCanvas).not.toHaveAttribute('data-walk-route', /,/)
+})
+
+test('walk mode: rewinding to a checkpoint restores where the traveller stood', async ({ page }) => {
+  // Real OpenFreeMap tiles around the café in Tokyo. Visual-novel mode so story stops can be rewound.
+  test.setTimeout(150_000)
+  await page.goto('/')
+  await page.evaluate(() => {
+    const key = 'osm-ai-journey.settings.v1'
+    const saved = JSON.parse(localStorage.getItem(key) || '{}')
+    saved.storyPresentationMode = 'visual-novel'
+    saved.llmBaseUrl = 'https://llm.test/v1'
+    saved.llmModel = 'mock'
+    localStorage.setItem(key, JSON.stringify(saved))
+  })
+  await page.reload()
+  // Mock a successful model reply so companion stops are created.
+  await page.route('https://llm.test/v1/chat/completions', async (route) => {
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'OK' } }] })
+    })
+  })
+  await arriveAtCafe(page, { model: true })
+
+  const actions = page.getByRole('group', { name: 'Actions' })
+  const composer = page.getByPlaceholder(/Speak freely/)
+  const traveller = page.locator('.map-canvas .traveller-map-marker')
+
+  // Send a message to create the first story stop at the café.
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  await composer.focus()
+  await page.keyboard.type('hello')
+  await page.locator('.composer button[type=submit]').click()
+  await page.waitForTimeout(1000)
+
+  // Walk away from the café and stop. The position is saved with the journey.
+  await page.keyboard.down('w')
+  await page.waitForTimeout(1000)
+  await page.keyboard.up('w')
+  await page.waitForTimeout(500)
+  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  const stoppedAt = await traveller.getAttribute('data-coordinates')
+
+  // Send a message to create a stop at the stopped position.
+  await composer.focus()
+  await page.keyboard.type('hello again')
+  await page.locator('.composer button[type=submit]').click()
+  await page.waitForTimeout(1000)
+
+  // Walk a bit further and stop.
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+  await page.keyboard.down('w')
+  await page.waitForTimeout(1000)
+  await page.keyboard.up('w')
+  await page.waitForTimeout(500)
+  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  const furtherAt = await traveller.getAttribute('data-coordinates')
+  expect(furtherAt).not.toBe(stoppedAt)
+
+  // Send a message to create a stop at the further position, then rewind to the previous stop.
+  await composer.focus()
+  await page.keyboard.type('hello again')
+  await page.locator('.composer button[type=submit]').click()
+  await page.waitForTimeout(1000)
+
+  const prevButton = page.locator('.story-progress-controls button[aria-label="Previous story block"]')
+  await expect(prevButton).toBeEnabled({ timeout: 10_000 })
+  await prevButton.click()
+
+  // Forking back to the previous stop restores the traveller's position there.
+  await composer.focus()
+  await page.keyboard.type('rewind')
+  await page.locator('.composer button[type=submit]').click()
+  await expect(traveller).toHaveAttribute('data-coordinates', stoppedAt, { timeout: 30_000 })
 })
