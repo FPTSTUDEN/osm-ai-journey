@@ -161,6 +161,9 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
   let route: RouteLeg[] | null = null
   let routeProgress: RouteProgress = { leg: 0, walked: 0 }
   let routeTarget: LngLat | null = null
+// The help pill shows when walking starts and hides after 6 s. It comes back once, when the user first
+// holds a walk key in the session (TODO-gameplay.md 4.2 "Walk button").
+let helpReOffered = false
 
   const place = () => {
     if (!graph || !position) return
@@ -361,6 +364,11 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
     const action = KEY_ACTIONS[key]
     if (!action || (key.startsWith('Arrow') && ownsArrowKeys(event.target))) return
+    // Re-show the help pill once, when the user first holds a walk key in the session.
+    if (!helpReOffered) {
+      helpReOffered = true
+      options.onNotice({ kind: 'help', text: WALK_HELP })
+    }
     // A walk key takes over from a tap-to-walk route.
     if (route) clearRoute()
     event.preventDefault()

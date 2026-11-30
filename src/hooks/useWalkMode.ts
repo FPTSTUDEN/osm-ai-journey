@@ -8,7 +8,7 @@ import { useCallback, useMemo, useState } from 'react'
 export type WalkNotice = { kind: 'finding' | 'help' | 'paused' | 'problem'; text: string }
 
 export const WALK_FINDING = 'Finding streets…'
-export const WALK_HELP = 'Walking · W or ↑ to walk · A/D or ←/→ to turn at junctions · S or ↓ to turn around · Esc to stop'
+export const WALK_HELP = 'Walking · W or ↑ to walk · Shift for 2× · A/D or ←/→ to turn at junctions · S or ↓ to turn around · E to step in · Q to focus next hint · Esc to stop'
 
 export function useWalkMode() {
   const [walking, setWalking] = useState(false)

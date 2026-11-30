@@ -146,14 +146,14 @@ The user walks the traveller freely along real streets. Places along the way sho
 
 ### Turning it on and off
 
-- [~] **Walk button.** Add a "Walk" button with a footsteps icon to the map header, next to the Layers button. When on, it shows a pressed state and the map shows a status pill: "Walking · WASD or arrows to move · E to step in · Esc to stop". The pill hides after 6 s and comes back while a key is held for the first time in each session. *The button, pressed state and pill are built. The pill lists only the keys that work today (no E yet), and it doesn't come back while a key is held.*
+- [x] **Walk button.** Add a "Walk" button with a footsteps icon to the map header, next to the Layers button. When on, it shows a pressed state and the map shows a status pill: "Walking · WASD or arrows to move · E to step in · Esc to stop". The pill hides after 6 s and comes back while a key is held for the first time in each session. *The button, pressed state and pill are built. The pill lists W, Shift, A/D, S, E, Q and Esc, and comes back when a walk key is first held.*
 - [x] **Starting point.** Walk mode starts at the traveller's current place, snapped to the nearest walkable street within 150 m. If none is within 150 m (or tiles aren't loaded), show "No walkable streets here yet. Zoom in or wait for the map to load."
 - [x] **Zoom.** Turning walk mode on eases the map to zoom 17 (instantly with motion off). Zooming out below 15 pauses walking and shows "Zoom in to keep walking."
 - [x] **Stopping.** Esc, the Walk button, or opening Settings stops walk mode. Typing in the chat box pauses movement while the box has focus. Stopping leaves the traveller where they are (see Position below). *Closing the map and choosing another place stop it too.*
 
 ### Controls
 
-- [~] **Keyboard.** *W/↑, S/↓, A/D/←/→, Shift and Esc work; E and Q wait for hints. Arrow keys are left to controls that use them (radio groups, tabs, the resize handle).*
+- [x] **Keyboard.** *W/↑, S/↓, A/D/←/→, Shift and Esc work; E steps into the focused hint and Q focuses the next hint. Arrow keys are left to controls that use them (radio groups, tabs, the resize handle).*
 
   | Key | Action |
   |---|---|

@@ -194,6 +194,9 @@ test('walk mode: the traveller walks the loaded streets with the keys, typing do
   // Once on a street, the pill shows the keys (and hides again after 6 s).
   await expect(page.locator('.walk-status-pill')).toContainText('Walking')
   await expect(page.locator('.walk-status-pill kbd', { hasText: 'Esc' })).toBeVisible()
+  await expect(page.locator('.walk-status-pill kbd', { hasText: 'Shift' })).toBeVisible()
+  await expect(page.locator('.walk-status-pill kbd', { hasText: 'E' })).toBeVisible()
+  await expect(page.locator('.walk-status-pill kbd', { hasText: 'Q' })).toBeVisible()
 
   const mapCanvas = page.locator('.map-canvas')
   const marker = page.locator('.map-canvas .traveller-map-marker')

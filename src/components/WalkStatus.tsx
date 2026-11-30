@@ -21,7 +21,7 @@ export function WalkStatus({ notice }: { notice: WalkNotice | null }) {
     <div className="walk-status" role="status" aria-live="polite">
       {visible && <p className={`walk-status-pill walk-status-pill--${visible.kind}`}>
         {visible.kind === 'help'
-          ? <><span className="walk-status-keys" aria-hidden="true"><span>Walking ·</span><span><kbd>W</kbd> walk</span><span><kbd>A</kbd><kbd>D</kbd> turn</span><span><kbd>S</kbd> turn around</span><span><kbd>Esc</kbd> stop</span></span><span className="sr-only">{visible.text}</span></>
+          ? <><span className="walk-status-keys" aria-hidden="true"><span>Walking ·</span><span><kbd>W</kbd> walk</span><span><kbd>Shift</kbd> 2×</span><span><kbd>A</kbd><kbd>D</kbd> turn</span><span><kbd>S</kbd> turn around</span><span><kbd>E</kbd> step in</span><span><kbd>Q</kbd> next hint</span><span><kbd>Esc</kbd> stop</span></span><span className="sr-only">{visible.text}</span></>
           : visible.text}
       </p>}
     </div>
