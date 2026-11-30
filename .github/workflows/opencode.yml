@@ -46,6 +46,10 @@ jobs:
       - name: Copy CI rules and report script
         run: cp .github/opencode-ci.md .github/opencode-report.sh "$RUNNER_TEMP/"
 
+      # The agent has no clock of its own: the CI rules tell it to check minutes used against this before each test run.
+      - name: Note the start time
+        run: echo "OPENCODE_RUN_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
       # A local copy of anomalyco/opencode/github@github-v1.2.28 whose version lookup can't fail the run (see its
       # description). Local actions are read when the step starts, before the PR branch is checked out.
       - name: Run opencode
@@ -74,7 +78,8 @@ jobs:
       - name: Save unpushed work
         if: failure() || cancelled()
         run: |
-          git add -A
+          # Leave out what the agent's own checks produce: lock files from `npm install` and Playwright's test-results.
+          git add -A -- . ':!package-lock.json' ':!test-results'
           git diff --cached --binary > "$RUNNER_TEMP/opencode-work.patch"
           git diff --cached --name-only > "$RUNNER_TEMP/opencode-work-files.txt"
           if [ -s "$RUNNER_TEMP/opencode-work.patch" ]; then echo "Saved $(wc -l < "$RUNNER_TEMP/opencode-work-files.txt") changed files"; else echo "No uncommitted changes"; fi
