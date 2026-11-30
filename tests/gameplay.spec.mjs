@@ -307,7 +307,8 @@ test('walk mode: the follow camera stays behind the traveller while walking', as
     return value ? Number(value.replace('deg', '')) : null
   })
   expect(travellerBearing).not.toBeNull()
-  expect(Math.abs(cameraBearing - Math.round(travellerBearing))).toBeLessThanOrEqual(2)
+  const bearingDiff = ((cameraBearing - Math.round(travellerBearing) + 540) % 360) - 180
+  expect(Math.abs(bearingDiff)).toBeLessThanOrEqual(2)
 })
 
 test('walk mode: with motion off the camera stays flat and north-up', async ({ page }) => {
@@ -431,7 +432,6 @@ test('walk mode: E opens a hint card with place info and action buttons', async 
   await expect(card).toHaveCount(0)
 
   // Esc again stops walking.
-  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
   await page.keyboard.press('Escape')
   await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
   await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
