@@ -623,6 +623,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const loadedPlacesRef = useRef<Place[]>([])
   const visitedIdsRef = useRef<Set<string>>(new Set())
   const edgeArrowMarkersRef = useRef<Marker[]>([])
+  const recomputeRef = useRef<(() => void) | null>(null)
   /** Tap-to-walk destination: the traveller walks here automatically when set. */
 
   /** Tilt for arrival fly-ins: only with 3D buildings, motion on, and the online style (archives have no heights). */
@@ -960,6 +961,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       onStop: (problem) => onWalkStopRef.current?.(problem),
       onNotice: (notice) => onWalkNoticeRef.current?.(notice),
       onJunctions: setJunctions,
+      onCameraMoved: () => recomputeRef.current?.(),
       onPath: (path) => {
         const map = mapRef.current
         if (!map || !styleReadyRef.current) return
@@ -1145,6 +1147,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       }
       setEdgeArrows(arrows)
     }
+    recomputeRef.current = recompute
     map.on('moveend', recompute)
     recompute()
     return () => { map.off('moveend', recompute) }

@@ -36,6 +36,8 @@ type Options = {
   onNotice: (notice: WalkNotice | null) => void
   /** Called whenever the junctions ahead change (including when none). */
   onJunctions: (junctions: JunctionAhead[]) => void
+  /** Called whenever the camera moves (easeTo or jumpTo) so consumers can recompute overlays like edge arrows. */
+  onCameraMoved?: () => void
   /** When true the companion trails ~150 ms behind the traveller; otherwise it stays alongside. */
   companionFollows: boolean
   /** Walking speed multiplier from the user's setting (stroll=0.5, normal=1, brisk=2). Defaults to 1. */
@@ -216,28 +218,31 @@ let helpReOffered = false
       if (turned) {
         lastCameraBearing = bearing
         map.easeTo({ center: coordinates, bearing, pitch: 55, duration: 300 })
+        options.onCameraMoved?.()
       } else if (!map.isMoving()) {
         const moved = !lastCameraCentre || metresBetween(lastCameraCentre, coordinates) > 8
         if (moved) {
           lastCameraCentre = coordinates
           map.jumpTo({ center: coordinates })
+          options.onCameraMoved?.()
         }
       }
     } else {
-      keepInView(coordinates)
+      if (keepInView(coordinates)) options.onCameraMoved?.()
     }
   }
 
   // Recentre when the traveller gets within 20% of the map edge (the follow camera comes later).
-  const keepInView = (coordinates: LngLat) => {
-    if (map.isMoving()) return
+  const keepInView = (coordinates: LngLat): boolean => {
+    if (map.isMoving()) return false
     const container = map.getContainer()
     const point = map.project(coordinates)
     const marginX = container.clientWidth * 0.2
     const marginY = container.clientHeight * 0.2
-    if (point.x >= marginX && point.x <= container.clientWidth - marginX && point.y >= marginY && point.y <= container.clientHeight - marginY) return
+    if (point.x >= marginX && point.x <= container.clientWidth - marginX && point.y >= marginY && point.y <= container.clientHeight - marginY) return false
     if (options.motionEnabled()) map.easeTo({ center: coordinates, duration: 400 })
     else map.jumpTo({ center: coordinates })
+    return true
   }
 
   // Record where the traveller just moved to, so the walked path can be drawn and saved.
