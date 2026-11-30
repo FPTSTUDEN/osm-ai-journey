@@ -42,9 +42,9 @@ jobs:
           git config --global user.email "126749897+FPTSTUDEN@users.noreply.github.com"
 
       # The action checks out the PR branch before the agent starts, and older branches don't have these files.
-      # Copy main's versions outside the repo so the same rules and report script are used on every branch.
-      - name: Copy CI rules and report script
-        run: cp .github/opencode-ci.md .github/opencode-report.sh "$RUNNER_TEMP/"
+      # Copy main's versions outside the repo so the same rules and scripts are used on every branch.
+      - name: Copy CI rules and scripts
+        run: cp .github/opencode-ci.md .github/opencode-report.sh .github/opencode-cleanup.sh "$RUNNER_TEMP/"
 
       # The agent has no clock of its own: the CI rules tell it to check minutes used against this before each test run.
       - name: Note the start time
@@ -72,6 +72,19 @@ jobs:
           model: nim/nvidia/nemotron-3.5-super-vl-120b-a12b
           use_github_token: true
           mentions: "oc,nim,opencode"
+
+      # The action commits and pushes the agent's changes itself, so a rule like "don't commit lock files or
+      # test-results" can't be left to the agent (it kept doing it): this step takes them out with a follow-up commit
+      # and says so on the PR.
+      - name: Remove files that shouldn't be committed
+        if: steps.opencode.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash "$RUNNER_TEMP/opencode-cleanup.sh"
 
       # Any error in the action (including its final commit or push) fails the run and the runner is thrown away.
       # Keep the agent's uncommitted changes as a patch: download the artifact, then `git apply opencode-work.patch`.
