@@ -226,3 +226,7 @@ __marimo__/
 # JavaScript tooling
 node_modules/
 dist/
+
+# Playwright output, written by every browser test run (kept out of commits so test runs don't change the repo).
+test-results/
+playwright-report/
