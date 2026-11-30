@@ -526,3 +526,35 @@ test('walk mode: edge arrows appear for saved places off-screen', async ({ page 
   await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
   await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
 })
+
+test('walk mode: tap-to-walk walks to a clicked point along the street graph', async ({ page }) => {
+  // Real OpenFreeMap tiles around the café in Tokyo.
+  test.setTimeout(120_000)
+  await arriveAtCafe(page)
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  const mapCanvas = page.locator('.map-canvas')
+  const mapCentre = async () => {
+    const value = await mapCanvas.getAttribute('data-map-center')
+    const [lng, lat] = value.split(',').map(Number)
+    return { lng, lat }
+  }
+  const beforeCentre = await mapCentre()
+
+  // Click on the map background to walk there.
+  await mapCanvas.click({ position: { x: 100, y: 100 } })
+
+  // The traveller starts walking toward the clicked point.
+  await expect(page.locator('.walk-status-pill')).toContainText('Walking')
+  await page.waitForTimeout(2000)
+  const afterCentre = await mapCentre()
+  // Walking toward the tap target moved the traveller, and the camera followed.
+  expect(afterCentre).not.toEqual(beforeCentre)
+
+  // Esc stops walking.
+  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
+})

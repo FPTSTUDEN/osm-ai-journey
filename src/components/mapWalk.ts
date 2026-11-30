@@ -1,6 +1,6 @@
 import type { GeoJSONFeature, Map as MapLibreMap } from 'maplibre-gl'
 import type { Place } from '../types/domain'
-import { buildStreetGraph, junctionsAhead, metresBetween, nameStreetLines, positionPoint, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type NameLine, type StreetGraph, type StreetLine, type TrailPoint, type Turn, type WalkPosition } from '../providers/streetGraph'
+import { buildStreetGraph, junctionsAhead, metresBetween, nameStreetLines, positionPoint, shortestPath, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type NameLine, type StreetGraph, type StreetLine, type TrailPoint, type Turn, type WalkPosition } from '../providers/streetGraph'
 import { selectHints, type Hint } from '../providers/hints'
 import { WALK_HELP, type WalkNotice } from '../hooks/useWalkMode'
 
@@ -40,6 +40,8 @@ type Options = {
   companionFollows: boolean
   /** Walking speed multiplier from the user's setting (stroll=0.5, normal=1, brisk=2). Defaults to 1. */
   speedMultiplier?: () => number
+  /** Destination the traveller walks toward automatically (tap-to-walk). When set, keys are ignored. */
+  target?: () => LngLat | null
   /** Loaded places, used to compute hints for places ahead or to either side. */
   places: () => Place[]
   /** Saved "Want to go" places, shown from farther away and with a gold outline. */
@@ -157,6 +159,11 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
   // How long the last graph rebuild took, in milliseconds. Used to decide whether to defer
   // the rebuild off the main thread (TODO-gameplay.md 4.2 "Update as the user walks").
   let graphBuildMs = 0
+  // Tap-to-walk: the destination the traveller walks toward automatically, the shortest-path
+  // edge IDs to get there, and the index of the edge the traveller is currently on.
+  let target: LngLat | null = null
+  let targetPath: number[] = []
+  let targetPathIndex = 0
 
   const place = () => {
     if (!graph || !position) return
@@ -198,6 +205,32 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
     if (!graph || !position) return null
     const current = positionPoint(graph, position).coordinates
     return options.companionFollows ? trailPointAt(trail, now - COMPANION_LAG_MS) ?? current : current
+  }
+
+  // When tap-to-walk is active, compute the shortest path from the traveller's current edge to the
+  // nearest edge below the target. Stored as edge IDs so the tick can walk along them one at a time.
+  const computeTargetPath = (): void => {
+    if (!graph || !position || !options.target) return
+    const destination = options.target()
+    if (!destination) {
+      target = null
+      targetPath = []
+      targetPathIndex = 0
+      return
+    }
+    const snapped = snapToStreet(graph, destination, 150)
+    if (!snapped) {
+      target = null
+      targetPath = []
+      targetPathIndex = 0
+      return
+    }
+    target = destination
+    const fromNode = graph.edges[position.edge].from
+    const toNode = graph.edges[snapped.edge].from
+    const path = shortestPath(graph, fromNode, toNode)
+    targetPath = path ?? []
+    targetPathIndex = 0
   }
 
   // With 3D buildings and motion on, the camera stays behind the traveller: tilted 55°, turned to the walking
@@ -270,7 +303,27 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
       paused = false
       options.onNotice(null)
     }
-    if (forward) {
+    // Tap-to-walk: when a target is set, compute (or recompute) the path and walk toward it automatically.
+    if (options.target) {
+      const destination = options.target()
+      if (destination && (!target || metresBetween(destination, target) > 1)) {
+        target = destination
+        targetPath = []
+        targetPathIndex = 0
+      }
+      if (target && targetPath.length === 0) computeTargetPath()
+    }
+    if (target && targetPath.length > 0) {
+      forward = true
+      const speedMultiplier = options.speedMultiplier ? options.speedMultiplier() : 1
+      const arrived = walkTargetStep(seconds, speedMultiplier, fast)
+      if (arrived) {
+        options.onNotice({ kind: 'help', text: 'Arrived.' })
+        options.onStop()
+      } else {
+        reportJunctions()
+      }
+    } else if (forward) {
       const speedMultiplier = options.speedMultiplier ? options.speedMultiplier() : 1
       const step = walkAlong(graph, position, WALK_METRES_PER_SECOND * speedMultiplier * (fast ? 2 : 1) * seconds, pendingTurn)
       if (step.turned) pendingTurn = null
@@ -291,6 +344,52 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
     if (forward || paused || (trail.length > 0 && now - trail[trail.length - 1].time < COMPANION_LAG_MS)) {
       frame = requestAnimationFrame(tick)
     }
+  }
+
+  // Walk along the precomputed target path, one edge at a time. Returns true when the target is reached.
+  const walkTargetStep = (seconds: number, speedMultiplier: number, fast: boolean): boolean => {
+    if (targetPath.length === 0 || targetPathIndex >= targetPath.length) return true
+    const step = WALK_METRES_PER_SECOND * speedMultiplier * (fast ? 2 : 1) * seconds
+    const edgeId = targetPath[targetPathIndex]
+    const edge = graph.edges[edgeId]
+
+    // Ensure the traveller is on this edge; enter from the nearest node if not.
+    if (position.edge !== edgeId) {
+      const here = positionPoint(graph, position).coordinates
+      const distFrom = metresBetween(graph.nodes[edge.from], here)
+      const distTo = metresBetween(graph.nodes[edge.to], here)
+      position = enter(graph, edgeId, distFrom <= distTo ? edge.from : edge.to)
+      place()
+      recordPath()
+    }
+
+    // Walk along this edge, but not past its end.
+    const currentEdge = graph.edges[position.edge]
+    const remaining = position.direction === 1 ? currentEdge.length - position.along : position.along
+    const walkMetres = Math.min(step, remaining)
+    const walkStep = walkAlong(graph, position, walkMetres, null)
+    position = walkStep.position
+    place()
+    recordPath()
+
+    // If we reached the end of this edge, move to the next one in the path.
+    const atEnd = position.direction === 1 ? position.along >= currentEdge.length : position.along <= 0
+    if (atEnd && walkMetres >= remaining) {
+      targetPathIndex += 1
+      if (targetPathIndex >= targetPath.length) {
+        // Arrived at the final edge's end node.
+        forward = false
+        target = null
+        targetPath = []
+        targetPathIndex = 0
+        return true
+      }
+      const currentNode = position.direction === 1 ? currentEdge.to : currentEdge.from
+      position = enter(graph, targetPath[targetPathIndex], currentNode)
+      place()
+      recordPath()
+    }
+    return false
   }
 
   function reportJunctions() {
@@ -341,6 +440,8 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
       }
       return
     }
+    // Tap-to-walk: while walking toward a target, ignore walk keys (WASD/arrows).
+    if (target) return
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
     const action = KEY_ACTIONS[key]
     if (!action || (key.startsWith('Arrow') && ownsArrowKeys(event.target))) return

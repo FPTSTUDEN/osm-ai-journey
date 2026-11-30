@@ -77,6 +77,7 @@ type MapCanvasProps = {
   dayPhase: DayPhase
   /** Walk mode (TODO-gameplay.md 4.2): the traveller walks the loaded streets with the keyboard. */
   walking?: boolean
+  onWalkStart?: () => void
   onWalkStop?: (problem?: string) => void
   onWalkNotice?: (notice: WalkNotice | null) => void
   /** The walker's final position when walking stops, so the journey can restore it on reload. */
@@ -534,6 +535,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const travellerPosRef = useRef<{ coordinates: LngLat; bearing: number; streetName: string } | null>(null)
   const activeArchiveKeyRef = useRef<string | null>(null)
   const onPlaceSelectedRef = useRef(onPlaceSelected)
+  const onWalkStartRef = useRef(onWalkStart)
+  const walkingRef = useRef(walking)
   const onPlacesLoadedRef = useRef(onPlacesLoaded)
   const onMapStatusChangeRef = useRef(onMapStatusChange)
   const onViewportChangeRef = useRef(onViewportChange)
@@ -590,6 +593,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   onWalkedPathRef.current = onWalkedPath
   onNarrationPositionRef.current = onNarrationPosition
   onNarrationHintsRef.current = onNarrationHints
+  onWalkStartRef.current = onWalkStart
+  walkingRef.current = walking
   const routeStyleRef = useRef(routeStyle)
   const routeColorRef = useRef(routeColor)
   const companionColorRef = useRef(companionColor)
@@ -607,6 +612,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const loadedPlacesRef = useRef<Place[]>([])
   const visitedIdsRef = useRef<Set<string>>(new Set())
   const edgeArrowMarkersRef = useRef<Marker[]>([])
+  /** Tap-to-walk destination: the traveller walks here automatically when set. */
+  const walkTargetRef = useRef<LngLat | null>(null)
 
   /** Tilt for arrival fly-ins: only with 3D buildings, motion on, and the online style (archives have no heights). */
   const arrivalPitch = () => lookRef.current.buildings3d && motionEnabledRef.current && !activeArchiveKeyRef.current ? ARRIVAL_PITCH : undefined
@@ -691,6 +698,11 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const handleClick = (event: MapMouseEvent) => {
       const hit = placeAt(event.point)
       if (hit) { clearHover(); onPlaceSelectedRef.current(hit.place) }
+      else {
+        // Tap-to-walk: click on map background walks to that point along the street graph.
+        walkTargetRef.current = [event.lngLat.lng, event.lngLat.lat]
+        if (!walkingRef.current) onWalkStartRef.current?.()
+      }
     }
 
     // Hover card: name and category of the place under the pointer, after a short pause. Mouse/trackpad only.
@@ -982,6 +994,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         }
       },
       onHintFocused: setFocusedHint,
+      target: () => walkTargetRef.current,
       speedMultiplier: () => walkSpeed ?? 1,
     })
     walkControlRef.current = control
