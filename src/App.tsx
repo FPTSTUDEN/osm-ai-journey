@@ -138,8 +138,6 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
   const canTalk = narrationMode === 'ai' && Boolean(settings.llmBaseUrl.trim() && settings.llmModel.trim())
   const placeActivity = currentPlaceActivity(messages, selectedPlace?.id)
   const walk = useWalkMode()
-  // Walk mode needs a keyboard until tap-to-walk is built (TODO-gameplay.md 4.2 "Phones and touch").
-  const [hasKeyboard] = useState(() => !window.matchMedia('(hover: none) and (pointer: coarse)').matches)
 
   // Where the traveller stopped walking between places. Saved with the journey and each checkpoint, so reloading or
   // rewinding restores where they were standing (TODO-gameplay.md 4.2 "Position"). Arriving at a place clears it.
@@ -192,7 +190,9 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
     toggleSavedPlace(place)
   }, [toggleSavedPlace])
   const mapOpen = storyPanels.includes('map')
-  const walkAvailable = hasKeyboard && Boolean(selectedPlace)
+  // Walk is available on any device: on desktop the keys drive it, on phones the Walk button starts it and a tap on
+  // the map walks there (TODO-gameplay.md 4.2 "Phones and touch").
+  const walkAvailable = Boolean(selectedPlace)
   const walkActionState = walkAvailable ? (walk.walking ? 'on' : 'off') : storyMode && !mapOpen ? 'open-map' : undefined
   const doActions = availableDoActions(selectedPlace, { ...placeActivity, walk: walkActionState })
   const storyOpening = storyMode && !selectedPlace && !messages.some((entry) => entry.role === 'user' || entry.role === 'action')

@@ -1265,6 +1265,12 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 .map-walk-button { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid #496b5a; border-radius: 8px; background: #172921; color: #c8d7ca; font-size: 11px; white-space: nowrap; }
 .map-walk-button:hover { border-color: #9cbd83; color: #d5ef9a; }
 .map-walk-button[aria-pressed='true'] { border-color: #9cbd83; background: #c5e3a42b; color: #d5ef9a; }
+/* Phones (≤520px): the Walk button is 44px tall and, while walking, shows "Stop" with a red-brown border
+   replacing Esc (TODO-gameplay.md 4.2 "Phones and touch"). */
+@media (max-width: 520px) {
+  .map-walk-button { height: 44px; padding: 0 14px; font-size: 12px; }
+  .map-walk-button[aria-pressed='true'] { border-color: #e49a86; }
+}
 .walk-status { position: absolute; z-index: 4; top: 52px; left: 50%; display: flex; justify-content: center; width: max-content; max-width: calc(100% - 24px); transform: translateX(-50%); pointer-events: none; }
 .walk-status-pill { display: flex; align-items: center; min-height: 32px; margin: 0; padding: 5px 12px; border: 1px solid #496b5a; border-radius: 999px; background: #12201ceb; color: #cdd8ce; font-size: 11px; line-height: 1.3; box-shadow: 0 10px 26px #07110d99; backdrop-filter: blur(14px); animation: walk-status-in 160ms ease-out; }
 .walk-status-pill--paused, .walk-status-pill--problem { border-color: #e3c48a; color: #e3c48a; }
