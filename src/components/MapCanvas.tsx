@@ -1,8 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
-import type { DataDrivenPropertyValueSpecification, ExpressionSpecification, GeoJSONFeature, Map as MapLibreMap, MapMouseEvent, Marker, StyleSpecification } from 'maplibre-gl'
-import { Protocol, TileType } from 'pmtiles'
+import type { DataDrivenPropertyValueSpecification, GeoJSONFeature, Map as MapLibreMap, MapMouseEvent, Marker } from 'maplibre-gl'
+import { Protocol } from 'pmtiles'
 import { OPENFREEMAP_STYLE } from '../providers/config'
 import type { LocalPmtilesArchive } from '../providers/localPmtiles'
 import { deduplicatePlaces, placeFromFeature } from '../providers/localPlaceIndex'
@@ -14,9 +14,20 @@ import type { MapBounds } from '../providers/placeFilters'
 import type { DayPhase, MapLook } from '../providers/mapLook'
 import { routeLineAppearance, travellerMarkerBearing, type CompanionMarker, type LabelDensity, type LabelLanguage, type PlaceIconStyle, type RoadEmphasis, type RouteColor, type RouteStyle, type TravellerMarker, type VisitedMarkers } from '../providers/mapStyle'
 import { forgetStyleState, setBuildings3d, setExploredGlow, setFlowingRoutes, setGlobe, setHillshade, setPalette, setRoadEmphasis, setTimeTint, setVignette } from './mapLookEffects'
-import { drawFogCanvas, forgetMapStyleEffects, labelTextFieldExpression, setMapLabelStyle, setPlaceIconStyle, type FogClearance, type FogRouteClearance } from './mapStyleEffects'
+import { drawFogCanvas, forgetMapStyleEffects, setMapLabelStyle, setPlaceIconStyle, type FogClearance, type FogRouteClearance } from './mapStyleEffects'
 import { createTravellerMarkerElement } from './travellerMarker'
 import { closeCompanionCard, createCompanionMarkerElement, updateCompanionMarkerElement } from './companionMarker'
+import { applyRouteLinePaint, ARRIVAL_PITCH, FLOW_LAYER_ID } from './mapRouteLines'
+import { localArchiveStyle } from './localArchiveStyle'
+import {
+  type OverlayKind,
+  HIGHLIGHT_SOURCE, HIGHLIGHT_LAYERS,
+  SAVED_SOURCE, SAVED_LAYERS,
+  overlayCollection,
+  applyHighlightLayers, removeHighlightLayers,
+  applySavedPlacesLayers, removeSavedPlacesLayers,
+} from './mapOverlays'
+import { legFeatureCollection, visitedIconCanvas, visitedPhotoIconId, ensureVisitedIcon } from './mapVisitedMarkers'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl)
@@ -71,196 +82,6 @@ type MapCanvasProps = {
   highlightSuggestedBy: string | null
   highlightColor: string
   dayPhase: DayPhase
-}
-
-/** Camera tilt on arrival when 3D buildings are on. */
-const ARRIVAL_PITCH = 50
-const FLOW_LAYER_ID = 'look-flow-line'
-
-function applyRouteLinePaint(map: MapLibreMap, lineId: string, underlayId: string, appearance: ReturnType<typeof routeLineAppearance>) {
-  if (map.getLayer(lineId)) {
-    map.setPaintProperty(lineId, 'line-color', appearance.color)
-    map.setPaintProperty(lineId, 'line-width', appearance.width)
-    map.setPaintProperty(lineId, 'line-opacity', appearance.opacity)
-    map.setPaintProperty(lineId, 'line-blur', appearance.blur ?? 0)
-    map.setPaintProperty(lineId, 'line-dasharray', appearance.dasharray)
-  }
-  if (map.getLayer(underlayId)) {
-    map.setPaintProperty(underlayId, 'line-color', appearance.underlay?.color ?? appearance.color)
-    map.setPaintProperty(underlayId, 'line-width', appearance.underlay?.width ?? 0)
-    map.setPaintProperty(underlayId, 'line-opacity', appearance.underlay?.opacity ?? 0)
-    map.setPaintProperty(underlayId, 'line-blur', appearance.underlay?.blur ?? 0)
-  }
-}
-
-/** Overlay layers whose features stand for a known `Place` (looked up by the feature's `placeId`), not raw map data. */
-type OverlayKind = 'highlight' | 'saved' | 'visited'
-const HIGHLIGHT_SOURCE = 'place-highlights'
-const HIGHLIGHT_LAYERS = ['place-highlights-halo', 'place-highlights-dot', 'place-highlights-label'] as const
-/** The style's own POI icons are faded while a highlight is active, so the matches stand out. */
-const DIMMED_OPACITY = 0.3
-const SAVED_SOURCE = 'saved-places'
-const SAVED_LAYERS = ['saved-places-ring', 'saved-places-dot', 'saved-places-label'] as const
-const SAVED_COLOR = '#f2c46d'
-
-/** The style's label font, if it has glyphs. Local archive styles have none, so overlays there get no labels. */
-function styleFont(map: MapLibreMap) {
-  const style = map.getStyle()
-  if (!style.glyphs) return undefined
-  return style.layers.flatMap((layer) => layer.type === 'symbol' && Array.isArray(layer.layout?.['text-font']) ? [layer.layout['text-font'] as string[]] : [])[0]
-}
-
-function overlayCollection(places: Place[], kind: OverlayKind, focusId: string | null) {
-  return {
-    type: 'FeatureCollection' as const,
-    features: places.map((place) => ({ type: 'Feature' as const, properties: { overlay: kind, placeId: place.id, name: place.name, 'name:en': place.englishName ?? '', name_int: place.internationalName ?? '', focus: place.id === focusId }, geometry: { type: 'Point' as const, coordinates: place.coordinates } })),
-  }
-}
-
-function localArchiveStyle(archive: LocalPmtilesArchive): StyleSpecification {
-  const sourceKey = archive.pmtiles.source.getKey()
-  const sourceUrl = `pmtiles://${sourceKey}`
-  const sources: StyleSpecification['sources'] = archive.tileType === TileType.Mvt
-    ? { offline: { type: 'vector', url: sourceUrl, bounds: archive.bounds, minzoom: archive.minZoom, maxzoom: archive.maxZoom, attribution: 'Local PMTiles archive' } }
-    : { offline: { type: 'raster', tiles: [`${sourceUrl}/{z}/{x}/{y}`], bounds: archive.bounds, minzoom: archive.minZoom, maxzoom: archive.maxZoom, tileSize: 256, attribution: 'Local PMTiles archive' } }
-  const layers: StyleSpecification['layers'] = [{ id: 'offline-background', type: 'background', paint: { 'background-color': '#132b26' } }]
-
-  if (archive.tileType !== TileType.Mvt) {
-    layers.push({ id: 'offline-raster', type: 'raster', source: 'offline', paint: { 'raster-opacity': 1 } })
-    return { version: 8, sources, layers }
-  }
-
-  for (const sourceLayer of archive.vectorLayers) {
-    const layerName = sourceLayer.toLowerCase()
-    const layerId = sourceLayer.replace(/[^a-zA-Z0-9_-]/g, '-') || 'layer'
-    let styled = false
-    if (/water|ocean|lake|landcover|landuse|park|building|earth|land/.test(layerName)) {
-      styled = true
-      layers.push({
-        id: `offline-fill-${layerId}`,
-        type: 'fill',
-        source: 'offline',
-        'source-layer': sourceLayer,
-        paint: { 'fill-color': /water|ocean|lake/.test(layerName) ? '#315d66' : /building/.test(layerName) ? '#536258' : '#263f35', 'fill-opacity': 0.9 },
-      })
-    }
-    if (/road|transport|waterway|boundary|rail|path|bridge|tunnel/.test(layerName)) {
-      styled = true
-      layers.push({
-        id: `offline-line-${layerId}`,
-        type: 'line',
-        source: 'offline',
-        'source-layer': sourceLayer,
-        paint: { 'line-color': /waterway/.test(layerName) ? '#4c8490' : '#b4c58e', 'line-width': 1.5, 'line-opacity': 0.8 },
-      })
-    }
-    if (!styled) {
-      layers.push(
-        { id: `offline-fill-${layerId}`, type: 'fill', source: 'offline', 'source-layer': sourceLayer, filter: ['==', '$type', 'Polygon'], paint: { 'fill-color': '#31483a', 'fill-opacity': 0.8 } },
-        { id: `offline-line-${layerId}`, type: 'line', source: 'offline', 'source-layer': sourceLayer, filter: ['==', '$type', 'LineString'], paint: { 'line-color': '#9daf82', 'line-width': 1.2, 'line-opacity': 0.8 } },
-        { id: `offline-point-${layerId}`, type: 'circle', source: 'offline', 'source-layer': sourceLayer, filter: ['==', '$type', 'Point'], paint: { 'circle-color': '#d5ef9a', 'circle-radius': 2.5 } },
-      )
-    }
-  }
-  return { version: 8, sources, layers }
-}
-
-/**
- * Draw every journey leg. Routed legs are solid; the active leg is highlighted;
- * earlier legs are muted. Unrouted transitions get a dashed faint line so they
- * are visibly not a walking route. Places visited earlier get small dim pins.
- * `hiddenLegId` is left out while its move is being animated.
- */
-function legFeatureCollection(legs: JourneyLeg[], hiddenLegId: string | null = null, visitedMarkers: VisitedMarkers = 'dots', visitedPhotoUrls: Record<string, string> = {}) {
-  const shown = legs.filter((leg) => leg.id !== hiddenLegId)
-  const lines = shown.flatMap((leg) => {
-    const active = leg.id === legs.at(-1)?.id
-    if (leg.routed) {
-      if (!leg.geometry || leg.geometry.length < 2) return []
-      return [{ type: 'Feature' as const, properties: { kind: 'routed', active }, geometry: { type: 'LineString' as const, coordinates: leg.geometry } }]
-    }
-    return [{ type: 'Feature' as const, properties: { kind: 'unrouted', active }, geometry: { type: 'LineString' as const, coordinates: [leg.from?.coordinates ?? leg.to.coordinates, leg.to.coordinates] } }]
-  })
-  const visited = new Map<string, Place>()
-  const current = legs.at(-1)?.to.id
-  for (const leg of legs) for (const place of [leg.from, leg.to]) if (place && place.id !== current && !visited.has(place.id)) visited.set(place.id, place)
-  const pins = [...visited.values()].map((place, index) => ({
-    type: 'Feature' as const,
-    properties: {
-      kind: 'visited', overlay: 'visited', placeId: place.id, name: place.name,
-      markerOrder: index + 1, markerLetter: place.name.trim().charAt(0).toLocaleUpperCase() || '?',
-      photoUrl: visitedPhotoUrls[place.id] ?? '', markerStyle: visitedMarkers,
-    },
-    geometry: { type: 'Point' as const, coordinates: place.coordinates },
-  }))
-  return { type: 'FeatureCollection' as const, features: [...lines, ...pins] }
-}
-
-function visitedIconCanvas(style: VisitedMarkers, label: string, image?: HTMLImageElement) {
-  const canvas = document.createElement('canvas')
-  const size = style === 'dots' ? 24 : 64
-  canvas.width = size
-  canvas.height = size
-  const context = canvas.getContext('2d')!
-  if (image) {
-    context.save()
-    context.beginPath()
-    context.roundRect(3, 3, size - 6, size - 6, 10)
-    context.clip()
-    const scale = Math.max((size - 6) / image.width, (size - 6) / image.height)
-    const width = image.width * scale
-    const height = image.height * scale
-    context.drawImage(image, (size - width) / 2, (size - height) / 2, width, height)
-    context.restore()
-    context.beginPath()
-    context.roundRect(3, 3, size - 6, size - 6, 10)
-    context.strokeStyle = '#f4f1df'
-    context.lineWidth = 4
-    context.stroke()
-    return canvas
-  }
-  if (style === 'dots') {
-    context.beginPath()
-    context.arc(size / 2, size / 2, 8, 0, Math.PI * 2)
-    context.fillStyle = '#88a37b'
-    context.fill()
-    context.strokeStyle = '#12201c'
-    context.lineWidth = 3
-    context.stroke()
-    return canvas
-  }
-  context.beginPath()
-  context.arc(size / 2, size / 2, 27, 0, Math.PI * 2)
-  context.fillStyle = style === 'stamps' ? '#e2d7b5' : '#263a31'
-  context.fill()
-  context.strokeStyle = style === 'stamps' ? '#e2d7b5' : '#b7c99e'
-  context.lineWidth = style === 'stamps' ? 3 : 4
-  if (style === 'stamps') context.setLineDash([4, 3])
-  context.stroke()
-  if (style === 'stamps') {
-    context.beginPath()
-    context.arc(size / 2, size / 2, 21, 0, Math.PI * 2)
-    context.stroke()
-  }
-  context.fillStyle = style === 'stamps' ? '#172521' : '#f1f3e7'
-  context.font = `600 ${label.length > 1 ? 23 : 29}px sans-serif`
-  context.textAlign = 'center'
-  context.textBaseline = 'middle'
-  context.fillText(label, size / 2, size / 2 + 1)
-  return canvas
-}
-
-function visitedPhotoIconId(url: string) {
-  let hash = 2166136261
-  for (let index = 0; index < url.length; index++) hash = Math.imul(hash ^ url.charCodeAt(index), 16777619)
-  return `visited-photo-${(hash >>> 0).toString(36)}`
-}
-
-function ensureVisitedIcon(map: MapLibreMap, id: string, style: VisitedMarkers, label: string) {
-  if (map.hasImage(id)) return
-  const canvas = visitedIconCanvas(style, label)
-  const image = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
-  map.addImage(id, { width: image.width, height: image.height, data: image.data }, { pixelRatio: 2 })
 }
 
 /** Restart the one-shot arrival pulse on a marker element. */
@@ -1071,23 +892,12 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     if (!map || !savedPlaces?.length) return
     const apply = () => {
       if (mapRef.current !== map) return
-      const data = overlayCollection(savedPlaces, 'saved', null)
-      const existing = map.getSource(SAVED_SOURCE) as maplibregl.GeoJSONSource | undefined
-      if (existing) existing.setData(data)
-      else map.addSource(SAVED_SOURCE, { type: 'geojson', data })
-      const font = styleFont(map)
-      const layers: Array<Parameters<MapLibreMap['addLayer']>[0] & { id: string }> = [
-        { id: 'saved-places-ring', type: 'circle', source: SAVED_SOURCE, paint: { 'circle-radius': 7, 'circle-color': '#12201c', 'circle-opacity': 0.85, 'circle-stroke-color': SAVED_COLOR, 'circle-stroke-width': 2.5 } },
-        { id: 'saved-places-dot', type: 'circle', source: SAVED_SOURCE, paint: { 'circle-radius': 2.5, 'circle-color': SAVED_COLOR } },
-      ]
-      if (font) layers.push({ id: 'saved-places-label', type: 'symbol', source: SAVED_SOURCE, minzoom: 13, layout: { 'text-field': labelTextFieldExpression(labelLanguage), 'text-font': font, 'text-size': 11, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 9 }, paint: { 'text-color': SAVED_COLOR, 'text-halo-color': '#12201c', 'text-halo-width': 1.4 } })
-      for (const layer of layers) if (!map.getLayer(layer.id)) map.addLayer(layer)
+      applySavedPlacesLayers(map, savedPlaces, labelLanguage)
     }
     if (styleReadyRef.current) apply()
     return () => {
       if (mapRef.current !== map || !styleReadyRef.current) return
-      for (const id of SAVED_LAYERS) if (map.getLayer(id)) map.removeLayer(id)
-      if (map.getSource(SAVED_SOURCE)) map.removeSource(SAVED_SOURCE)
+      removeSavedPlacesLayers(map)
     }
   }, [savedPlaces, labelLanguage, localArchive, styleGeneration])
 
@@ -1099,36 +909,12 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const dimmed = new Map<string, { icon: DataDrivenPropertyValueSpecification<number> | undefined; text: DataDrivenPropertyValueSpecification<number> | undefined }>()
     const apply = () => {
       if (mapRef.current !== map) return
-      const data = overlayCollection(highlights, 'highlight', highlightFocusRef.current)
-      const existing = map.getSource(HIGHLIGHT_SOURCE) as maplibregl.GeoJSONSource | undefined
-      if (existing) existing.setData(data)
-      else map.addSource(HIGHLIGHT_SOURCE, { type: 'geojson', data })
-      const style = map.getStyle()
-      const font = styleFont(map)
-      const focus: ExpressionSpecification = ['==', ['get', 'focus'], true]
-      const layers: Array<Parameters<MapLibreMap['addLayer']>[0] & { id: string }> = [
-        { id: 'place-highlights-halo', type: 'circle', source: HIGHLIGHT_SOURCE, paint: { 'circle-radius': ['case', focus, 16, 10], 'circle-color': highlightColor, 'circle-opacity': ['case', focus, 0.32, 0.16], 'circle-stroke-color': '#12201c', 'circle-stroke-width': 2.5, 'circle-stroke-opacity': 0.9 } },
-        { id: 'place-highlights-dot', type: 'circle', source: HIGHLIGHT_SOURCE, paint: { 'circle-radius': ['case', focus, 6, 4.5], 'circle-color': highlightColor, 'circle-stroke-color': '#f4f1df', 'circle-stroke-width': 1.5 } },
-      ]
-      if (font) layers.push({ id: 'place-highlights-label', type: 'symbol', source: HIGHLIGHT_SOURCE, minzoom: 13, layout: { 'text-field': labelTextFieldExpression(labelLanguage), 'text-font': font, 'text-size': ['case', focus, 12.5, 11], 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-optional': true, 'text-allow-overlap': true, 'text-ignore-placement': true, 'text-max-width': 9 }, paint: { 'text-color': '#eef4e6', 'text-halo-color': '#12201c', 'text-halo-width': 1.4 } } as Parameters<MapLibreMap['addLayer']>[0] & { id: string })
-      for (const layer of layers) if (!map.getLayer(layer.id)) map.addLayer(layer)
-      for (const layer of style.layers) {
-        if (layer.type !== 'symbol' || !('source-layer' in layer) || layer['source-layer'] !== 'poi' || dimmed.has(layer.id)) continue
-        dimmed.set(layer.id, { icon: map.getPaintProperty(layer.id, 'icon-opacity'), text: map.getPaintProperty(layer.id, 'text-opacity') })
-        map.setPaintProperty(layer.id, 'icon-opacity', DIMMED_OPACITY)
-        map.setPaintProperty(layer.id, 'text-opacity', DIMMED_OPACITY)
-      }
+      applyHighlightLayers(map, highlights, highlightFocusRef.current, highlightColor, labelLanguage, dimmed)
     }
     if (styleReadyRef.current) apply()
     return () => {
       if (mapRef.current !== map || !styleReadyRef.current) return
-      for (const id of HIGHLIGHT_LAYERS) if (map.getLayer(id)) map.removeLayer(id)
-      if (map.getSource(HIGHLIGHT_SOURCE)) map.removeSource(HIGHLIGHT_SOURCE)
-      for (const [id, original] of dimmed) {
-        if (!map.getLayer(id)) continue
-        map.setPaintProperty(id, 'icon-opacity', original.icon ?? 1)
-        map.setPaintProperty(id, 'text-opacity', original.text ?? 1)
-      }
+      removeHighlightLayers(map, dimmed)
     }
   }, [highlightColor, highlights, labelLanguage, localArchive, styleGeneration])
 
