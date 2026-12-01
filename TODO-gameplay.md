@@ -291,10 +291,7 @@ These settle questions the sections above leave open. If anything above disagree
   - The map panel runs from below the header (96px) to above a collapsed dialogue box (236px from the bottom).
   - The collapsed box shows only the latest line (one line, ellipsis) and the action row. The free-text bar is hidden; "Ask {companion}" opens it.
   - Tapping the collapsed line expands the dialogue box and pauses walking. Collapsing it again resumes walking.
-- [ ] **The hint card never covers the traveller.**
-  - Above 1100px, it floats next to its hint, on the side away from the traveller.
-  - At 1100px and below, it docks to the bottom edge of the map, full width, 10px inset.
-  - When docked, the map pans so the traveller stays at least 24px above the card.
+- [~] **The hint card never covers the traveller.** Above 1100px it floats next to its hint; at 1100px and below it docks to the map bottom (10px inset) and the map pans so the traveller stays at least 24px above the card. *CSS docking and map panBy implemented; not specifically browser-tested at small screen size (tests run at desktop).*
 - [ ] **Hints and edge arrows don't overlap.** Hint bubbles use collision avoidance: a bubble that would overlap another, or an edge arrow, is hidden, unless it's the focused hint. The focused hint is always shown.
 
 ### Component specs

@@ -1213,6 +1213,20 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     // Focus the first button so keyboard users can act immediately.
     const firstButton = element.querySelector('button')
     if (firstButton) firstButton.focus()
+    // On small screens the card docks to the map bottom; pan so the traveller
+    // stays at least 24 px above it (TODO-gameplay.md 4.4 "The hint card never covers the traveller").
+    if (window.matchMedia('(max-width: 1100px)').matches) {
+      const travellerPos = travellerPosRef.current?.coordinates ?? walkPosition?.coordinates ?? selectedPlace?.coordinates
+      if (travellerPos) {
+        const point = map.project(travellerPos)
+        const cardBottom = window.innerHeight - 10
+        const cardHeight = element.offsetHeight
+        const travellerMaxY = cardBottom - cardHeight - 24
+        if (point.y > travellerMaxY) {
+          map.panBy([0, point.y - travellerMaxY], { duration: 300 })
+        }
+      }
+    }
     return () => {
       hintCardMarkerRef.current?.remove()
       hintCardMarkerRef.current = null
