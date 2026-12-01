@@ -1103,6 +1103,12 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const focused = hints[0]
     for (const hint of hints) {
       const element = createHintBubbleElement(hint, hint === focused, isTouch)
+      element.onclick = (event) => {
+        event.stopPropagation()
+        setFocusedHint(hint)
+        setHintCardOpen(true)
+        if (walkControlRef.current) walkControlRef.current.walkTo(hint.place.coordinates)
+      }
       const marker = new maplibregl.Marker({ element, anchor: 'bottom', offset: [0, -8] })
         .setLngLat(hint.place.coordinates)
         .addTo(map)
