@@ -576,6 +576,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
           walk={walk}
           walkAvailable={walkAvailable}
           walkSpeed={walkSpeed}
+          narrationMode={narrationMode}
           onWalkPosition={onWalkPosition}
           walkPosition={walkPosition}
           onWalkedPath={onWalkedPath}

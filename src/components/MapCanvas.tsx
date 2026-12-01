@@ -97,6 +97,8 @@ type MapCanvasProps = {
   walkSpeed?: number
   /** The path walked so far while walking (TODO-gameplay.md 4.2 "Visits and journey legs"). */
   onWalkedPath?: (path: Coordinates[]) => void
+  /** Narration mode: 'ai' sends model calls, 'simple' hides the Ask {companion} button. */
+  narrationMode?: 'ai' | 'simple'
 }
 
 /** Camera tilt on arrival when 3D buildings are on. */
@@ -443,7 +445,7 @@ function createEdgeArrowElement(arrow: { place: Place; distance: number; bearing
 
 /** HTML element for a hint card (TODO-gameplay.md 4.2 "Hint card"). Shows place info and action buttons;
  * floating next to the hint on desktop, docked to the map bottom on phones. */
-function createHintCardElement(hint: MapHint, isTouch: boolean, onStepIn: () => void, onLookAround: () => void, onAsk: () => void, onSave: () => void): HTMLElement {
+function createHintCardElement(hint: MapHint, isTouch: boolean, onStepIn: () => void, onLookAround: () => void, onAsk: () => void, onSave: () => void, narrationMode: 'ai' | 'simple'): HTMLElement {
   const element = document.createElement('div')
   element.className = 'hint-card'
   element.style.position = 'absolute'
@@ -480,12 +482,14 @@ function createHintCardElement(hint: MapHint, isTouch: boolean, onStepIn: () => 
   lookAround.onclick = (event) => { event.stopPropagation(); onLookAround() }
   buttons.appendChild(lookAround)
 
-  const ask = document.createElement('button')
-  ask.type = 'button'
-  ask.className = 'hint-card-button'
-  ask.textContent = `Ask {companion}`
-  ask.onclick = (event) => { event.stopPropagation(); onAsk() }
-  buttons.appendChild(ask)
+  if (narrationMode !== 'simple') {
+    const ask = document.createElement('button')
+    ask.type = 'button'
+    ask.className = 'hint-card-button'
+    ask.textContent = `Ask {companion}`
+    ask.onclick = (event) => { event.stopPropagation(); onAsk() }
+    buttons.appendChild(ask)
+  }
 
   const save = document.createElement('button')
   save.type = 'button'
@@ -519,7 +523,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase,             walking = false, onWalkStart, onWalkStop, onWalkNotice, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath, onNarrationHints, onNarrationPosition, walkSpeed }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase,             walking = false, onWalkStart, onWalkStop, onWalkNotice, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath, onNarrationHints, onNarrationPosition, walkSpeed, narrationMode = 'ai' }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -1200,6 +1204,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       () => { onHintLookAround?.(focusedHint.place); setHintCardOpen(false) },
       () => { onHintAsk?.(focusedHint.place); setHintCardOpen(false) },
       () => { onHintSave?.(focusedHint.place); setHintCardOpen(false) },
+      narrationMode,
     )
     const marker = new maplibregl.Marker({ element, anchor: 'top' })
       .setLngLat(focusedHint.place.coordinates)
@@ -1212,7 +1217,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       hintCardMarkerRef.current?.remove()
       hintCardMarkerRef.current = null
     }
-  }, [walking, hintCardOpen, focusedHint, onHintStepIn, onHintLookAround, onHintAsk, onHintSave])
+  }, [walking, hintCardOpen, focusedHint, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, narrationMode])
 
   useEffect(() => {
     const map = mapRef.current
