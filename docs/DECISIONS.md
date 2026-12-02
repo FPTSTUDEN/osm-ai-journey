@@ -51,3 +51,11 @@ Uploaded companion illustrations are stored as image Blobs in IndexedDB and neve
 Scene control never depends on the model. Scenes come from the user's picks, Do actions, fixed keyword lists, place-type vocabulary, the clock at the place and the weather. With AI narration, the chosen scene is sent to the model as `[Scene: …]` with an instruction not to change it, so the story follows the user. One broad Commons fetch serves a place; chip counts, cards and ranking are worked out locally, and at most two targeted keyword searches run per scene change. Search results are checked rather than trusted: photos must match the required values by whole words in their title, description or categories, or by capture time for night and sunset.
 
 A photo opened in the Place panel's detail view only previews as the scene; going back restores the chosen scene. Choosing a scene is done in the Scene panel and with the chips on the photo, and a hand pick locks the scene until the traveller moves to a new place.
+
+## Walk mode is rule-based
+
+Walk mode never depends on the model. Streets come from the loaded vector tiles (`transportation` and `transportation_name` layers), not from an external router, so tapping to walk and walking with the keys work offline. Junctions, street names, hints, edge arrows and narration template lines are all built from map data, place facts, the clock and the weather. With AI narration, template lines are sent to the model for a companion-voice rewrite, but the template stays if the model is slow, fails or the user walks on.
+
+## Street graph from loaded tiles
+
+The street graph is built from the `transportation` and `transportation_name` layers of the vector tiles already on screen (OpenMapTiles classes `path`, `track`, `minor`, `service`, `tertiary`, `secondary`, `primary`), joined within 0.5 m, with bridges and tunnels connected only at their ends. It is rebuilt as tiles load and never calls an external router, so tap-to-walk is instant and works offline.
