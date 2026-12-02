@@ -20,7 +20,7 @@ Loaded only by `.github/workflows/opencode.yml`, so these apply to `oc` comment 
 
 ## Checks
 - Always run `npx tsc -b --noEmit` and `npm run test:unit`.
-- Browser tests: only the ones you fix or write, and only before 12 minutes. Dependencies and Playwright are already installed — do not run `npm install`, `pnpm install` or `playwright install`. Run directly with `timeout 180 npx playwright test tests/<file>.spec.mjs -g "<test name>" --workers=1 --reporter=line 2>&1 | tail -40`, with a name that matches only your tests. Never run the whole suite or a whole file: CI does. At most two fix rounds.
+- Browser tests: only before 12 minutes, and always by name — never run the whole suite or a whole file. Dependencies and Playwright are already installed — do not run `npm install`, `pnpm install` or `playwright install`. Run with `timeout 180 npx playwright test tests/<file>.spec.mjs -g "<test name>" --workers=1 --reporter=line 2>&1 | tail -40`. Use this to: (a) run any existing test that proves a `[~]` item, (b) run a test you just wrote or fixed. At most two fix rounds per test.
 - Commits from this job don't start the PR's checks on their own; the owner approves that run. Until it passes, anything you didn't run yourself hasn't run.
 - **Ticks.** `[x]` only when a browser test you ran here passes and would fail without the feature (no checks hidden behind `if`; test what the item says, for example reload the page when it says "reloading restores"). Otherwise `[~]` with a note such as "browser test added, not run yet".
 - Don't commit `package-lock.json`, other lock files, `test-results/`, build output or screenshots. The workflow removes them with a follow-up commit and a comment.
