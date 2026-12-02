@@ -9,7 +9,7 @@ import { createOverpassQuery, parseOverpassResponse } from '../src/providers/ove
 import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos } from '../src/providers/photos'
 import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, routeBetween, shortestPath, walkRoute, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
-import { HINT_LIMIT, HINT_METRES, SAVED_HINT_METRES, selectHints, type Hint } from '../src/providers/hints'
+import { HINT_LIMIT, HINT_METRES, SAVED_HINT_METRES, resolveCollisions, selectHints, type Hint, type ScreenObject, type ScreenRect } from '../src/providers/hints'
 import { walkNarrationEvents, narrationTemplate, NARRATION_MIN_INTERVAL_MS, canNarrate, type WalkNarrationEvent } from '../src/providers/walkNarration'
 import { walkSpeedMultiplier, withinZone } from '../src/components/mapWalk'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
@@ -1576,6 +1576,62 @@ test('selectHints returns the bearing and angle to each hint', () => {
   assert.equal(hints[0].bearing, 0)
   assert.equal(hints[0].angle, 0)
   assert.equal(typeof hints[0].distance, 'number')
+})
+
+test('resolveCollisions keeps everything when nothing overlaps', () => {
+  const objects: ScreenObject[] = [
+    { id: 'a', rect: [0, 0, 10, 10] },
+    { id: 'b', rect: [20, 20, 30, 30] },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['a', 'b'])
+})
+
+test('resolveCollisions always keeps the focused hint even when overlapping', () => {
+  const objects: ScreenObject[] = [
+    { id: 'bubble', rect: [0, 0, 20, 20], focused: false },
+    { id: 'focused', rect: [5, 5, 25, 25], focused: true },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['focused'])
+})
+
+test('resolveCollisions hides a non-focused bubble overlapping a focused one', () => {
+  const objects: ScreenObject[] = [
+    { id: 'focused', rect: [0, 0, 20, 20], focused: true },
+    { id: 'bubble', rect: [5, 5, 25, 25], focused: false },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['focused'])
+})
+
+test('resolveCollisions keeps the closest of two overlapping non-focused bubbles', () => {
+  const objects: ScreenObject[] = [
+    { id: 'near', rect: [0, 0, 20, 20], focused: false },
+    { id: 'far', rect: [5, 5, 25, 25], focused: false },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['near'])
+})
+
+test('resolveCollisions hides a bubble overlapping an edge arrow', () => {
+  const objects: ScreenObject[] = [
+    { id: 'bubble', rect: [0, 0, 20, 20], focused: false },
+    { id: 'arrow', rect: [5, 5, 25, 25], focused: false, isEdgeArrow: true },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['arrow'])
+})
+
+test('resolveCollisions hides an edge arrow overlapping a focused hint', () => {
+  const objects: ScreenObject[] = [
+    { id: 'focused', rect: [0, 0, 20, 20], focused: true },
+    { id: 'arrow', rect: [5, 5, 25, 25], focused: false, isEdgeArrow: true },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['focused'])
+})
+
+test('resolveCollisions keeps non-overlapping bubbles and arrows together', () => {
+  const objects: ScreenObject[] = [
+    { id: 'bubble-a', rect: [0, 0, 10, 10], focused: false },
+    { id: 'arrow-a', rect: [100, 100, 110, 110], focused: false, isEdgeArrow: true },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['bubble-a', 'arrow-a'])
 })
 
 test('walkNarrationEvents detects first hint appearance', () => {

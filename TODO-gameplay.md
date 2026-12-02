@@ -292,7 +292,7 @@ These settle questions the sections above leave open. If anything above disagree
   - The collapsed box shows only the latest line (one line, ellipsis) and the action row. The free-text bar is hidden; "Ask {companion}" opens it.
   - Tapping the collapsed line expands the dialogue box and pauses walking. Collapsing it again resumes walking.
 - [~] **The hint card never covers the traveller.** Above 1100px it floats next to its hint; at 1100px and below it docks to the map bottom (10px inset) and the map pans so the traveller stays at least 24px above the card. *CSS docking and map panBy implemented; not specifically browser-tested at small screen size (tests run at desktop).*
-- [ ] **Hints and edge arrows don't overlap.** Hint bubbles use collision avoidance: a bubble that would overlap another, or an edge arrow, is hidden, unless it's the focused hint. The focused hint is always shown.
+- [~] **Hints and edge arrows don't overlap.** Hint bubbles use collision avoidance: a bubble that would overlap another, or an edge arrow, is hidden, unless it's the focused hint. The focused hint is always shown. *`resolveCollisions()` in `src/providers/hints.ts` is pure and unit-tested; hint bubbles and edge arrows are filtered against it in `MapCanvas.tsx`. Not yet browser-tested (no Playwright here).*
 
 ### Component specs
 

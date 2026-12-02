@@ -20,7 +20,8 @@ import { closeCompanionCard, createCompanionMarkerElement, updateCompanionMarker
 import { startMapWalk } from './mapWalk'
 import type { WalkNotice } from '../hooks/useWalkMode'
 import { metresBetween, type JunctionAhead, type LngLat } from '../providers/streetGraph'
-import type { Hint, Hint as MapHint } from '../providers/hints'
+import { resolveCollisions } from '../providers/hints'
+import type { Hint, Hint as MapHint, ScreenObject, ScreenRect } from '../providers/hints'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl)
@@ -415,6 +416,58 @@ function edgeIntersection(centre: { x: number; y: number }, point: { x: number; 
   if (dy > 0) t = Math.min(t, (height - centre.y) / dy)
   else if (dy < 0) t = Math.min(t, (0 - centre.y) / dy)
   return { x: centre.x + t * dx, y: centre.y + t * dy }
+}
+
+// Estimated on-screen rect of a hint bubble (anchor bottom, offset [0, -8], 28px tall).
+function hintBubbleRect(map: MapLibreMap, coordinates: LngLat, width: number): ScreenRect {
+  const point = map.project(coordinates)
+  const height = 28
+  return [point.x - width / 2, point.y - 8 - height, point.x + width / 2, point.y - 8]
+}
+
+// Estimated width of a hint bubble: padding + icon + name + optional "E to step in" prompt.
+function bubbleWidth(name: string, focused: boolean): number {
+  const nameWidth = Math.min(name.length * 6, 140)
+  return 16 + 14 + 5 + nameWidth + (focused ? 6 + 90 : 0)
+}
+
+// Estimated on-screen rect of an edge arrow (anchor center).
+function edgeArrowRect(map: MapLibreMap, point: [number, number], width: number, height: number): ScreenRect {
+  const p = map.project(point)
+  return [p.x - width / 2, p.y - height / 2, p.x + width / 2, p.y + height / 2]
+}
+
+// Estimated size of an edge arrow: border + icon + label.
+function edgeArrowSize(label: string): [number, number] {
+  const labelWidth = label.length * 6
+  return [54 + labelWidth, 46]
+}
+
+// Build hint bubbles and edge arrows as screen objects, for collision avoidance
+// (TODO-gameplay.md 4.4 "Hints and edge arrows don't overlap").
+function walkScreenObjects(
+  map: MapLibreMap,
+  hints: MapHint[],
+  edgeArrows: Array<{ place: Place; point: [number, number]; distance: number; bearing: number }>,
+): ScreenObject[] {
+  const objects: ScreenObject[] = []
+  const focused = hints[0]
+  for (const hint of hints) {
+    objects.push({
+      id: `hint:${hint.place.id}`,
+      rect: hintBubbleRect(map, hint.place.coordinates, bubbleWidth(hint.place.name, hint === focused)),
+      focused: hint === focused,
+    })
+  }
+  for (const arrow of edgeArrows) {
+    const [width, height] = edgeArrowSize(`${arrow.place.name} · ${Math.round(arrow.distance)} m`)
+    objects.push({
+      id: `arrow:${arrow.place.id}`,
+      rect: edgeArrowRect(map, arrow.point, width, height),
+      isEdgeArrow: true,
+    })
+  }
+  return objects
 }
 
 /** HTML element for an edge arrow (TODO-gameplay.md 4.2 "Hints beyond the screen"). An arrow at the map edge
@@ -1107,6 +1160,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   }, [legs])
 
   // Draw hint bubbles at hinted places while walking (TODO-gameplay.md 4.2 "How hints look").
+  // Bubbles that overlap another bubble or an edge arrow are hidden (collision avoidance); the focused
+  // hint is always shown.
   useEffect(() => {
     const map = mapRef.current
     if (!map || !walking) {
@@ -1116,9 +1171,11 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     }
     hintMarkersRef.current.forEach((m) => m.remove())
     hintMarkersRef.current = []
-    const isTouch = window.matchMedia('(hover: none) and (pointer: coarse)').matches
     const focused = hints[0]
+    const isTouch = window.matchMedia('(hover: none) and (pointer: coarse)').matches
+    const kept = new Set(resolveCollisions(walkScreenObjects(map, hints, edgeArrows)))
     for (const hint of hints) {
+      if (!kept.has(`hint:${hint.place.id}`)) continue
       const element = createHintBubbleElement(hint, hint === focused, isTouch)
       element.onclick = (event) => {
         event.stopPropagation()
@@ -1135,7 +1192,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       hintMarkersRef.current.forEach((m) => m.remove())
       hintMarkersRef.current = []
     }
-  }, [walking, hints])
+  }, [walking, hints, edgeArrows])
 
   // Compute edge arrows for off-screen saved places within 1 km of the traveller (TODO-gameplay.md 4.2 "Hints beyond the screen").
   useEffect(() => {
@@ -1174,6 +1231,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   }, [walking, savedPlaces])
 
   // Render edge arrows at the map edge while walking.
+  // Arrows that overlap a kept hint bubble are hidden (collision avoidance); focused hints always win.
   useEffect(() => {
     const map = mapRef.current
     if (!map || !walking) {
@@ -1183,7 +1241,9 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     }
     edgeArrowMarkersRef.current.forEach((m) => m.remove())
     edgeArrowMarkersRef.current = []
+    const kept = new Set(resolveCollisions(walkScreenObjects(map, hints, edgeArrows)))
     for (const arrow of edgeArrows) {
+      if (!kept.has(`arrow:${arrow.place.id}`)) continue
       const element = createEdgeArrowElement(arrow)
       element.onclick = (event) => {
         event.stopPropagation()
@@ -1200,7 +1260,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       edgeArrowMarkersRef.current.forEach((m) => m.remove())
       edgeArrowMarkersRef.current = []
     }
-  }, [walking, edgeArrows])
+  }, [walking, edgeArrows, hints])
 
   // Draw a faint dashed line showing the route to a place beyond the screen, when an edge arrow is clicked.
   useEffect(() => {

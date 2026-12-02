@@ -1,6 +1,43 @@
 import type { Place } from '../types/domain'
 import { bearingBetween, metresBetween, turnAngle, type LngLat } from './streetGraph'
 
+/** A rectangle on screen: [x1, y1, x2, y2] in CSS pixels. */
+export type ScreenRect = [number, number, number, number]
+
+/** Something drawn on the map that might overlap another: a hint bubble or an edge arrow. */
+export interface ScreenObject {
+  id: string
+  rect: ScreenRect
+  /** Focused objects are never hidden. */
+  focused?: boolean
+  /** Edge arrows win over non-focused bubbles. */
+  isEdgeArrow?: boolean
+}
+
+/** Return the ids of objects to keep on screen. Focused objects are always kept, then edge arrows, then
+ * ordinary bubbles (in input order, closest first). A non-focused object that overlaps a kept object is hidden.
+ */
+export function resolveCollisions(objects: ScreenObject[]): string[] {
+  const ranked = objects.map((object, index) => ({
+    object,
+    index,
+    rank: object.focused ? 0 : object.isEdgeArrow ? 1 : 2,
+  }))
+  ranked.sort((a, b) => a.rank - b.rank || a.index - b.index)
+  const keep = new Set<string>()
+  const kept: ScreenObject[] = []
+  for (const { object } of ranked) {
+    if (kept.some((kept) => overlaps(object.rect, kept.rect))) continue
+    keep.add(object.id)
+    kept.push(object)
+  }
+  return [...keep]
+}
+
+function overlaps([aX1, aY1, aX2, aY2]: ScreenRect, [bX1, bY1, bX2, bY2]: ScreenRect): boolean {
+  return aX1 < bX2 && aX2 > bX1 && aY1 < bY2 && aY2 > bY1
+}
+
 /** A place the traveller could step into while walking, with how far and in which direction it lies. */
 export type Hint = {
   place: Place
