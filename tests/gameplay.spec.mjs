@@ -659,3 +659,33 @@ test('walk mode: rewinding to a checkpoint restores where the traveller stood', 
   await page.locator('.composer button[type=submit]').click()
   await expect(traveller).toHaveAttribute('data-coordinates', stoppedAt, { timeout: 30_000 })
 })
+
+test('walk mode: stepping into a place records a journey leg with the path walked', async ({ page }) => {
+  // Real OpenFreeMap tiles in Paris: named streets and places close together, so a hint is within 40 m.
+  test.setTimeout(120_000)
+  await arriveAtCafe(page, { at: parisCafe })
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  // Walk until a hint bubble appears, then press E to open its card.
+  const hint = page.locator('.hint-bubble').first()
+  await page.keyboard.down('w')
+  await expect(hint).toBeVisible({ timeout: 15_000 })
+  await page.keyboard.up('w')
+  await page.keyboard.press('e')
+
+  // The hint card shows the place name and a Step in button.
+  const card = page.locator('.hint-card')
+  await expect(card).toBeVisible({ timeout: 5_000 })
+  await card.getByRole('button', { name: 'Step in' }).click()
+  await expect(card).toHaveCount(0)
+
+  // Walking stops when stepping in.
+  await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
+
+  // Open the Journal/travelogue panel to check the recorded leg.
+  await page.getByRole('button', { name: 'Journal' }).click()
+  await expect(page.locator('[aria-label="Journey legs"]')).toBeVisible()
+  await expect(page.locator('[aria-label="Journey legs"] .journey-leg')).toHaveCount(1)
+})
