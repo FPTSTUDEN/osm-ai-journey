@@ -1,4 +1,5 @@
 import type { Place, PlacePhoto, SceneTag, SceneTime } from '../types/domain'
+import { metresBetween, type LngLat } from '../providers/streetGraph'
 import {
   CATEGORY_TO_DETAIL, SEASON_VALUES, kindOfValue, matchesPhrase, matchesValue, tagValues, valueLabel, vocabularyForPlace, withValue,
   type ChipKind, type SceneContext,
@@ -97,6 +98,22 @@ export function rankPhotos(photos: PlacePhoto[], tag: SceneTag | undefined): Pla
 
 export function bestPhotoFor(photos: PlacePhoto[], tag: SceneTag | undefined): PlacePhoto | null {
   return rankPhotos(photos, tag)[0] ?? null
+}
+
+/** The nearest usable photo within `maxMeters` of `position` ([lon, lat]), or null when none is close enough. */
+export function nearestPhotoWithin(photos: PlacePhoto[], position: LngLat, maxMeters: number): PlacePhoto | null {
+  let best: PlacePhoto | null = null
+  let bestDistance = Infinity
+  for (const photo of photos) {
+    const coords = photo.photoCoordinates
+    if (!coords) continue
+    const distance = metresBetween(position, coords)
+    if (distance <= maxMeters && distance < bestDistance) {
+      bestDistance = distance
+      best = photo
+    }
+  }
+  return best
 }
 
 /** The first candidate scene that has a photo, with that photo. Used for actions such as Sit down. */

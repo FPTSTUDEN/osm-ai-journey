@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { searchScenePhotos, type SceneSearchScope } from '../providers/photos'
 import {
-  bestPhotoFor, buildCards, buildChips, firstSceneWithPhoto, nextPhoto, photoMatchesAll, rankPhotos,
+  bestPhotoFor, buildCards, buildChips, firstSceneWithPhoto, nearestPhotoWithin, nextPhoto, photoMatchesAll, rankPhotos,
   type SceneCard, type SceneChip,
 } from '../providers/scenePhotos'
 import {
@@ -9,6 +9,7 @@ import {
   type SceneContext,
 } from '../providers/sceneTags'
 import type { JourneyActionType, Place, PlacePhoto, SceneChanges, SceneTag } from '../types/domain'
+import { metresBetween, type LngLat } from '../providers/streetGraph'
 
 const HIDDEN_PHOTOS_KEY = 'osm-ai-journey.hidden-photos.v2'
 /** Hidden photos across all places; the oldest are dropped first. */
@@ -60,6 +61,10 @@ type UseSceneOptions = {
   minutesToSunset: number | null
   /** Records a scene the user picked as a story entry (no reply is requested). */
   onScenePicked: (tag: SceneTag) => void
+  /** True while walk mode is active and the traveller is between places. */
+  isWalking?: boolean
+  /** The traveller's current position and street name while walking. */
+  walkerPosition?: { coordinates: LngLat; streetName: string } | null
 }
 
 function dedupe(photos: PlacePhoto[]) {
@@ -72,7 +77,7 @@ function dedupe(photos: PlacePhoto[]) {
  * hidden photos, keyword searches and banners. The scene label, the chips on the photo and the Scene panel all read
  * from here, so they never disagree.
  */
-export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, setScenePhotoId, sceneChanges, context, minutesToSunset, onScenePicked }: UseSceneOptions) {
+export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, setScenePhotoId, sceneChanges, context, minutesToSunset, onScenePicked, isWalking = false, walkerPosition = null }: UseSceneOptions) {
   const placeId = place?.id ?? ''
   const [locked, setLocked] = useState(false)
   const [refine, setRefine] = useState<SceneTag | undefined>(undefined)
@@ -88,6 +93,10 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
   const searchesUsed = useRef(0)
   const lastBannerAt = useRef(0)
   const shownBanners = useRef(new Set<string>())
+  /** Street scene between places: last street name, position and refresh time used for throttling. */
+  const lastStreetName = useRef<string>('')
+  const lastScenePosition = useRef<LngLat | null>(null)
+  const lastSceneRefresh = useRef(0)
 
   const isHidden = useCallback((photoId: string) => hidden.some((item) => item.placeId === placeId && item.photoId === photoId), [hidden, placeId])
   const pool = useMemo(() => dedupe([...photos, ...(extraPhotos.placeId === placeId ? extraPhotos.photos : [])]).filter((photo) => !isHidden(photo.id)), [extraPhotos, isHidden, photos, placeId])
@@ -102,8 +111,13 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
   }, [context, place])
   const shownTag = withFacts(sceneTag)
   const explicitPhoto = scenePhotoId ? pool.find((photo) => photo.id === scenePhotoId) ?? null : null
-  const photo = explicitPhoto ?? bestPhotoFor(pool, shownTag) ?? pool[0] ?? null
-  const label = sceneTag?.custom ? `Custom: ${sceneTag.custom}` : sceneLabel(shownTag, context.time)
+  let photo: PlacePhoto | null
+  if (shownTag.setting === 'street') {
+    photo = explicitPhoto ?? (walkerPosition ? nearestPhotoWithin(pool, walkerPosition.coordinates, 300) : null) ?? null
+  } else {
+    photo = explicitPhoto ?? bestPhotoFor(pool, shownTag) ?? pool[0] ?? null
+  }
+  const label = sceneTag?.custom ? `Custom: ${sceneTag.custom}` : shownTag.setting === 'street' ? `Walking ${walkerPosition?.streetName ?? 'the street'}` : sceneLabel(shownTag, context.time)
 
   const addExtraPhotos = useCallback((found: PlacePhoto[]) => {
     setExtraPhotos((current) => ({ placeId, photos: dedupe([...(current.placeId === placeId ? current.photos : []), ...found]) }))
@@ -131,6 +145,28 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     if (wasLocked) setNotice('New place, scene unlocked')
   // Only a change of place starts a new scene; the other values are read at that moment.
   }, [place?.id])
+
+  // Street scene between places: refresh the photo when the street name changes or after 150 m of walking,
+  // at most once every 30 s. Walking is the user's own action, so the scene changes automatically unless locked.
+  useEffect(() => {
+    if (!isWalking || !walkerPosition || locked) return
+    const now = Date.now()
+    const { coordinates, streetName } = walkerPosition
+    const streetPhoto = nearestPhotoWithin(pool, coordinates, 300)
+    if (!streetPhoto) return
+    const distanceMoved = lastScenePosition.current ? metresBetween(lastScenePosition.current, coordinates) : 0
+    const streetChanged = streetName !== lastStreetName.current
+    const farEnough = distanceMoved > 150
+    const timePassed = now - lastSceneRefresh.current > 30_000
+    if ((streetChanged || farEnough) && timePassed) {
+      lastStreetName.current = streetName
+      lastScenePosition.current = coordinates
+      lastSceneRefresh.current = now
+      setSceneTag({ setting: 'street' })
+      setScenePhotoId(streetPhoto.id)
+    }
+  // walkerPosition changes each frame; the 30 s throttle inside keeps this cheap.
+  }, [isWalking, walkerPosition, pool, locked, setSceneTag, setScenePhotoId])
 
   // Once the first photo for a new scene is known, keep it: later clock or weather changes must not swap it
   // silently. They go through the rules below (a banner in "Ask me", a change in "Automatic").
@@ -378,6 +414,8 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     unlock: () => setLocked(false),
     toggleRefine, pickCard, pickPhotoChip, pickPhoto, pickSearchResult, anotherPhoto, hideCurrent, undoHide,
     clearUndo: () => setUndo(null), describe, applyAction, noteMessage, acceptBanner, dismissBanner, notifyActivity,
+    streetName: walkerPosition?.streetName ?? '',
+    isStreetScene: shownTag.setting === 'street',
   }
 }
 

@@ -343,7 +343,7 @@ export function StoryPanels({
             {selectedPlace && selectedPhoto && <SelectedPhotoDetails photo={selectedPhoto} destination={selectedPlace} onBack={() => setSelectedPhoto(null)} />}
             {selectedPlace && !selectedPhoto && <aside className="place-detail" aria-label="Selected destination">
               <div className="place-detail-header">
-                <div><p className="eyebrow">Selected destination</p><h3>{selectedPlace.name}</h3></div>
+                <div><p className="eyebrow">{walk.walking && walkPosition ? `Walking on ${walkPosition.streetName}` : 'Selected destination'}</p><h3>{selectedPlace.name}</h3></div>
                 <button className="close-button" onClick={onClearRoute} aria-label="Clear selected destination">×</button>
               </div>
               <PlaceDetails layout="full" place={selectedPlace} geocoder={settings.onlineGeocoder} liveDataEnabled={settings.liveDataEnabled} {...placeData} onLoadWeather={(force) => void placeData.loadWeather(force)} onLoadNearbyData={(force) => void placeData.loadNearbyData(force)} scenePhoto={scenePhoto} onSelectPhoto={setSelectedPhoto} />

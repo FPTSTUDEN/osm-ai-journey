@@ -257,7 +257,7 @@ These settle questions the sections above leave open. If anything above disagree
 ### Decisions
 
 - [x] **Photo request budget.** Each scene change makes one broad fetch: a Commons geosearch (1 km, up to 50 files) with `prop=imageinfo|coordinates|categories` and `iiprop=url|extmetadata|mime`. Chip counts, card choices and filtering are all worked out locally from that batch. A targeted keyword search (the search chain in 4.1) runs only when the picked chips leave fewer than 3 usable photos, at most 2 per scene change. Cache the broad batch per place, the same as the photo cache today.
-- [ ] **The scene between places.** While walking, the traveller usually isn't at a place.
+- [x] **The scene between places.** While walking, the traveller usually isn't at a place.
   - The scene shows a street photo: the nearest usable photo within 300 m of the traveller, taken from the same broad fetch, centred on the traveller.
   - It refreshes when the street name changes or after 150 m of walking, but at most once every 30 s. It changes automatically, because walking is the user's own action, unless the scene is locked.
   - The scene title at the top reads "Walking" with the street name. The scene label reads "Scene 04 · Street".

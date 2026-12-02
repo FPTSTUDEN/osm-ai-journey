@@ -107,6 +107,9 @@ function App() {
     sceneChanges,
     context: sceneContext,
     minutesToSunset: placePhase.minutesToSunset,
+    // While walking between places, the scene follows the traveller down the street.
+    isWalking: walk.walking,
+    walkerPosition: walkPosition ? { coordinates: walkPosition.coordinates, streetName: walkPosition.streetName } : null,
     // A scene the user picked is a story entry, sent to the model as context; it asks for no reply.
     onScenePicked: (tag: SceneTag) => chat.performAction({ type: 'set-scene', text: sceneEntryText(tag, selectedPlace?.name, placePhase.phase), placeId: selectedPlace?.id, requestsReply: false }),
   })
