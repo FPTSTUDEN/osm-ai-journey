@@ -17,6 +17,7 @@ export function walkSpeedMultiplier(speed: 'stroll' | 'normal' | 'brisk'): numbe
 
 export const NO_STREETS_MESSAGE = 'No walkable streets here yet. Zoom in or wait for the map to load.'
 export const ZOOM_IN_MESSAGE = 'Zoom in to keep walking.'
+export const OFFLINE_ZONE_MESSAGE = 'End of your offline map.'
 
 /** The companion trails the traveller by this much (TODO-gameplay.md 4.2 "Companion"). */
 const COMPANION_LAG_MS = 150
@@ -42,6 +43,10 @@ type Options = {
   companionFollows: boolean
   /** Walking speed multiplier from the user's setting (stroll=0.5, normal=1, brisk=2). Defaults to 1. */
   speedMultiplier?: () => number
+  /** The cached offline zone bounds [west, south, east, north], when a local archive is loaded. */
+  zoneBounds?: [number, number, number, number] | null
+  /** True when there's no network connection. Walking stops at the zone edge when offline. */
+  isOffline?: () => boolean
   /** Loaded places, used to compute hints for places ahead or to either side. */
   places: () => Place[]
   /** Saved "Want to go" places, shown from farther away and with a gold outline. */
@@ -82,6 +87,11 @@ function loadedFeatures(map: MapLibreMap, sourceLayer: string): TileFeature[] {
 function lineParts(feature: GeoJSONFeature): LngLat[][] {
   const geometry = feature.geometry
   return (geometry.type === 'LineString' ? [geometry.coordinates] : geometry.type === 'MultiLineString' ? geometry.coordinates : []) as LngLat[][]
+}
+
+/** True when `point` ([lon, lat]) is inside `bounds` ([west, south, east, north]). */
+export function withinZone([lon, lat]: LngLat, [minLon, minLat, maxLon, maxLat]: [number, number, number, number]): boolean {
+  return lon >= minLon && lon <= maxLon && lat >= minLat && lat <= maxLat
 }
 
 /**
@@ -308,6 +318,15 @@ let helpReOffered = false
         bump()
       } else {
         reportJunctions()
+      }
+    }
+    // Offline: stop at the edge of the cached zone (TODO-gameplay.md 4.2 "Offline").
+    if (options.isOffline?.() && options.zoneBounds && graph && position) {
+      const at = positionPoint(graph, position)
+      if (!withinZone(at.coordinates, options.zoneBounds)) {
+        forward = false
+        options.onStop(OFFLINE_ZONE_MESSAGE)
+        return
       }
     }
     // Keep the companion trailing the traveller; after the traveller stops it catches up over the lag.

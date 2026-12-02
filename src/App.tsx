@@ -76,6 +76,17 @@ function App() {
     if (personaId !== activePersonaId) setPersonaId(activePersonaId)
   }, [activePersonaId, personaId, setPersonaId])
   const [message, setMessage] = useState('')
+  const [isOffline, setIsOffline] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine)
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false)
+    const onOffline = () => setIsOffline(true)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
   const placeData = usePlaceData(selectedPlace, settings)
   const { context: placeContext, contextState, contextCached, photos: destinationPhotos, photosState, photosCached, weather, weatherState, weatherError, loadWeather } = placeData
   const placePhase = usePlacePhase(selectedPlace?.coordinates)
@@ -588,6 +599,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
           onNarrationPosition={narration.onPosition}
           onMapWidthChange={(mapPanelWidth) => setSettings((current) => ({ ...current, mapPanelWidth }))}
           localArchive={localPmtiles.archive}
+          isOffline={isOffline}
         />
         {walk.walking && narration.line && <div className="walk-narration" role="status" aria-live="polite">{narration.line}</div>}
         <DialogueBox

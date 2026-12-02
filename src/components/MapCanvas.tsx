@@ -99,6 +99,10 @@ type MapCanvasProps = {
   onWalkedPath?: (path: Coordinates[]) => void
   /** Narration mode: 'ai' sends model calls, 'simple' hides the Ask {companion} button. */
   narrationMode?: 'ai' | 'simple'
+  /** The cached offline zone bounds [west, south, east, north], when a local archive is loaded. */
+  zoneBounds?: [number, number, number, number] | null
+  /** True when there's no network connection. Walking stops at the zone edge when offline. */
+  isOffline?: boolean
 }
 
 /** Camera tilt on arrival when 3D buildings are on. */
@@ -523,7 +527,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase,             walking = false, onWalkStart, onWalkStop, onWalkNotice, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath, onNarrationHints, onNarrationPosition, walkSpeed, narrationMode = 'ai' }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase,             walking = false, onWalkStart, onWalkStop, onWalkNotice, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath, onNarrationHints, onNarrationPosition, walkSpeed, narrationMode = 'ai', zoneBounds, isOffline }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -548,6 +552,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const onViewportChangeRef = useRef(onViewportChange)
   const onZoneBoundsChangeRef = useRef(onZoneBoundsChange)
   const motionEnabledRef = useRef(motionEnabled)
+  const zoneBoundsRef = useRef(zoneBounds)
+  const isOfflineRef = useRef(isOffline ?? false)
   const companionMarkerModeRef = useRef(companionMarker)
   const onCompanionTalkRef = useRef(onCompanionTalk)
   const onHideCompanionRef = useRef(onHideCompanion)
@@ -579,6 +585,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   onViewportChangeRef.current = onViewportChange
   onZoneBoundsChangeRef.current = onZoneBoundsChange
   motionEnabledRef.current = motionEnabled
+  zoneBoundsRef.current = zoneBounds
+  isOfflineRef.current = isOffline ?? false
   companionMarkerModeRef.current = companionMarker
   onCompanionTalkRef.current = onCompanionTalk
   onHideCompanionRef.current = onHideCompanion
@@ -998,6 +1006,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       places: () => loadedPlacesRef.current,
       savedPlaces: () => savedPlacesRef.current ?? [],
       visitedPlaceIds: () => visitedIdsRef.current,
+      zoneBounds: zoneBoundsRef.current,
+      isOffline: () => isOfflineRef.current,
       onHints: (hints) => {
         setHints(hints)
         onNarrationHintsRef.current?.(hints)

@@ -11,7 +11,7 @@ import { parseWikimediaPhotos } from '../src/providers/photos'
 import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, routeBetween, shortestPath, walkRoute, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
 import { HINT_LIMIT, HINT_METRES, SAVED_HINT_METRES, selectHints, type Hint } from '../src/providers/hints'
 import { walkNarrationEvents, narrationTemplate, NARRATION_MIN_INTERVAL_MS, canNarrate, type WalkNarrationEvent } from '../src/providers/walkNarration'
-import { walkSpeedMultiplier } from '../src/components/mapWalk'
+import { walkSpeedMultiplier, withinZone } from '../src/components/mapWalk'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
 import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
@@ -1786,4 +1786,15 @@ test('tap-to-walk routes from where the traveller stands to the tapped street, w
   // Streets that aren't connected: no route.
   const apart = buildStreetGraph([{ coordinates: [P(0, 0), P(1, 0)], kind: 'minor' }, { coordinates: [P(0, 3), P(1, 3)], kind: 'minor' }])
   assert.equal(routeBetween(apart, snapToStreet(apart, P(0.5, 0), 5)!, snapToStreet(apart, P(0.5, 3), 5)!), null)
+})
+
+test('withinZone keeps a point inside the offline zone bounds and rejects one outside', () => {
+  const bounds: [number, number, number, number] = [2.0, 48.0, 2.5, 48.5]
+  assert.ok(withinZone([2.25, 48.25], bounds))
+  assert.ok(withinZone([2.0, 48.0], bounds))
+  assert.ok(withinZone([2.5, 48.5], bounds))
+  assert.ok(!withinZone([1.9, 48.25], bounds))
+  assert.ok(!withinZone([2.6, 48.25], bounds))
+  assert.ok(!withinZone([2.25, 47.9], bounds))
+  assert.ok(!withinZone([2.25, 48.6], bounds))
 })
