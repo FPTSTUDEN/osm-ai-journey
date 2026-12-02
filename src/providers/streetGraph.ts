@@ -612,3 +612,22 @@ export function walkRoute(graph: StreetGraph, legs: RouteLeg[], progress: RouteP
   const along = arrived ? current.to : current.from + direction * walked
   return { position: { edge: current.edge, along, direction }, progress: { leg, walked }, arrived }
 }
+
+/** The map coordinates along a route, from the first leg's start to the last leg's end. Used to draw a faint route line. */
+export function routeToCoordinates(graph: StreetGraph, legs: RouteLeg[]): LngLat[] {
+  const points: LngLat[] = []
+  for (const leg of legs) {
+    const edge = graph.edges[leg.edge]
+    const forward = leg.to >= leg.from
+    const start = pointOnEdge(edge, leg.from)
+    const end = pointOnEdge(edge, leg.to)
+    points.push(start.point)
+    if (forward) {
+      for (let s = start.segment + 1; s <= end.segment; s += 1) points.push(edge.points[s])
+    } else {
+      for (let s = start.segment - 1; s >= end.segment; s -= 1) points.push(edge.points[s])
+    }
+    points.push(end.point)
+  }
+  return points
+}

@@ -535,7 +535,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const junctionMarkersRef = useRef<Marker[]>([])
   const hintMarkersRef = useRef<Marker[]>([])
   const hintCardMarkerRef = useRef<Marker | null>(null)
-  const walkControlRef = useRef<{ turnTowards: (bearing: number) => void; walkTo: (point: LngLat) => boolean } | null>(null)
+  const walkControlRef = useRef<{ turnTowards: (bearing: number) => void; walkTo: (point: LngLat) => boolean; routeTo: (target: LngLat) => LngLat[] | null } | null>(null)
   // A tap that starts walk mode: walked to as soon as the walk has snapped to a street.
   const pendingWalkTargetRef = useRef<LngLat | null>(null)
   const travellerPosRef = useRef<{ coordinates: LngLat; bearing: number; streetName: string } | null>(null)
@@ -624,6 +624,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const savedPlacesRef = useRef(savedPlaces)
   savedPlacesRef.current = savedPlaces
   const [edgeArrows, setEdgeArrows] = useState<Array<{ place: Place; point: [number, number]; distance: number; bearing: number }>>([])
+  // A faint line showing the route to a place beyond the screen, drawn when an edge arrow is clicked.
+  const [faintRoute, setFaintRoute] = useState<LngLat[] | null>(null)
   const loadedPlacesRef = useRef<Place[]>([])
   const visitedIdsRef = useRef<Set<string>>(new Set())
   const edgeArrowMarkersRef = useRef<Marker[]>([])
@@ -947,6 +949,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   useEffect(() => {
     const map = mapRef.current
     if (!map || !walking || !selectedPlace) return
+    setFaintRoute(null)
     const start = walkPosition?.coordinates ?? markerRef.current?.getLngLat().toArray() as [number, number] | undefined ?? selectedPlace.coordinates
     const control = startMapWalk(map, {
       start: start ?? selectedPlace.coordinates,
@@ -1175,6 +1178,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       element.onclick = (event) => {
         event.stopPropagation()
         walkControlRef.current?.turnTowards(arrow.bearing)
+        const route = walkControlRef.current?.routeTo(arrow.place.coordinates)
+        if (route) setFaintRoute(route)
       }
       const marker = new maplibregl.Marker({ element, anchor: 'center' })
         .setLngLat(arrow.point)
@@ -1186,6 +1191,47 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       edgeArrowMarkersRef.current = []
     }
   }, [walking, edgeArrows])
+
+  // Draw a faint dashed line showing the route to a place beyond the screen, when an edge arrow is clicked.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleReadyRef.current) return
+    const sourceId = 'faint-route'
+    const layerId = 'faint-route-line'
+    if (faintRoute) {
+      if (!map.getSource(sourceId)) {
+        map.addSource(sourceId, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
+      }
+      const source = map.getSource(sourceId) as maplibregl.GeoJSONSource
+      try {
+        source.setData({
+          type: 'FeatureCollection',
+          features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: faintRoute } }],
+        })
+      } catch { /* keep the previously drawn route if the redraw fails */ }
+      if (!map.getLayer(layerId)) {
+        map.addLayer({
+          id: layerId,
+          type: 'line',
+          source: sourceId,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#999999',
+            'line-width': 3,
+            'line-opacity': 0.4,
+            'line-dasharray': [4, 2],
+          },
+        })
+      }
+    } else {
+      if (map.getLayer(layerId)) map.removeLayer(layerId)
+      if (map.getSource(sourceId)) map.removeSource(sourceId)
+    }
+    return () => {
+      if (map.getLayer(layerId)) map.removeLayer(layerId)
+      if (map.getSource(sourceId)) map.removeSource(sourceId)
+    }
+  }, [faintRoute])
 
   // Render hint card when open (TODO-gameplay.md 4.2 "Hint card").
   useEffect(() => {

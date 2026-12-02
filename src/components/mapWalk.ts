@@ -1,6 +1,6 @@
 import type { GeoJSONFeature, Map as MapLibreMap } from 'maplibre-gl'
 import type { Place } from '../types/domain'
-import { buildStreetGraph, junctionsAhead, routeBetween, walkRoute, metresBetween, nameStreetLines, positionPoint, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type RouteLeg, type RouteProgress, type NameLine, type StreetGraph, type StreetLine, type TrailPoint, type Turn, type WalkPosition } from '../providers/streetGraph'
+import { buildStreetGraph, junctionsAhead, routeBetween, walkRoute, routeToCoordinates, metresBetween, nameStreetLines, positionPoint, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type RouteLeg, type RouteProgress, type NameLine, type StreetGraph, type StreetLine, type TrailPoint, type Turn, type WalkPosition } from '../providers/streetGraph'
 import { selectHints, type Hint } from '../providers/hints'
 import { WALK_HELP, type WalkNotice } from '../hooks/useWalkMode'
 
@@ -135,7 +135,7 @@ const KEY_ACTIONS: Record<string, 'forward' | 'back' | 'left' | 'right'> = {
  * Walk the traveller along the loaded streets with the keyboard. Eases to street zoom, snaps to the nearest street
  * and listens for keys until the returned function is called. The marker stays wherever the walk ended.
  */
-export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => void; turnTowards: (bearing: number) => void; walkTo: (point: LngLat) => boolean } {
+export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => void; turnTowards: (bearing: number) => void; walkTo: (point: LngLat) => boolean; routeTo: (target: LngLat) => LngLat[] | null } {
   let stopped = false
   let graph: StreetGraph | null = null
   let position: WalkPosition | null = null
@@ -546,6 +546,16 @@ let helpReOffered = false
     delete map.getContainer().dataset.walkRoute
   }
 
+  /** Tap-to-walk preview: returns the map coordinates of the shortest route to `target`, without starting to walk. Null when unreachable. */
+  const routeTo = (target: LngLat): LngLat[] | null => {
+    if (stopped || !graph || !position) return null
+    const snappedTarget = snapToStreet(graph, target, 60)
+    if (!snappedTarget) return null
+    const legs = routeBetween(graph, position, snappedTarget)
+    if (!legs || !legs.length) return null
+    return routeToCoordinates(graph, legs)
+  }
+
   // Turn the traveller to face a given bearing, updating the marker immediately.
   const turnTowards = (newBearing: number) => {
     bearing = newBearing
@@ -577,6 +587,7 @@ let helpReOffered = false
       options.onWalkStopped?.(final ? { coordinates: final.coordinates, bearing: final.bearing, streetName: finalStreet ?? '' } : null)
     },
     turnTowards,
+    routeTo,
     walkTo,
   }
 }
