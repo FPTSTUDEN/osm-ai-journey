@@ -31,7 +31,7 @@ export function resolveCollisions(objects: ScreenObject[]): string[] {
     keep.add(object.id)
     kept.push(object)
   }
-  return [...keep]
+  return objects.filter((object) => keep.has(object.id)).map((object) => object.id)
 }
 
 function overlaps([aX1, aY1, aX2, aY2]: ScreenRect, [bX1, bY1, bX2, bY2]: ScreenRect): boolean {
