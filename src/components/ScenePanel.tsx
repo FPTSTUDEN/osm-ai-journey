@@ -18,11 +18,6 @@ type ScenePanelProps = {
 }
 
 const VISIBLE_CHIPS = 6
-const SCOPES: Array<{ value: SceneSearchScope; label: string }> = [
-  { value: 'here', label: 'Here' },
-  { value: 'nearby', label: 'Nearby' },
-  { value: 'area', label: 'Wider area' },
-]
 const SCENE_CHANGES: Array<{ value: SceneChanges; label: string }> = [
   { value: 'automatic', label: 'Automatic' },
   { value: 'ask-me', label: 'Ask me' },
@@ -54,6 +49,11 @@ export function ScenePanel({ scene, place, sceneNumber, sceneChanges, onSceneCha
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [onClose])
   const chips = showAllChips ? scene.chips : scene.chips.slice(0, VISIBLE_CHIPS)
+  const scopes: Array<{ value: SceneSearchScope; label: string }> = [
+    { value: 'here', label: 'Here' },
+    { value: 'nearby', label: 'Nearby' },
+    { value: 'area', label: place.city ? `Anywhere in ${place.city}` : 'Wider area' },
+  ]
   const current = scene.photo
   const number = String(sceneNumber).padStart(2, '0')
 
@@ -77,14 +77,14 @@ export function ScenePanel({ scene, place, sceneNumber, sceneChanges, onSceneCha
         {scene.chips.length > 0 && <>
           <p className="eyebrow scene-panel-heading">Refine</p>
           <div className="scene-chips" role="group" aria-label="Scene tags">
-            {chips.map((chip) => <TagChip key={`${chip.kind}-${chip.value}`} chip={chip} onSelect={(selected) => scene.toggleRefine(selected.value)} />)}
+            {chips.map((chip) => <TagChip key={`${chip.kind}-${chip.value}`} chip={chip} loading={scene.loadingChip === chip.value} onSelect={(selected) => scene.toggleRefine(selected.value)} />)}
             {scene.chips.length > VISIBLE_CHIPS && <button type="button" className="tag-chip tag-chip-more" aria-expanded={showAllChips} onClick={() => setShowAllChips((open) => !open)}>{showAllChips ? 'Fewer' : `More (${scene.chips.length - VISIBLE_CHIPS})`}</button>}
           </div>
         </>}
 
         {scene.cards.length > 0 && <>
           <p className="eyebrow scene-panel-heading">Suggestions <span className="scene-panel-count" aria-live="polite">{scene.cards.length} {scene.cards.length === 1 ? 'scene' : 'scenes'}</span></p>
-          <div className="scene-cards">
+          <div className="scene-cards" aria-busy={scene.refinementLoading || undefined}>
             {scene.cards.map((card) => (
               <button key={card.photo.id} type="button" className="scene-card" onClick={() => scene.pickCard(card)} aria-label={`${card.label}, ${card.source.toLocaleLowerCase()}`}>
                 <img src={card.photo.thumbnailUrl} alt="" loading="lazy" />
@@ -93,7 +93,9 @@ export function ScenePanel({ scene, place, sceneNumber, sceneChanges, onSceneCha
               </button>
             ))}
           </div>
+          {scene.refinementLoading && <p className="scene-panel-empty scene-refine-loading" role="status">Updating scene suggestions…</p>}
         </>}
+        {scene.notice && <p className="scene-panel-empty" role="status">{scene.notice}</p>}
 
         <p className="eyebrow scene-panel-heading"><label htmlFor="scene-describe">Describe a scene</label></p>
         <form className="scene-describe" onSubmit={(event) => { event.preventDefault(); void scene.describe() }}>
@@ -102,7 +104,7 @@ export function ScenePanel({ scene, place, sceneNumber, sceneChanges, onSceneCha
           <datalist id="scene-words">{SCENE_WORDS.map((word) => <option key={word} value={word} />)}</datalist>
           <button type="submit" disabled={!scene.searchQuery.trim() || scene.search.state === 'loading'}>Search</button>
         </form>
-        <SegmentedControl label="Search area" options={SCOPES} value={scene.searchScope} onChange={scene.setSearchScope} />
+        <SegmentedControl label="Search area" options={scopes} value={scene.searchScope} onChange={scene.setSearchScope} />
         {scene.search.state !== 'idle' && <div className="scene-results">
           {scene.search.state === 'loading' && <p className="scene-panel-empty" role="status">Searching Wikimedia Commons…</p>}
           {scene.search.message && <p className="scene-panel-empty" role="status">{scene.search.message}</p>}

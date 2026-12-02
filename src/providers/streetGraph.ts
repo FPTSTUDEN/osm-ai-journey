@@ -128,7 +128,9 @@ export function buildStreetGraph(lines: StreetLine[], mergeMetres = 0.5): Street
     }
     const id = nodes.push(point) - 1
     const key = `${layer}:${cx}:${cy}`
-    cells.set(key, [...(cells.get(key) ?? []), id])
+    const existing = cells.get(key)
+    if (existing) existing.push(id)
+    else cells.set(key, [id])
     return id
   }
 
@@ -287,6 +289,8 @@ export type WalkStep = {
   position: WalkPosition
   coordinates: LngLat
   bearing: number
+  /** Metres actually walked; less than requested when the traveller reaches a dead end. */
+  distanceWalked: number
   /** The walk ended at a node with no way on. */
   deadEnd: boolean
   /** A picked turn was used at a junction on this step. */
@@ -296,7 +300,8 @@ export type WalkStep = {
 /** Walk `metres` forward, taking `turn` at the first junction that offers it and going straight at the others. */
 export function walkAlong(graph: StreetGraph, start: WalkPosition, metres: number, turn: Turn = null): WalkStep {
   let position = { ...start }
-  let remaining = metres
+  const requested = Math.max(0, metres)
+  let remaining = requested
   let turned = false
   let deadEnd = false
   for (let guard = 0; guard < 1000; guard += 1) {
@@ -304,6 +309,7 @@ export function walkAlong(graph: StreetGraph, start: WalkPosition, metres: numbe
     const left = position.direction === 1 ? edge.length - position.along : position.along
     if (remaining <= left) {
       position.along += position.direction * remaining
+      remaining = 0
       break
     }
     remaining -= left
@@ -317,7 +323,7 @@ export function walkAlong(graph: StreetGraph, start: WalkPosition, metres: numbe
     if (branch.turned) turned = true
     position = enter(graph, branch.edge, node)
   }
-  return { position, ...positionPoint(graph, position), deadEnd, turned }
+  return { position, ...positionPoint(graph, position), distanceWalked: requested - remaining, deadEnd, turned }
 }
 
 /** A junction ahead of the traveller, with each branch leaving it. */
@@ -451,20 +457,47 @@ function midpoint(line: LngLat[]): LngLat {
  */
 export function nameStreetLines(lines: StreetLine[], names: NameLine[], maxMetres = 3): StreetLine[] {
   if (!names.length) return lines
-  const margin = maxMetres / 111_000 * 2
+  const anchorLatitude = names[0].coordinates[0]?.[1] ?? 0
+  const metresPerLat = EARTH_RADIUS * RADIANS
+  const metresPerLng = metresPerLat * Math.cos(anchorLatitude * RADIANS)
+  const cellSize = Math.max(50, maxMetres * 8)
+  const cell = (point: LngLat) => [
+    Math.floor((point[0] * metresPerLng) / cellSize),
+    Math.floor((point[1] * metresPerLat) / cellSize),
+  ] as const
+  const byCell = new Map<string, number[]>()
+  const addToCell = (x: number, y: number, index: number) => {
+    const key = `${x}:${y}`
+    const entries = byCell.get(key)
+    if (entries) entries.push(index)
+    else byCell.set(key, [index])
+  }
   const boxes = names.map(({ coordinates }) => {
     const lngs = coordinates.map((point) => point[0])
     const lats = coordinates.map((point) => point[1])
-    return [Math.min(...lngs) - margin, Math.min(...lats) - margin, Math.max(...lngs) + margin, Math.max(...lats) + margin]
+    return [
+      Math.min(...lngs) * metresPerLng - maxMetres,
+      Math.min(...lats) * metresPerLat - maxMetres,
+      Math.max(...lngs) * metresPerLng + maxMetres,
+      Math.max(...lats) * metresPerLat + maxMetres,
+    ]
+  })
+  boxes.forEach(([west, south, east, north], index) => {
+    const minX = Math.floor(west / cellSize)
+    const minY = Math.floor(south / cellSize)
+    const maxX = Math.floor(east / cellSize)
+    const maxY = Math.floor(north / cellSize)
+    for (let x = minX; x <= maxX; x += 1) {
+      for (let y = minY; y <= maxY; y += 1) addToCell(x, y, index)
+    }
   })
   return lines.map((line) => {
     if (line.name || line.coordinates.length < 2) return line
     const middle = midpoint(line.coordinates)
+    const [x, y] = cell(middle)
     let bestName: string | undefined
     let bestDistance = maxMetres
-    for (let index = 0; index < names.length; index += 1) {
-      const [west, south, east, north] = boxes[index]
-      if (middle[0] < west || middle[0] > east || middle[1] < south || middle[1] > north) continue
+    for (const index of byCell.get(`${x}:${y}`) ?? []) {
       const distance = metresToLine(middle, names[index].coordinates)
       if (distance <= bestDistance) {
         bestDistance = distance
@@ -593,13 +626,15 @@ export type RouteProgress = { leg: number; walked: number }
  * Walk `metres` further along a route. Returns where the traveller now stands (facing the walking direction), the
  * new progress, and whether the end was reached.
  */
-export function walkRoute(graph: StreetGraph, legs: RouteLeg[], progress: RouteProgress, metres: number): { position: WalkPosition; progress: RouteProgress; arrived: boolean } {
+export function walkRoute(graph: StreetGraph, legs: RouteLeg[], progress: RouteProgress, metres: number): { position: WalkPosition; progress: RouteProgress; arrived: boolean; distanceWalked: number } {
   let { leg, walked } = progress
-  let remaining = metres
+  const requested = Math.max(0, metres)
+  let remaining = requested
   while (leg < legs.length) {
     const length = Math.abs(legs[leg].to - legs[leg].from)
     if (walked + remaining < length) {
       walked += remaining
+      remaining = 0
       break
     }
     remaining -= length - walked
@@ -610,7 +645,7 @@ export function walkRoute(graph: StreetGraph, legs: RouteLeg[], progress: RouteP
   const current = legs[Math.min(leg, legs.length - 1)]
   const direction: 1 | -1 = current.to >= current.from ? 1 : -1
   const along = arrived ? current.to : current.from + direction * walked
-  return { position: { edge: current.edge, along, direction }, progress: { leg, walked }, arrived }
+  return { position: { edge: current.edge, along, direction }, progress: { leg, walked }, arrived, distanceWalked: requested - remaining }
 }
 
 /** The map coordinates along a route, from the first leg's start to the last leg's end. Used to draw a faint route line. */

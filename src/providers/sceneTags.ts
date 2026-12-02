@@ -69,6 +69,40 @@ export const TIME_VALUES: SceneTime[] = ['dawn', 'sunrise', 'day', 'sunset', 'du
 export const WEATHER_VALUES: SceneWeather[] = ['clear', 'rain', 'snow']
 export const SEASON_VALUES: SceneSeason[] = ['spring', 'summer', 'autumn', 'winter']
 
+/** Accept only fixed-list fields from a model response; user-only metadata never comes from the model. */
+export function normalizeSceneSuggestion(value: unknown): SceneTag | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const input = value as Record<string, unknown>
+  const allowedKeys = new Set(['setting', 'time', 'weather', 'season', 'detail'])
+  if (Object.keys(input).some((key) => !allowedKeys.has(key))) return undefined
+
+  const tag: SceneTag = {}
+  if (input.setting !== undefined) {
+    if (typeof input.setting !== 'string' || !(SETTING_VALUES as readonly string[]).includes(input.setting)) return undefined
+    tag.setting = input.setting
+  }
+  if (input.time !== undefined) {
+    if (typeof input.time !== 'string' || !(TIME_VALUES as string[]).includes(input.time)) return undefined
+    tag.time = input.time as SceneTime
+  }
+  if (input.weather !== undefined) {
+    if (typeof input.weather !== 'string' || !(WEATHER_VALUES as string[]).includes(input.weather)) return undefined
+    tag.weather = input.weather as SceneWeather
+  }
+  if (input.season !== undefined) {
+    if (typeof input.season !== 'string' || !(SEASON_VALUES as string[]).includes(input.season)) return undefined
+    tag.season = input.season as SceneSeason
+  }
+  if (input.detail !== undefined) {
+    if (!Array.isArray(input.detail) || input.detail.length > 2
+      || !input.detail.every((detail) => typeof detail === 'string'
+        && Object.hasOwn(SCENE_KEYWORDS, detail)
+        && kindOfValue(detail) === 'detail')) return undefined
+    if (input.detail.length) tag.detail = [...new Set(input.detail as string[])]
+  }
+  return tagValues(tag).length ? tag : undefined
+}
+
 /** Settings that describe being indoors. */
 const INDOOR_SETTINGS = new Set<string>(['inside', 'hall'])
 

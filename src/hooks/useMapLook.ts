@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { dayPhase, dayPhaseFor, minutesToSunset, resolveMapLook, type DayPhase, type MapLookEffect } from '../providers/mapLook'
 import type { UserSettings } from '../types/domain'
@@ -7,8 +7,8 @@ const PHONE_QUERY = '(max-width: 520px)'
 
 export type PlacePhase = { phase: DayPhase; minutesToSunset: number | null }
 
-function readPhase(coordinates: [number, number] | null | undefined): PlacePhase {
-  const now = new Date()
+function readPhase(coordinates: [number, number] | null | undefined, storyClockOffsetMs = 0): PlacePhase {
+  const now = new Date(Date.now() + storyClockOffsetMs)
   if (!coordinates) return { phase: dayPhase(now.getHours()), minutesToSunset: null }
   return { phase: dayPhaseFor(now, coordinates), minutesToSunset: minutesToSunset(now, coordinates) }
 }
@@ -17,20 +17,23 @@ function readPhase(coordinates: [number, number] | null | undefined): PlacePhase
  * Day phase at a place from its sunrise and sunset, rechecked every minute. Without a place it falls back to the
  * device clock's fixed hours. Shared by the map's time tint and the scene, so they always agree.
  */
-export function usePlacePhase(coordinates: [number, number] | null | undefined): PlacePhase {
+export function usePlacePhase(coordinates: [number, number] | null | undefined, storyClockOffsetMs = 0): PlacePhase {
   const longitude = coordinates?.[0]
   const latitude = coordinates?.[1]
-  const [state, setState] = useState(() => readPhase(coordinates))
-  useEffect(() => {
+  const offsetRef = useRef(storyClockOffsetMs)
+  offsetRef.current = storyClockOffsetMs
+  const [state, setState] = useState(() => readPhase(coordinates, storyClockOffsetMs))
+  const update = useCallback(() => setState((current) => {
     const point: [number, number] | null = longitude === undefined || latitude === undefined ? null : [longitude, latitude]
-    const update = () => setState((current) => {
-      const next = readPhase(point)
-      return next.phase === current.phase && next.minutesToSunset === current.minutesToSunset ? current : next
-    })
+    const next = readPhase(point, offsetRef.current)
+    return next.phase === current.phase && next.minutesToSunset === current.minutesToSunset ? current : next
+  }), [latitude, longitude])
+  useEffect(() => {
     update()
     const timer = window.setInterval(update, 60 * 1000)
     return () => window.clearInterval(timer)
-  }, [latitude, longitude])
+  }, [update])
+  useEffect(() => update(), [storyClockOffsetMs, update])
   return state
 }
 

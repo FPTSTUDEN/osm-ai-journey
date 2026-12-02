@@ -61,6 +61,8 @@ type Options = {
   onHints?: (hints: Hint[]) => void
   /** Called each frame with the traveller's current position, bearing and street name while walking. */
   onPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string }) => void
+  /** Called with story-clock milliseconds earned by distance walked at 5 km/h. */
+  onStoryClockAdvance?: (milliseconds: number) => void
   /** True while a hint card is open; Escape closes the card instead of stopping walking. */
   hintCardOpen: () => boolean
   /** Called when the user presses E on the focused hint (hint is null to close the card). */
@@ -70,6 +72,10 @@ type Options = {
 }
 
 type TileFeature = GeoJSONFeature & { tile?: { z: number; x: number; y: number } }
+
+export function storyClockMillisecondsForWalk(metres: number): number {
+  return Math.max(0, metres) * (3600 / 5000) * 1000
+}
 
 function loadedFeatures(map: MapLibreMap, sourceLayer: string): TileFeature[] {
   const found: TileFeature[] = []
@@ -99,8 +105,12 @@ export function withinZone([lon, lat]: LngLat, [minLon, minLat, maxLon, maxLat]:
  * come from the `transportation_name` layer: OpenMapTiles' `transportation` lines carry no `name` (checked against a
  * real OpenFreeMap tile in Tokyo: 197 transportation features, none named; 52 transportation_name features, all named).
  */
-export function loadedStreetLines(map: MapLibreMap): StreetLine[] {
+function loadedStreetSnapshot(map: MapLibreMap): { lines: StreetLine[]; signature: string } {
   const found = loadedFeatures(map, 'transportation')
+  const nameFeatures = loadedFeatures(map, 'transportation_name')
+  const tiles = new Set<string>()
+  for (const feature of found) if (feature.tile) tiles.add(`transportation:${feature.tile.z}/${feature.tile.x}/${feature.tile.y}`)
+  for (const feature of nameFeatures) if (feature.tile) tiles.add(`transportation_name:${feature.tile.z}/${feature.tile.x}/${feature.tile.y}`)
   // Parent tiles kept on screen while children load hold the same streets with less detail.
   const zoom = Math.max(-1, ...found.map(({ tile }) => tile?.z ?? -1))
   const lines: StreetLine[] = []
@@ -113,11 +123,15 @@ export function loadedStreetLines(map: MapLibreMap): StreetLine[] {
     for (const coordinates of lineParts(feature)) lines.push({ coordinates, kind, brunnel, bounds })
   }
   const names: NameLine[] = []
-  for (const feature of loadedFeatures(map, 'transportation_name')) {
+  for (const feature of nameFeatures) {
     const name = String(feature.properties?.name ?? '').trim()
     if (name) for (const coordinates of lineParts(feature)) names.push({ coordinates, name })
   }
-  return nameStreetLines(lines, names)
+  return { lines: nameStreetLines(lines, names), signature: [...tiles].sort().join('|') }
+}
+
+export function loadedStreetLines(map: MapLibreMap): StreetLine[] {
+  return loadedStreetSnapshot(map).lines
 }
 
 function isEditable(target: EventTarget | null) {
@@ -148,6 +162,11 @@ const KEY_ACTIONS: Record<string, 'forward' | 'back' | 'left' | 'right'> = {
 export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => void; turnTowards: (bearing: number) => void; walkTo: (point: LngLat) => boolean; routeTo: (target: LngLat) => LngLat[] | null } {
   let stopped = false
   let graph: StreetGraph | null = null
+  let graphTileSignature = ''
+  let graphDirty = true
+  let graphBuildCount = 0
+  let rebuildPending = false
+  let cancelPendingRebuild = () => {}
   let position: WalkPosition | null = null
   let bearing = 0
   let forward = false
@@ -164,6 +183,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
   let lastCameraCentre: LngLat | null = null
   // Traveller position history with timestamps, so the companion can trail ~150 ms behind.
   const trail: TrailPoint[] = []
+  let pendingStoryClockMs = 0
   // The path walked so far, drawn on the map while walking (not saved yet).
   const path: LngLat[] = []
   // How long the last graph rebuild took, in milliseconds. Used to decide whether to defer
@@ -209,6 +229,14 @@ let helpReOffered = false
       options.onHintFocused?.(focusedHintIndex >= 0 ? hints[focusedHintIndex] : null)
     }
     options.onPosition?.({ coordinates: at.coordinates, bearing, streetName: streetNameAt(graph, position) ?? '' })
+  }
+
+  const accrueStoryClock = (metres: number) => {
+    pendingStoryClockMs += storyClockMillisecondsForWalk(metres)
+    if (pendingStoryClockMs >= 10_000) {
+      options.onStoryClockAdvance?.(pendingStoryClockMs)
+      pendingStoryClockMs = 0
+    }
   }
 
   // Where the companion should be right now: where the traveller was ~150 ms ago ("walking beside"), or right
@@ -298,6 +326,7 @@ let helpReOffered = false
       const step = walkRoute(graph, route, routeProgress, WALK_METRES_PER_SECOND * speedMultiplier * (fast ? 2 : 1) * seconds)
       position = step.position
       routeProgress = step.progress
+      if (step.distanceWalked > 0) accrueStoryClock(step.distanceWalked)
       place()
       recordPath()
       if (step.arrived) {
@@ -311,6 +340,7 @@ let helpReOffered = false
       const step = walkAlong(graph, position, WALK_METRES_PER_SECOND * speedMultiplier * (fast ? 2 : 1) * seconds, pendingTurn)
       if (step.turned) pendingTurn = null
       position = step.position
+      if (step.distanceWalked > 0) accrueStoryClock(step.distanceWalked)
       place()
       recordPath()
       if (step.deadEnd) {
@@ -441,14 +471,24 @@ let helpReOffered = false
   // New tiles load as the traveller moves: rebuild the graph and find the same spot on it.
   const rebuild = () => {
     if (stopped || !graph || !position) return
-    const here = positionPoint(graph, position)
     const start = performance.now()
-    const next = buildStreetGraph(loadedStreetLines(map))
+    const snapshot = loadedStreetSnapshot(map)
+    if (snapshot.signature === graphTileSignature) {
+      graphDirty = false
+      return
+    }
+    const here = positionPoint(graph, position)
+    graphDirty = false
+    const next = buildStreetGraph(snapshot.lines)
     graphBuildMs = performance.now() - start
     const again = snapToStreet(next, here.coordinates, 5, here.bearing)
     if (!again) return
     graph = next
+    graphTileSignature = snapshot.signature
+    graphDirty = false
+    graphBuildCount += 1
     position = again
+    place()
     showGraphSize()
     // A route holds edge numbers from the old graph: plan it again from here on the new one.
     if (route && routeTarget) {
@@ -463,13 +503,30 @@ let helpReOffered = false
   // Schedule the graph rebuild off the main thread using requestIdleCallback when available,
   // falling back to a timeout. This keeps movement smooth while new tiles load.
   const scheduleRebuild = () => {
-    if (stopped) return
-    const idleCallback = (window as typeof window & { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback
-    if (idleCallback) {
-      idleCallback(rebuild)
-    } else {
-      window.setTimeout(rebuild, 0)
+    if (stopped || !graphDirty || rebuildPending) return
+    rebuildPending = true
+    const run = () => {
+      rebuildPending = false
+      cancelPendingRebuild = () => {}
+      rebuild()
     }
+    const idleWindow = window as typeof window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    const idleCallback = idleWindow.requestIdleCallback
+    if (idleCallback) {
+      const id = idleCallback.call(window, run, { timeout: 500 })
+      cancelPendingRebuild = () => idleWindow.cancelIdleCallback?.(id)
+    } else {
+      const id = window.setTimeout(run, 0)
+      cancelPendingRebuild = () => window.clearTimeout(id)
+    }
+  }
+
+  const onSourceData = (event: { sourceId?: string; sourceDataType?: string }) => {
+    const source = event.sourceId ? map.getStyle().sources[event.sourceId] as { type?: string } | undefined : undefined
+    if (source?.type === 'vector' && event.sourceDataType === 'content') graphDirty = true
   }
 
   let easeAttempts = 0
@@ -492,6 +549,7 @@ let helpReOffered = false
     if (!graph) return
     map.getContainer().dataset.walkStreets = `${graph.edges.length}:${graph.edges.filter((edge) => edge.name).length}`
     map.getContainer().dataset.walkBuildMs = String(Math.round(graphBuildMs))
+    map.getContainer().dataset.walkBuildCount = String(graphBuildCount)
   }
 
   const begin = () => {
@@ -500,7 +558,13 @@ let helpReOffered = false
       settle()
       return
     }
-    graph = buildStreetGraph(loadedStreetLines(map))
+    const buildStart = performance.now()
+    const snapshot = loadedStreetSnapshot(map)
+    graph = buildStreetGraph(snapshot.lines)
+    graphBuildMs = performance.now() - buildStart
+    graphTileSignature = snapshot.signature
+    graphDirty = false
+    graphBuildCount = 1
     position = snapToStreet(graph, options.start, SNAP_METRES)
     if (!position) {
       options.onStop(NO_STREETS_MESSAGE)
@@ -519,6 +583,7 @@ let helpReOffered = false
     window.addEventListener('blur', onBlur)
     document.addEventListener('focusin', onFocusIn)
     map.on('idle', scheduleRebuild)
+    map.on('sourcedata', onSourceData)
     listening = true
     if (pendingTarget) {
       const point = pendingTarget
@@ -589,6 +654,7 @@ let helpReOffered = false
     stop: () => {
       stopped = true
       cancelAnimationFrame(frame)
+      cancelPendingRebuild()
       map.off('idle', settle)
       map.off('idle', begin)
       delete map.getContainer().dataset.walk
@@ -600,10 +666,15 @@ let helpReOffered = false
       window.removeEventListener('blur', onBlur)
       document.removeEventListener('focusin', onFocusIn)
       map.off('idle', scheduleRebuild)
+      map.off('sourcedata', onSourceData)
       // Hand back where the traveller stopped so the journey can save it (the walked path isn't saved yet).
       const final = position && graph ? positionPoint(graph, position) : null
       const finalStreet = position && graph ? streetNameAt(graph, position) : undefined
       options.onWalkStopped?.(final ? { coordinates: final.coordinates, bearing: final.bearing, streetName: finalStreet ?? '' } : null)
+      if (pendingStoryClockMs > 0) {
+        options.onStoryClockAdvance?.(pendingStoryClockMs)
+        pendingStoryClockMs = 0
+      }
     },
     turnTowards,
     routeTo,

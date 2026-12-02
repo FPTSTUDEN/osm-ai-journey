@@ -3,6 +3,7 @@ import { sceneContextLine } from './sceneTags'
 import type { PlaceContext } from './enrichment'
 import { STARTER_MESSAGE } from '../storage/messages'
 import { SUGGESTIBLE_HIGHLIGHTS } from './storyFormat'
+import { SCENE_KEYWORDS, SEASON_VALUES, SETTING_VALUES, TIME_VALUES, WEATHER_VALUES } from './sceneTags'
 import type { ChatEntry, JourneyState, Place, PlacePhoto, SceneTag, UserSettings } from '../types/domain'
 
 /** With a summary available, only this many recent entries are sent verbatim. */
@@ -33,6 +34,7 @@ export function buildJourneyContext(input: ContextInput): ChatMessage[] {
     settings.personaInstructions || 'Be helpful, imaginative, and concise.',
     'Stay in character and treat the user as the traveler. Never invent the traveler’s words, thoughts, choices, or actions; respond to what they actually say and preserve scene continuity. Keep narration, spoken dialogue, and explicit scene changes in their matching blocks; avoid out-of-character commentary unless asked, and leave the next action open.',
     'Return each response as one JSON object with a "blocks" array and no markdown. Preserve content order. Blocks use type "narration" or "scene" with a "text" string, or type "dialogue" with a "speaker" and "text" string. Use narration for descriptive prose, dialogue for spoken words, and scene only for an explicit scene transition. Keep all response wording inside block text.',
+    `When the current destination and its illustrative photo metadata support a useful optional visual idea, you may add a top-level "sceneSuggestion" object. Use only exact values from these fixed lists: setting [${SETTING_VALUES.join(', ')}], time [${TIME_VALUES.join(', ')}], weather [${WEATHER_VALUES.join(', ')}], season [${SEASON_VALUES.join(', ')}], detail [${Object.keys(SCENE_KEYWORDS).filter((value) => !SETTING_VALUES.includes(value as typeof SETTING_VALUES[number]) && !TIME_VALUES.includes(value as typeof TIME_VALUES[number]) && !WEATHER_VALUES.includes(value as typeof WEATHER_VALUES[number]) && !SEASON_VALUES.includes(value as typeof SEASON_VALUES[number])).join(', ')}]. Include no more than two detail values. This is only a suggestion: never imply the traveler chose it, never change the scene, and never claim an unverified photo exists.`,
     `If the traveler asks for, or would clearly be helped by, a kind of nearby place, you may add a top-level "highlight" field with one of: ${SUGGESTIBLE_HIGHLIGHTS.join(', ')}. The app then highlights real places of that kind from map data. Do not name specific nearby businesses or give addresses you were not given.`,
     `Current scene: ${journey.currentScene}. Current destination: ${location}.`,
     // The scene the user chose (or an action set). Narration should match it and never override it.

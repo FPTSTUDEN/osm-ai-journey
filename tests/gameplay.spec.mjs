@@ -36,7 +36,7 @@ test('Simple narration records Do actions without calling a model', async ({ pag
   expect(modelRequests).toBe(0)
 })
 
-const cafe = { osm_type: 'node', osm_id: 315, name: 'Test Café', display_name: 'Test Café, Test City', type: 'cafe', class: 'amenity', lat: '35.6762', lon: '139.6503' }
+const cafe = { osm_type: 'node', osm_id: 315, name: 'Test Café', display_name: 'Test Café, Test City', address: { city: 'Test City' }, type: 'cafe', class: 'amenity', lat: '35.6762', lon: '139.6503' }
 const png = readFileSync(new URL('../src/assets/sprites/aurelio-sprite-classic.png', import.meta.url))
 const commonsFile = (id, title, description, time) => ({
   pageid: id,
@@ -93,6 +93,7 @@ async function arriveAtCafe(page, { model = false, at = cafe } = {}) {
 }
 
 test('scene control: chips, the Scene panel, lock, hiding and search share one scene', async ({ page }) => {
+  test.setTimeout(120_000)
   const requests = await arriveAtCafe(page)
   const label = page.locator('.scene-label-button')
   await expect(label).toContainText(/Outside/i)
@@ -137,12 +138,13 @@ test('scene control: chips, the Scene panel, lock, hiding and search share one s
   await expect(changes.getByRole('radio', { name: 'Ask me' })).toHaveAttribute('aria-checked', 'true')
   await expect(changes.locator('[tabindex="0"]')).toHaveCount(1)
 
+  await expect(panel.getByRole('radio', { name: 'Anywhere in Test City' })).toBeVisible()
   await panel.getByLabel('Describe a scene').fill('rooftop view')
-  await panel.getByRole('radio', { name: 'Nearby' }).click()
+  await panel.getByRole('radio', { name: 'Anywhere in Test City' }).click()
   await panel.getByRole('button', { name: 'Search', exact: true }).click()
   await panel.locator('.scene-result-grid button').first().click()
   await expect(label).toContainText(/View/i)
-  expect(requests.searches.at(-1)).toBe('rooftop view nearcoord:2km,35.67620,139.65030')
+  expect(requests.searches.at(-1)).toBe('rooftop view cafe Test City')
   expect(requests.searches.length).toBeLessThanOrEqual(3)
 
   // Escape closes the panel and returns focus to the scene label.
@@ -152,6 +154,7 @@ test('scene control: chips, the Scene panel, lock, hiding and search share one s
 })
 
 test('scene control: keywords in a message suggest a scene in Ask me mode', async ({ page }) => {
+  test.setTimeout(120_000)
   await arriveAtCafe(page, { model: true })
   await page.locator('.composer textarea').fill("let's sit on the terrace")
   await page.locator('.composer button[type=submit]').click()
@@ -161,6 +164,71 @@ test('scene control: keywords in a message suggest a scene in Ask me mode', asyn
   await expect(banner).toHaveCount(0)
   await expect(page.locator('.scene-label-button')).toContainText(/Terrace/i)
   await expect(page.locator('.scene-art img').last()).toHaveAttribute('src', /1600px-3\.jpg/)
+})
+
+test('scene control: a validated companion scene suggestion waits for the traveller to choose it', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const response = JSON.stringify({
+    blocks: [{ type: 'narration', text: 'The café windows glow in the evening.' }],
+    sceneSuggestion: { setting: 'inside', detail: ['coffee'] },
+  })
+  await page.route('https://llm.test/v1/chat/completions', async (route) => {
+    await route.fulfill({
+      contentType: 'text/event-stream',
+      body: `data: ${JSON.stringify({ choices: [{ delta: { content: response } }] })}\n\ndata: [DONE]\n\n`,
+    })
+  })
+  await arriveAtCafe(page, { model: true })
+
+  await page.getByPlaceholder(/Speak freely/).fill('What would you suggest?')
+  await page.locator('.composer button[type=submit]').click()
+  const label = page.locator('.scene-label-button')
+  await expect(label).toContainText(/Outside/i)
+  await label.click()
+  const companionCard = page.locator('#scene-panel .scene-card', { hasText: 'Companion suggests' })
+  await expect(companionCard).toBeVisible()
+  await companionCard.click()
+  await expect(label).toContainText(/Inside/i)
+})
+
+test('scene control: selected chips show pending feedback while keeping prior cards visible', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await arriveAtCafe(page)
+  let releaseSearch
+  let markSearchStarted
+  const searchStarted = new Promise((resolve) => { markSearchStarted = resolve })
+  const searchGate = new Promise((resolve) => { releaseSearch = resolve })
+  await page.route('https://commons.wikimedia.org/w/api.php**', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('generator') !== 'search') return route.fallback()
+    markSearchStarted()
+    await searchGate
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(searchedPhotos) })
+  })
+
+  await page.locator('.scene-label-button').click()
+  const panel = page.locator('#scene-panel')
+  const cards = panel.locator('.scene-card')
+  const originalCardCount = await cards.count()
+  await panel.getByRole('button', { name: /Coffee/ }).click()
+  await searchStarted
+  await expect(panel.locator('.tag-chip-spinner')).toBeVisible()
+  await expect(panel.locator('.scene-cards')).toHaveAttribute('aria-busy', 'true')
+  await expect(cards).toHaveCount(originalCardCount)
+  releaseSearch()
+  await expect(panel.locator('.scene-cards')).not.toHaveAttribute('aria-busy', 'true')
+  await expect(panel.locator('.tag-chip-spinner')).toHaveCount(0)
+})
+
+test('scene control: a failed replacement keeps the previous photo and explains the failure', async ({ page }) => {
+  test.setTimeout(120_000)
+  await arriveAtCafe(page)
+  const previousPhoto = await page.locator('.scene-art img').last().getAttribute('src')
+  await page.route('https://images.test/1600px-2.jpg', (route) => route.abort())
+  await page.locator('.photo-chip', { hasText: /^Inside$/ }).click()
+  await expect(page.locator('.scene-art-error')).toContainText('Couldn’t load that photo.')
+  await expect(page.locator('.scene-art-fade img')).toHaveAttribute('src', previousPhoto)
 })
 
 test('a chat-free session: scene picks and Do actions move the story with no model calls', async ({ page }) => {
@@ -253,6 +321,132 @@ test('walk mode: the traveller walks the loaded streets with the keys, typing do
   await expect(header.getByRole('button', { name: 'Walking' })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Toggle settings' }).click()
   await expect(header.getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('walk mode: movement keys do not advance visual-novel story progress', async ({ page }) => {
+  test.setTimeout(120_000)
+  let replies = 0
+  await page.route('https://llm.test/v1/chat/completions', async (route) => {
+    replies += 1
+    const text = `Story stop ${replies}.`
+    await route.fulfill({
+      contentType: 'text/event-stream',
+      body: `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\ndata: [DONE]\n\n`,
+    })
+  })
+  await page.addInitScript(() => {
+    const key = 'osm-ai-journey.settings.v1'
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), storyPresentationMode: 'visual-novel' }))
+  })
+  await arriveAtCafe(page, { model: true })
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  const composer = page.getByPlaceholder(/Speak freely/)
+  const submit = page.getByRole('button', { name: 'Send message' })
+  await composer.fill('Tell me the first part.')
+  await submit.click()
+  const progress = page.locator('.story-progress-controls span').first()
+  await expect(progress).toHaveText('1/1')
+
+  await composer.fill('Continue the story.')
+  await submit.click()
+  await expect(progress).toHaveText('2/2')
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur())
+  await page.keyboard.press('w')
+  await page.keyboard.press('ArrowLeft')
+  await expect(progress).toHaveText('2/2')
+})
+
+test('walk mode: walk keys do not finish the Novel typing animation', async ({ page }) => {
+  test.setTimeout(120_000)
+  const longReply = 'The street opens quietly beyond the café. '.repeat(30)
+  await page.route('https://llm.test/v1/chat/completions', async (route) => {
+    await route.fulfill({
+      contentType: 'text/event-stream',
+      body: `data: ${JSON.stringify({ choices: [{ delta: { content: longReply } }] })}\n\ndata: [DONE]\n\n`,
+    })
+  })
+  await page.addInitScript(() => {
+    const key = 'osm-ai-journey.settings.v1'
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), motionPreference: 'on' }))
+  })
+  await arriveAtCafe(page, { model: true })
+  await page.getByRole('group', { name: 'Actions' }).getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+  await page.getByPlaceholder(/Speak freely/).fill('Describe the street.')
+  await page.getByRole('button', { name: 'Send message' }).click()
+
+  const storyText = page.locator('.story-entry-list .message p').last()
+  await expect.poll(async () => (await storyText.textContent())?.length ?? 0, { timeout: 10_000 }).toBeGreaterThan(0)
+  const before = (await storyText.textContent())?.length ?? 0
+  expect(before).toBeLessThan(longReply.length)
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur())
+  await page.keyboard.down('w')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.up('w')
+  await expect.poll(async () => (await storyText.textContent())?.length ?? 0).toBeGreaterThan(before)
+  expect((await storyText.textContent())?.length).toBeLessThan(longReply.length)
+})
+
+test('walk mode: the story clock advances at the walking pace', async ({ page }) => {
+  test.setTimeout(120_000)
+  await arriveAtCafe(page)
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+  const mapCanvas = page.locator('.map-canvas')
+  await expect(mapCanvas).toHaveAttribute('data-story-clock-offset-ms', '0')
+
+  await page.keyboard.down('w')
+  await expect.poll(async () => Number(await mapCanvas.getAttribute('data-story-clock-offset-ms'))).toBeGreaterThan(0)
+  await page.keyboard.up('w')
+  await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
+  await page.keyboard.press('Escape')
+  await expect(mapCanvas).not.toHaveAttribute('data-walk', 'ready')
+})
+
+test('walk mode: unchanged loaded tiles do not trigger another street-graph build', async ({ page }) => {
+  test.setTimeout(120_000)
+  await arriveAtCafe(page)
+  await page.getByRole('group', { name: 'Actions' }).getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+  const mapCanvas = page.locator('.map-canvas')
+  await page.waitForTimeout(1_000)
+  const buildCount = await mapCanvas.getAttribute('data-walk-build-count')
+  expect(Number(buildCount)).toBeGreaterThanOrEqual(1)
+  expect(Number(await mapCanvas.getAttribute('data-walk-build-ms'))).toBeGreaterThanOrEqual(0)
+  await page.waitForTimeout(750)
+  await expect(mapCanvas).toHaveAttribute('data-walk-build-count', buildCount)
+})
+
+test('walk mode: touch users can tap a street and stop with the 44px control', async ({ browser }) => {
+  test.setTimeout(120_000)
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  try {
+    const page = await context.newPage()
+    await arriveAtCafe(page)
+    await page.locator('.story-dock button').nth(0).click()
+    const header = page.locator('.map-header')
+    await header.getByRole('button', { name: 'Walk', exact: true }).click()
+    await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+    const stop = header.getByRole('button', { name: 'Walking' })
+    await expect(stop.locator('.map-walk-mobile-label')).toHaveText('Stop')
+    expect(await stop.evaluate((button) => button.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+    const traveller = page.locator('.map-canvas .traveller-map-marker')
+    const start = await traveller.getAttribute('data-coordinates')
+    const box = await traveller.boundingBox()
+    await page.touchscreen.tap(box.x + box.width + 60, box.y + box.height / 2)
+    await expect(page.locator('.map-canvas')).toHaveAttribute('data-walk-route', /,/, { timeout: 5_000 })
+    await expect(traveller).not.toHaveAttribute('data-coordinates', start, { timeout: 5_000 })
+
+    await stop.click()
+    await expect(page.locator('.map-canvas[data-walk]')).toHaveCount(0)
+  } finally {
+    await context.close()
+  }
 })
 
 test('walk mode: junction chevrons appear near a junction, with street names and lime highlight on the picked branch', async ({ page }) => {

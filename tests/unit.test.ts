@@ -7,15 +7,15 @@ import { parseStoryResponse, storyStopIndex, storyStops, storyTurnToText, trimHi
 import { weatherLabel } from '../src/providers/weather'
 import { createOverpassQuery, parseOverpassResponse } from '../src/providers/overpass'
 import { enrichPlace } from '../src/providers/enrichment'
-import { parseWikimediaPhotos } from '../src/providers/photos'
+import { parseWikimediaPhotos, searchScenePhotos } from '../src/providers/photos'
 import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, routeBetween, shortestPath, walkRoute, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
 import { HINT_LIMIT, HINT_METRES, SAVED_HINT_METRES, resolveCollisions, selectHints, type Hint, type ScreenObject, type ScreenRect } from '../src/providers/hints'
 import { walkNarrationEvents, narrationTemplate, NARRATION_MIN_INTERVAL_MS, canNarrate, type WalkNarrationEvent } from '../src/providers/walkNarration'
-import { walkSpeedMultiplier, withinZone } from '../src/components/mapWalk'
+import { storyClockMillisecondsForWalk, walkSpeedMultiplier, withinZone } from '../src/components/mapWalk'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
 import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
-import { matchesPhrase, mergeTags, sceneContextLine, sceneEntryText, sceneLabel, seasonFor, tagFromKeywords, tagFromPlaceFacts, tagsForAction, vocabularyForPlace, weatherFromCode, withValue } from '../src/providers/sceneTags'
+import { matchesPhrase, mergeTags, normalizeSceneSuggestion, sceneContextLine, sceneEntryText, sceneLabel, seasonFor, tagFromKeywords, tagFromPlaceFacts, tagsForAction, vocabularyForPlace, weatherFromCode, withValue } from '../src/providers/sceneTags'
 import { normalizeSceneChanges } from '../src/storage/settings'
 import { revealedTextLength } from '../src/components/typewriter'
 import { partialPath, travelArrivalMs, travelKind, travelLabel, travelPath } from '../src/components/journeyMotion'
@@ -595,6 +595,20 @@ test('structured story responses preserve block order and produce readable legac
   assert.equal(storyTurnToText(turn), 'The station grows quiet.\n\nMira: Ready to go?\n\n[Scene] The train pulls away.')
 })
 
+test('model scene suggestions accept only fixed-list values and survive structured parsing', () => {
+  const suggestion = { setting: 'inside', time: 'night', detail: ['coffee'] }
+  assert.deepEqual(normalizeSceneSuggestion(suggestion), suggestion)
+  assert.equal(normalizeSceneSuggestion({ setting: 'a secret room' }), undefined)
+  assert.equal(normalizeSceneSuggestion({ setting: 'inside', detail: ['coffee', 'pastry', 'counter'] }), undefined)
+  assert.equal(normalizeSceneSuggestion({ setting: 'inside', pinned: ['inside'] }), undefined)
+
+  const response = JSON.stringify({ blocks: [{ type: 'narration', text: 'The café glows softly.' }], sceneSuggestion: suggestion })
+  const turn = parseStoryResponse(response, 'scene-suggestion')
+  assert.deepEqual(turn.sceneSuggestion, suggestion)
+  const invalid = parseStoryResponse(JSON.stringify({ blocks: [{ type: 'narration', text: 'A street.' }], sceneSuggestion: { setting: 'invented' } }), 'invalid-scene-suggestion')
+  assert.equal(invalid.sceneSuggestion, undefined)
+})
+
 test('story history can rewind to a block and trim the active transcript there', () => {
   const first = { ...entry('assistant', 'First: one\\n\\nSecond'), storyTurn: parseStoryResponse(JSON.stringify({ blocks: [
     { type: 'dialogue', speaker: 'First', text: 'one' },
@@ -635,6 +649,7 @@ test('source context is sent as untrusted grounding text', () => {
   assert.match(out[0].content, /Built in 1762/)
   assert.match(out[0].content, /Architect: Salvi/)
   assert.match(out[0].content, /untrusted/)
+  assert.match(out[0].content, /sceneSuggestion/)
 })
 
 test('Wikidata IDs are resolved directly without a name search', async () => {
@@ -644,13 +659,14 @@ test('Wikidata IDs are resolved directly without a name search', async () => {
     const url = String(input)
     requests.push(url)
     if (url.includes('wbgetentities')) {
-      return Response.json({ entities: { Q123: { id: 'Q123', claims: {}, sitelinks: { enwiki: { title: 'Matching Place' } } } } })
+      return Response.json({ entities: { Q123: { id: 'Q123', claims: { P373: [{ mainsnak: { datavalue: { value: 'Matching Place' } } }] }, sitelinks: { enwiki: { title: 'Matching Place' } } } } })
     }
     return Response.json({ title: 'Matching Place', extract: 'A grounded description.' })
   }
   try {
     const result = await enrichPlace({ ...place('grounded', 'Matching Place'), wikidataId: 'Q123' })
     assert.equal(result.context.summary, 'A grounded description.')
+    assert.equal(result.context.commonsCategory, 'Matching Place')
     assert.equal(requests.some((url) => url.includes('wbsearchentities') || url.includes('opensearch')), false)
     assert.ok(requests.some((url) => url.includes('ids=Q123')))
   } finally {
@@ -1151,6 +1167,19 @@ test('chips only appear with matching photos, count with the current selection, 
   assert.equal(new Set(cards.map((card) => card.photo.id)).size, cards.length)
 })
 
+test('companion scene cards appear only when a loaded photo matches the validated suggestion', () => {
+  const suggestion = { setting: 'inside', detail: ['coffee'] }
+  const matching = scenePhoto('matching', 'Café interior with coffee')
+  const chips = buildChips({ photos: [matching], place: { subcategory: 'cafe' }, context: { time: 'day' }, refine: undefined, modelSuggestion: suggestion })
+  const cards = buildCards({ photos: [matching], chips, refine: undefined, placeName: 'Test Café', modelSuggestion: suggestion })
+  assert.ok(chips.some((chip) => chip.value === 'coffee'))
+  assert.ok(cards.some((card) => card.source === 'Companion suggests' && card.photo.id === matching.id))
+
+  const unrelated = scenePhoto('unrelated', 'Street outside the café')
+  const noMatch = buildCards({ photos: [unrelated], chips: [], refine: undefined, placeName: 'Test Café', modelSuggestion: suggestion })
+  assert.deepEqual(noMatch, [])
+})
+
 test('details from Commons categories need at least three photos', () => {
   const fountain = (id: string) => scenePhoto(id, `Photo ${id}`, { categories: ['Fontaine Médicis', 'Fountains in the Jardin du Luxembourg'] })
   assert.deepEqual(categoryDetails([fountain('1'), fountain('2')]), [])
@@ -1161,6 +1190,53 @@ test('keyword search text uses a location filter for each scope', () => {
   const place = { id: 'p', name: 'Test', coordinates: [2.35, 48.85] as [number, number], source: 'map' as const }
   assert.equal(sceneSearchQuery('cafe interior', place, 'here'), 'cafe interior nearcoord:500m,48.85000,2.35000')
   assert.equal(sceneSearchQuery('rainy street', place, 'nearby'), 'rainy street nearcoord:2km,48.85000,2.35000')
+  assert.equal(sceneSearchQuery('rooftop view', { ...place, city: 'Test City' }, 'area'), 'rooftop view Test City')
+})
+
+test('nearby scene searches widen from 1 km to 2 km within the request budget', async () => {
+  const originalFetch = globalThis.fetch
+  const queries: string[] = []
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input))
+    queries.push(url.searchParams.get('gsrsearch') ?? '')
+    if (queries.length === 1) return Response.json({ query: { pages: {} } })
+    return Response.json({ query: { pages: {
+      70201: { pageid: 70201, title: 'File:Test interior.jpg', imageinfo: [{ thumburl: 'https://images.test/1600px-interior.jpg', mime: 'image/jpeg', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Test_interior.jpg' }] },
+    } } })
+  }
+  try {
+    const result = await searchScenePhotos({ ...place('nearby-search', 'Test Museum'), subcategory: 'museum' }, 'interior', 'nearby', { maxRequests: 2 })
+    assert.deepEqual(queries.map((query) => query.match(/nearcoord:([^,]+)/)?.[1]), ['1km', '2km'])
+    assert.deepEqual(result.photos.map((photo) => photo.id), ['70201'])
+    assert.equal(result.requestCount, 2)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('Commons place categories include matching interior subcategories when the request budget allows', async () => {
+  const originalFetch = globalThis.fetch
+  const urls: URL[] = []
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input))
+    urls.push(url)
+    if (urls.length === 1) return Response.json({ query: { pages: {
+      70301: { pageid: 70301, ns: 6, title: 'File:Exterior.jpg', imageinfo: [{ thumburl: 'https://images.test/1600px-exterior.jpg', mime: 'image/jpeg', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Exterior.jpg' }] },
+      70302: { pageid: 70302, ns: 14, title: 'Category:Interiors of Test Museum' },
+    } } })
+    return Response.json({ query: { pages: {
+      70303: { pageid: 70303, ns: 6, title: 'File:Interior.jpg', imageinfo: [{ thumburl: 'https://images.test/1600px-interior.jpg', mime: 'image/jpeg', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Interior.jpg' }] },
+    } } })
+  }
+  try {
+    const result = await searchScenePhotos({ ...place('category-search', 'Test Museum') }, 'interior', 'here', { commonsCategory: 'Test Museum', setting: 'inside', maxRequests: 2 })
+    assert.deepEqual(result.photos.map((photo) => photo.id), ['70301', '70303'])
+    assert.equal(result.requestCount, 2)
+    assert.ok(urls[0].searchParams.get('gcmtype')?.includes('subcat'))
+    assert.equal(urls[1].searchParams.get('gcmtitle'), 'Category:Interiors of Test Museum')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })
 
 test('solar times are right for the place in any device time zone', () => {
@@ -1262,6 +1338,7 @@ test('walking follows the street, goes straight at junctions, takes a picked tur
 
   // 100 m on: past the junction (73 m away), straight on to the east.
   const straight = walkAlong(graph, start, 100)
+  assert.ok(Math.abs(straight.distanceWalked - 100) < 1e-6)
   assert.ok(straight.coordinates[0] > P(0, 0)[0])
   assert.ok(Math.abs(straight.bearing - 90) < 10)
   assert.equal(straight.turned, false)
@@ -1277,6 +1354,7 @@ test('walking follows the street, goes straight at junctions, takes a picked tur
   // Walking on past the end of the north branch stops there.
   const end = walkAlong(graph, left.position, 1000)
   assert.equal(end.deadEnd, true)
+  assert.ok(end.distanceWalked < 1000)
   assert.ok(Math.abs(end.coordinates[1] - P(0, 2)[1]) < 1e-9)
 
   // Turning around faces the other way; turning at the junction itself takes the branch straight away.
@@ -1804,6 +1882,12 @@ test('walkSpeedMultiplier returns stroll, normal and brisk multipliers', () => {
   assert.equal(walkSpeedMultiplier('brisk'), 2)
 })
 
+test('walking distance advances the story clock at a five-kilometre-per-hour pace', () => {
+  assert.equal(storyClockMillisecondsForWalk(0), 0)
+  assert.equal(storyClockMillisecondsForWalk(-5), 0)
+  assert.equal(storyClockMillisecondsForWalk(5000), 3_600_000)
+})
+
 test('tap-to-walk routes from where the traveller stands to the tapped street, without jumping to a node', () => {
   // A square block: four streets around it, plus a stub off the north-east corner. Paris coordinates.
   const graph = buildStreetGraph([
@@ -1830,9 +1914,11 @@ test('tap-to-walk routes from where the traveller stands to the tapped street, w
   // Walking it: partway, then all the way to the tapped point.
   const partway = walkRoute(graph, legs, { leg: 0, walked: 0 }, 60)
   assert.equal(partway.arrived, false)
+  assert.equal(partway.distanceWalked, 60)
   assert.ok(metresBetween(positionPoint(graph, partway.position).coordinates, P(0.25, 0)) > 50)
   const done = walkRoute(graph, legs, partway.progress, 1000)
   assert.equal(done.arrived, true)
+  assert.ok(Math.abs(done.distanceWalked - (length - 60)) < 0.1)
   assert.ok(metresBetween(positionPoint(graph, done.position).coordinates, P(1.5, 1)) < 0.5)
   // On the same street it walks straight there, backwards if the target is behind.
   const behind = routeBetween(graph, start, snapToStreet(graph, P(0.1, 0), 5)!)!

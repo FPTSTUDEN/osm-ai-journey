@@ -2,7 +2,7 @@ import type { Place, PlacePhoto, SceneTag, SceneTime } from '../types/domain'
 import { metresBetween, type LngLat } from '../providers/streetGraph'
 import {
   CATEGORY_TO_DETAIL, SEASON_VALUES, kindOfValue, matchesPhrase, matchesValue, tagValues, valueLabel, vocabularyForPlace, withValue,
-  type ChipKind, type SceneContext,
+  mergeTags, type ChipKind, type SceneContext,
 } from './sceneTags'
 
 /**
@@ -10,7 +10,7 @@ import {
  * with their counts, and the suggestion cards. Everything here is local, so chips and cards cost no requests.
  */
 
-export type ChipSource = 'time' | 'weather' | 'season' | 'nearby' | 'photos' | 'message'
+export type ChipSource = 'time' | 'weather' | 'season' | 'nearby' | 'photos' | 'message' | 'companion'
 
 export type SceneChip = {
   kind: ChipKind
@@ -35,6 +35,7 @@ const SOURCE_LABELS: Record<ChipSource, string> = {
   nearby: 'Nearby',
   photos: 'Often photographed here',
   message: 'From your message',
+  companion: 'Companion suggests',
 }
 
 export function sourceLabel(source: ChipSource): string {
@@ -151,24 +152,25 @@ export function categoryDetails(photos: PlacePhoto[], minimum = 3): string[] {
 }
 
 /**
- * Tag chips for a place, in the plan's order: context (time, weather, season), the place type's vocabulary, words
- * from the photos' categories, then the general time and weather chips. A chip is only returned when at least one
- * photo matches it together with the chips already selected, and its count says how many.
+ * Tag chips for a place, in source order: context, message words, place vocabulary, Commons categories, model values,
+ * then general time/weather/season. A chip is only returned when at least one photo matches it with the selection.
  */
-export function buildChips({ photos, place, context, refine, messageValues = [] }: {
+export function buildChips({ photos, place, context, refine, messageValues = [], modelSuggestion }: {
   photos: PlacePhoto[]
   place: Pick<Place, 'category' | 'subcategory'> | null
   context: SceneContext
   refine: SceneTag | undefined
   messageValues?: string[]
+  modelSuggestion?: SceneTag
 }): SceneChip[] {
   const vocabulary = place ? vocabularyForPlace(place) : { settings: [], details: [] }
   const candidates: ChipCandidate[] = [
-    ...messageValues.map((value) => ({ value, source: 'message' as const })),
     ...contextCandidates(context),
+    ...messageValues.map((value) => ({ value, source: 'message' as const })),
     ...vocabulary.settings.map((value) => ({ value, source: 'nearby' as const })),
     ...vocabulary.details.map((value) => ({ value, source: 'nearby' as const })),
     ...categoryDetails(photos).map((value) => ({ value, source: 'photos' as const })),
+    ...tagValues(modelSuggestion).slice(0, 2).map((value) => ({ value, source: 'companion' as const })),
     ...(['sunrise', 'sunset', 'night', 'rain', 'snow'] as const).map((value) => ({ value, source: 'nearby' as const })),
     ...SEASON_VALUES.map((value) => ({ value, source: 'season' as const })),
   ]
@@ -203,12 +205,13 @@ export function cardLabel(value: string, placeName?: string): string {
  * Suggestion cards: ready-made scenes that each already have a photo. With nothing selected, each card is one chip's
  * best photo. With chips selected, the first card is the best photo for the selection and the rest add one more chip.
  */
-export function buildCards({ photos, chips, refine, placeName, limit = 4 }: {
+export function buildCards({ photos, chips, refine, placeName, limit = 4, modelSuggestion }: {
   photos: PlacePhoto[]
   chips: SceneChip[]
   refine: SceneTag | undefined
   placeName?: string
   limit?: number
+  modelSuggestion?: SceneTag
 }): SceneCard[] {
   const cards: SceneCard[] = []
   const used = new Set<string>()
@@ -223,6 +226,12 @@ export function buildCards({ photos, chips, refine, placeName, limit = 4 }: {
   if (selected.length) {
     const tag = { ...(refine ?? {}), pinned: selected }
     add(tag, selected.map((value) => cardLabel(value, placeName)).join(' · '), 'Your choice')
+  }
+  const suggestedValues = tagValues(modelSuggestion).slice(0, 2)
+  if (modelSuggestion && suggestedValues.length && !suggestedValues.every((value) => selected.includes(value))) {
+    const tag = mergeTags(refine ?? {}, modelSuggestion)
+    tag.pinned = tagValues(tag)
+    add(tag, suggestedValues.map((value) => cardLabel(value, placeName)).join(' · '), sourceLabel('companion'))
   }
   for (const chip of chips) {
     if (chip.selected) continue

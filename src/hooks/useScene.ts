@@ -65,6 +65,10 @@ type UseSceneOptions = {
   isWalking?: boolean
   /** The traveller's current position and street name while walking. */
   walkerPosition?: { coordinates: LngLat; streetName: string } | null
+  /** A validated model suggestion, scoped to the current place; it is never applied automatically. */
+  modelSceneSuggestion?: SceneTag
+  /** The place's Commons category from Wikidata, when available. */
+  commonsCategory?: string
 }
 
 function dedupe(photos: PlacePhoto[]) {
@@ -77,7 +81,7 @@ function dedupe(photos: PlacePhoto[]) {
  * hidden photos, keyword searches and banners. The scene label, the chips on the photo and the Scene panel all read
  * from here, so they never disagree.
  */
-export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, setScenePhotoId, sceneChanges, context, minutesToSunset, onScenePicked, isWalking = false, walkerPosition = null }: UseSceneOptions) {
+export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, setScenePhotoId, sceneChanges, context, minutesToSunset, onScenePicked, isWalking = false, walkerPosition = null, modelSceneSuggestion, commonsCategory }: UseSceneOptions) {
   const placeId = place?.id ?? ''
   const [locked, setLocked] = useState(false)
   const [refine, setRefine] = useState<SceneTag | undefined>(undefined)
@@ -91,6 +95,9 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
   const [searchScope, setSearchScope] = useState<SceneSearchScope>('here')
   const [search, setSearch] = useState<{ state: 'idle' | 'loading' | 'ready' | 'error' | 'offline'; results: PlacePhoto[]; words: string; message?: string }>({ state: 'idle', results: [], words: '' })
   const searchesUsed = useRef(0)
+  const searchBudgetEpoch = useRef(0)
+  const refinementRun = useRef(0)
+  const [pendingRefinement, setPendingRefinement] = useState<{ value: string; cards: SceneCard[] } | null>(null)
   const lastBannerAt = useRef(0)
   const shownBanners = useRef(new Set<string>())
   /** Street scene between places: last street name, position and refresh time used for throttling. */
@@ -112,18 +119,21 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
   const shownTag = withFacts(sceneTag)
   const explicitPhoto = scenePhotoId ? pool.find((photo) => photo.id === scenePhotoId) ?? null : null
   let photo: PlacePhoto | null
-  if (shownTag.setting === 'street') {
+  if (shownTag?.setting === 'street') {
     photo = explicitPhoto ?? (walkerPosition ? nearestPhotoWithin(pool, walkerPosition.coordinates, 300) : null) ?? null
   } else {
     photo = explicitPhoto ?? bestPhotoFor(pool, shownTag) ?? pool[0] ?? null
   }
-  const label = sceneTag?.custom ? `Custom: ${sceneTag.custom}` : shownTag.setting === 'street' ? `Walking ${walkerPosition?.streetName ?? 'the street'}` : sceneLabel(shownTag, context.time)
+  const label = sceneTag?.custom ? `Custom: ${sceneTag.custom}` : shownTag?.setting === 'street' ? `Walking ${walkerPosition?.streetName ?? 'the street'}` : sceneLabel(shownTag, context.time)
 
   const addExtraPhotos = useCallback((found: PlacePhoto[]) => {
     setExtraPhotos((current) => ({ placeId, photos: dedupe([...(current.placeId === placeId ? current.photos : []), ...found]) }))
   }, [placeId])
 
   const newSceneChange = useCallback(() => {
+    searchBudgetEpoch.current += 1
+    refinementRun.current += 1
+    setPendingRefinement(null)
     searchesUsed.current = 0
     setBanner(null)
     setNotice(null)
@@ -193,14 +203,22 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     onScenePicked(next)
   }, [newSceneChange, onScenePicked, placeId, setSceneTag, setScenePhotoId])
 
-  const runSearch = useCallback(async (words: string, scope: SceneSearchScope) => {
+  const runSearch = useCallback(async (words: string, scope: SceneSearchScope, setting = sceneTag?.setting) => {
     if (!place || !words.trim()) return []
     if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('offline')
-    const { photos: found } = await searchScenePhotos(place, words, scope)
+    const maxRequests = SEARCHES_PER_SCENE_CHANGE - searchesUsed.current
+    if (maxRequests <= 0) return []
+    const epoch = searchBudgetEpoch.current
+    const budgetStart = searchesUsed.current
+    searchesUsed.current += maxRequests
+    // Reserve the remaining budget before awaiting so concurrent scene actions cannot exceed it.
+    const result = await searchScenePhotos(place, words, scope, { commonsCategory, setting, maxRequests })
+    if (epoch === searchBudgetEpoch.current) searchesUsed.current = Math.min(SEARCHES_PER_SCENE_CHANGE, budgetStart + result.requestCount)
+    const found = result.photos
     const visible = found.filter((item) => !isHidden(item.id))
     addExtraPhotos(visible)
     return visible
-  }, [addExtraPhotos, isHidden, place])
+  }, [addExtraPhotos, commonsCategory, isHidden, place, sceneTag?.setting])
 
   /** Do actions change the scene straight away: they are the user's own choice, even when the scene is locked. */
   const applyAction = useCallback(async (type: JourneyActionType) => {
@@ -208,14 +226,14 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     if (!candidates.length || !place) return
     newSceneChange()
     let found = firstSceneWithPhoto(pool, candidates)
+    let searchError: string | undefined
     if (!found && searchesUsed.current < SEARCHES_PER_SCENE_CHANGE) {
-      searchesUsed.current += 1
       try {
         const words = `${place.name} ${candidates[0].setting === 'inside' ? 'interior' : valueLabel(candidates[0].setting ?? 'outside')}`
-        const extra = await runSearch(words, 'here')
+        const extra = await runSearch(words, 'here', candidates[0].setting)
         found = firstSceneWithPhoto(dedupe([...pool, ...extra]), candidates)
-      } catch {
-        found = null
+      } catch (error) {
+        searchError = error instanceof Error ? error.message : 'Photo search failed'
       }
     }
     if (found) {
@@ -224,7 +242,9 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     } else {
       setSceneTag({ ...candidates[0], placeId })
       setScenePhotoId(photo?.id)
-      setNotice(`No photo of ${candidates[0].setting === 'inside' ? 'the inside' : valueLabel(candidates[0].setting ?? 'this').toLocaleLowerCase()} nearby; keeping this one.`)
+      setNotice(searchError
+        ? `Couldn’t search for a matching scene: ${searchError}`
+        : `No photo of ${candidates[0].setting === 'inside' ? 'the inside' : valueLabel(candidates[0].setting ?? 'this').toLocaleLowerCase()} nearby; keeping this one.`)
     }
   }, [newSceneChange, photo?.id, place, placeId, pool, runSearch, sceneTag, setSceneTag, setScenePhotoId])
 
@@ -303,25 +323,39 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
   }, [])
 
   // Chips and cards, all worked out locally from the photo pool.
-  const chips = useMemo(() => buildChips({ photos: pool, place, context, refine, messageValues }), [context, messageValues, place, pool, refine])
-  const cards = useMemo(() => buildCards({ photos: pool, chips, refine, placeName: place?.name }), [chips, place?.name, pool, refine])
+  const currentModelSuggestion = modelSceneSuggestion?.placeId === placeId ? modelSceneSuggestion : undefined
+  const chips = useMemo(() => buildChips({ photos: pool, place, context, refine, messageValues, modelSuggestion: currentModelSuggestion }), [context, currentModelSuggestion, messageValues, place, pool, refine])
+  const cards = useMemo(() => buildCards({ photos: pool, chips, refine, placeName: place?.name, modelSuggestion: currentModelSuggestion }), [chips, currentModelSuggestion, place?.name, pool, refine])
+  const visibleCards = pendingRefinement?.cards ?? cards
   /** Chips on the photo: the top ones that would change the current scene. */
   const photoChips = useMemo(() => buildChips({ photos: pool, place, context, refine: undefined, messageValues })
     .filter((chip) => !tagHasValue(sceneTag, chip.value) && !(chip.value === 'outside' && !sceneTag?.setting))
     .slice(0, 4), [context, messageValues, place, pool, sceneTag])
 
   const toggleRefine = useCallback((value: string) => {
-    setRefine((current) => tagHasValue(current, value) ? withoutValue(current, value) : withValue(current, value))
-  }, [])
+    const next = tagHasValue(refine, value) ? withoutValue(refine, value) : withValue(refine, value)
+    const values = tagValues(next)
+    const needsSearch = Boolean(place && values.length && searchesUsed.current < SEARCHES_PER_SCENE_CHANGE
+      && pool.filter((item) => photoMatchesAll(item, values)).length < 3)
+    const run = ++refinementRun.current
+    setRefine(next)
+    if (!needsSearch || !place) {
+      setPendingRefinement(null)
+      return
+    }
 
-  // When the selected chips leave fewer than 3 photos, one targeted search fills in (within the budget).
-  useEffect(() => {
-    const values = tagValues(refine)
-    if (!place || !values.length || searchesUsed.current >= SEARCHES_PER_SCENE_CHANGE) return
-    if (pool.filter((item) => photoMatchesAll(item, values)).length >= 3) return
-    searchesUsed.current += 1
-    void runSearch(`${place.subcategory ?? place.category ?? place.name} ${values.join(' ')}`, 'here').catch(() => undefined)
-  }, [refine])
+    setPendingRefinement({ value, cards })
+    void runSearch(`${place.subcategory ?? place.category ?? place.name} ${values.join(' ')}`, 'here', next.setting)
+      .then((found) => {
+        if (run === refinementRun.current && !found.length) setNotice('No more nearby photos found; keeping the current suggestions.')
+      })
+      .catch((error: unknown) => {
+        if (run === refinementRun.current) setNotice(error instanceof Error ? `Couldn’t search for more photos: ${error.message}` : 'Couldn’t search for more photos.')
+      })
+      .finally(() => {
+        if (run === refinementRun.current) setPendingRefinement(null)
+      })
+  }, [cards, place, pool, refine, runSearch])
 
   const pickCard = useCallback((card: SceneCard) => {
     pickScene(card.tag, card.photo)
@@ -392,7 +426,7 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     }
     setSearch({ state: 'loading', results: localMatches.slice(0, 12), words })
     try {
-      const found = await runSearch(words, searchScope)
+      const found = await runSearch(words, searchScope, tagFromKeywords(words).setting ?? sceneTag?.setting)
       setSearch({ state: 'ready', results: dedupe([...localMatches, ...found]).slice(0, 12), words })
     } catch (error) {
       setSearch({ state: 'error', results: localMatches.slice(0, 12), words, message: error instanceof Error ? error.message : 'Search failed' })
@@ -408,14 +442,16 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
   }, [pickPhoto, sceneTag, search.words])
 
   return {
-    photo, pool, sceneTag: shownTag, label, locked, notice, banner, undo, chips, photoChips, cards, refine,
+    photo, pool, sceneTag: shownTag, label, locked, notice, banner, undo, chips, photoChips, cards: visibleCards, refine,
+    loadingChip: pendingRefinement?.value ?? null,
+    refinementLoading: pendingRefinement !== null,
     search, searchQuery, setSearchQuery, searchScope, setSearchScope,
     toggleLock: () => setLocked((current) => !current),
     unlock: () => setLocked(false),
     toggleRefine, pickCard, pickPhotoChip, pickPhoto, pickSearchResult, anotherPhoto, hideCurrent, undoHide,
     clearUndo: () => setUndo(null), describe, applyAction, noteMessage, acceptBanner, dismissBanner, notifyActivity,
     streetName: walkerPosition?.streetName ?? '',
-    isStreetScene: shownTag.setting === 'street',
+    isStreetScene: shownTag?.setting === 'street',
   }
 }
 

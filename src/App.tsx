@@ -88,15 +88,32 @@ function App() {
     }
   }, [])
   const placeData = usePlaceData(selectedPlace, settings)
+  const walk = useWalkMode()
+  const [storyClockOffsetMs, setStoryClockOffsetMs] = useState(0)
+  const storyClockOffsetRef = useRef(0)
+  const onWalkStoryClockAdvance = useCallback((milliseconds: number) => {
+    if (!Number.isFinite(milliseconds) || milliseconds <= 0) return
+    storyClockOffsetRef.current += milliseconds
+    setStoryClockOffsetMs(storyClockOffsetRef.current)
+  }, [])
   const { context: placeContext, contextState, contextCached, photos: destinationPhotos, photosState, photosCached, weather, weatherState, weatherError, loadWeather } = placeData
-  const placePhase = usePlacePhase(selectedPlace?.coordinates)
+  const placePhase = usePlacePhase(selectedPlace?.coordinates, storyClockOffsetMs)
   const usablePhotos = useMemo(() => filterUsablePhotos(destinationPhotos), [destinationPhotos])
   const sceneWeather = weatherFromCode(weather?.data.weatherCode)
   const sceneContext = useMemo<SceneContext>(() => ({
     time: placePhase.phase,
     ...(sceneWeather ? { weather: sceneWeather } : {}),
-    ...(selectedPlace ? { season: seasonFor(new Date(), selectedPlace.coordinates[1]) } : {}),
-  }), [placePhase.phase, sceneWeather, selectedPlace])
+    ...(selectedPlace ? { season: seasonFor(new Date(Date.now() + storyClockOffsetMs), selectedPlace.coordinates[1]) } : {}),
+  }), [placePhase.phase, sceneWeather, selectedPlace, storyClockOffsetMs])
+  const modelSceneSuggestion = useMemo(() => {
+    if (!selectedPlace) return undefined
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const entry = messages[index]
+      const suggestion = entry.role === 'assistant' ? entry.storyTurn?.sceneSuggestion : undefined
+      if (suggestion?.placeId === selectedPlace.id) return suggestion
+    }
+    return undefined
+  }, [messages, selectedPlace])
   const scene = useScene({
     place: selectedPlace,
     photos: usablePhotos,
@@ -110,6 +127,8 @@ function App() {
     // While walking between places, the scene follows the traveller down the street.
     isWalking: walk.walking,
     walkerPosition: walkPosition ? { coordinates: walkPosition.coordinates, streetName: walkPosition.streetName } : null,
+    modelSceneSuggestion,
+    commonsCategory: placeContext?.commonsCategory,
     // A scene the user picked is a story entry, sent to the model as context; it asks for no reply.
     onScenePicked: (tag: SceneTag) => chat.performAction({ type: 'set-scene', text: sceneEntryText(tag, selectedPlace?.name, placePhase.phase), placeId: selectedPlace?.id, requestsReply: false }),
   })
@@ -151,8 +170,6 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
   const narrationMode = settings.narrationMode ?? 'ai'
   const canTalk = narrationMode === 'ai' && Boolean(settings.llmBaseUrl.trim() && settings.llmModel.trim())
   const placeActivity = currentPlaceActivity(messages, selectedPlace?.id)
-  const walk = useWalkMode()
-
   // Where the traveller stopped walking between places. Saved with the journey and each checkpoint, so reloading or
   // rewinding restores where they were standing (TODO-gameplay.md 4.2 "Position"). Arriving at a place clears it.
   const onWalkPosition = useCallback((position: JourneyPosition) => {
@@ -588,6 +605,8 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
           activePersona={activePersona}
           onFocusComposer={() => composerInputRef.current?.focus()}
           walk={walk}
+          storyClockOffsetMs={storyClockOffsetMs}
+          onWalkStoryClockAdvance={onWalkStoryClockAdvance}
           walkAvailable={walkAvailable}
           walkSpeed={walkSpeed}
           narrationMode={narrationMode}

@@ -11,6 +11,7 @@ export type PlaceContext = {
   wikipediaTitle?: string
   wikipediaUrl?: string
   wikidataId?: string
+  commonsCategory?: string
   facts: EnrichmentFact[]
 }
 
@@ -94,10 +95,13 @@ async function fetchWikidata(place: Place): Promise<Partial<PlaceContext>> {
   addFact('P31', 'Type')
   addFact('P17', 'Country')
   addFact('P131', 'Located in')
+  const commonsCategoryValue = entity.claims?.P373?.[0]?.mainsnak?.datavalue?.value
+  const commonsCategory = typeof commonsCategoryValue === 'string' ? commonsCategoryValue.trim() : undefined
 
   return {
     wikidataId: entity.id || id,
     wikipediaTitle: entity.sitelinks?.enwiki?.title,
+    ...(commonsCategory ? { commonsCategory } : {}),
     facts,
   }
 }
@@ -110,7 +114,7 @@ async function fetchWikidataLabels(ids: string[]) {
 }
 
 function cacheKey(place: Place) {
-  return `enrich:v2:${place.wikidataId ?? ''}:${place.wikipediaTitle ?? ''}:${place.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim()}:${place.coordinates.map((coordinate) => coordinate.toFixed(3)).join(':')}`
+  return `enrich:v3:${place.wikidataId ?? ''}:${place.wikipediaTitle ?? ''}:${place.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim()}:${place.coordinates.map((coordinate) => coordinate.toFixed(3)).join(':')}`
 }
 
 export async function enrichPlace(place: Place): Promise<EnrichmentResponse> {

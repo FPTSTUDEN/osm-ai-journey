@@ -167,7 +167,8 @@ export function DialogueBox({
 
   useEffect(() => {
     if (!latestEntry || latestEntry.role !== 'assistant' || latestEntry.id !== animatedEntryId || revealCompleteId === latestEntry.id || reduceMotion) return
-    const complete = () => {
+    const complete = (event: Event) => {
+      if (event.type === 'keydown' && event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable="true"],[contenteditable=""]')) return
       setRevealCompleteId(latestEntry.id)
       setRevealedLength(latestEntry.text.length)
     }

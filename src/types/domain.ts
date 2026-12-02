@@ -27,6 +27,8 @@ export type Place = {
   osmType?: string
   osmId?: string
   wikidataId?: string
+  /** Resolved locality for city-scoped scene searches. */
+  city?: string
   wikipediaTitle?: string
   openingHours?: string
   description?: string
@@ -139,6 +141,8 @@ export type StoryTurn = {
   blocks: StoryBlock[]
   /** A kind of nearby place the companion suggests, as a `PLACE_FILTERS` id. The map highlights real places of that kind. */
   highlight?: string
+  /** Optional, validated scene idea. It is a suggestion only; the traveller still chooses the scene. */
+  sceneSuggestion?: SceneTag
 }
 
 export type StoryProgress = { entryId: string; blockIndex: number }

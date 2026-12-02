@@ -76,11 +76,13 @@ type MapCanvasProps = {
   highlightSuggestedBy: string | null
   highlightColor: string
   dayPhase: DayPhase
+  storyClockOffsetMs?: number
   /** Walk mode (TODO-gameplay.md 4.2): the traveller walks the loaded streets with the keyboard. */
   walking?: boolean
   onWalkStart?: () => void
   onWalkStop?: (problem?: string) => void
   onWalkNotice?: (notice: WalkNotice | null) => void
+  onStoryClockAdvance?: (milliseconds: number) => void
   /** The walker's final position when walking stops, so the journey can restore it on reload. */
   onWalkPosition?: (position: { coordinates: Coordinates; bearing: number; streetName: string }) => void
   /** Where the traveller stopped walking (saved with the journey). The traveller marker stands here instead of at the
@@ -580,7 +582,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase,             walking = false, onWalkStart, onWalkStop, onWalkNotice, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath, onNarrationHints, onNarrationPosition, walkSpeed, narrationMode = 'ai', zoneBounds, isOffline }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase, storyClockOffsetMs = 0, walking = false, onWalkStart, onWalkStop, onWalkNotice, onStoryClockAdvance, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath, onNarrationHints, onNarrationPosition, walkSpeed, narrationMode = 'ai', zoneBounds, isOffline }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -1011,6 +1013,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const map = mapRef.current
     if (!map || !walking || !selectedPlace) return
     setFaintRoute(null)
+    let lastMarkerDataUpdate = 0
+    let lastMarkerBearing: number | null = null
     const start = walkPosition?.coordinates ?? markerRef.current?.getLngLat().toArray() as [number, number] | undefined ?? selectedPlace.coordinates
     const control = startMapWalk(map, {
       start: start ?? selectedPlace.coordinates,
@@ -1020,14 +1024,22 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       moveTraveller: (coordinates, bearing) => {
         markerRef.current?.setLngLat(coordinates)
         const element = markerRef.current?.getElement()
-        element?.style.setProperty('--traveller-marker-bearing', `${bearing}deg`)
-        if (element) element.dataset.coordinates = `${coordinates[0].toFixed(5)},${coordinates[1].toFixed(5)}`
+        if (element && (lastMarkerBearing === null || Math.abs(((bearing - lastMarkerBearing + 540) % 360) - 180) >= 0.1)) {
+          element.style.setProperty('--traveller-marker-bearing', `${bearing}deg`)
+          lastMarkerBearing = bearing
+        }
+        const now = performance.now()
+        if (element && now - lastMarkerDataUpdate >= 100) {
+          element.dataset.coordinates = `${coordinates[0].toFixed(5)},${coordinates[1].toFixed(5)}`
+          lastMarkerDataUpdate = now
+        }
       },
       moveCompanion: (coordinates) => {
         companionMarkerRef.current?.setLngLat(coordinates)
       },
       onStop: (problem) => onWalkStopRef.current?.(problem),
       onNotice: (notice) => onWalkNoticeRef.current?.(notice),
+      onStoryClockAdvance,
       onJunctions: setJunctions,
       onCameraMoved: () => recomputeRef.current?.(),
       onPath: (path) => {
@@ -1984,5 +1996,5 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     map.fitBounds(bounds, { padding: 64, duration: motionEnabledRef.current ? 900 : 0 })
   }, [flyToLegsSignal, legs])
 
-  return <div className="map-canvas" ref={containerRef} aria-label="Interactive map" role="application" />
+  return <div className="map-canvas" ref={containerRef} data-story-clock-offset-ms={storyClockOffsetMs} aria-label="Interactive map" role="application" />
 })
