@@ -107,7 +107,7 @@ type Props = {
   onHintSave?: (place: Place) => void
   /** Walk narration callbacks fed by mapWalk while walking (TODO-gameplay.md 4.2 "Narration while walking"). */
   onNarrationHints?: (hints: Hint[]) => void
-  onNarrationPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string }) => void
+  onNarrationPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string; neighbourhood: string | null }) => void
   /** Narration mode: 'ai' or 'simple'. Used to hide the Ask {companion} hint-card button in Simple mode. */
   narrationMode?: 'ai' | 'simple'
   /** True when there's no network connection. Walking stops at the zone edge when offline. */

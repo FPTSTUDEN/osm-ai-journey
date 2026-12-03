@@ -95,7 +95,7 @@ type MapCanvasProps = {
   onHintSave?: (place: Place) => void
   /** Walk narration callbacks (TODO-gameplay.md 4.2 "Narration while walking"). */
   onNarrationHints?: (hints: Hint[]) => void
-  onNarrationPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string }) => void
+  onNarrationPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string; neighbourhood: string | null }) => void
   /** Walking speed multiplier from the user's setting (stroll=0.5, normal=1, brisk=2). */
   walkSpeed?: number
   /** The path walked so far while walking (TODO-gameplay.md 4.2 "Visits and journey legs"). */
@@ -381,9 +381,12 @@ function setChevronBearing(element: HTMLElement, mapBearing: number) {
 
 /** HTML element for a hint bubble (TODO-gameplay.md 4.2 "How hints look"). A pill with the place's icon and name;
  * the focused hint also shows the key prompt ("E to step in" or "Tap to step in" on touch). */
-function createHintBubbleElement(hint: MapHint, isFocused: boolean, isTouch: boolean): HTMLElement {
-  const element = document.createElement('div')
+function createHintBubbleElement(hint: MapHint, isFocused: boolean, isTouch: boolean): HTMLButtonElement {
+  const element = document.createElement('button')
+  element.type = 'button'
   element.className = `hint-bubble ${isFocused ? 'hint-bubble--focused' : ''} ${hint.saved ? 'hint-bubble--saved' : ''}`
+  element.setAttribute('aria-label', `${hint.place.name}${isFocused ? (isTouch ? ', tap to step in' : ', E to step in') : ''}`)
+  element.dataset.placeId = hint.place.id
   element.style.position = 'absolute'
   element.style.pointerEvents = 'auto'
   element.style.zIndex = '20'
@@ -409,28 +412,28 @@ function createHintBubbleElement(hint: MapHint, isFocused: boolean, isTouch: boo
 }
 
 /** Where the ray from centre through point hits the edge of a width×height rectangle. */
-function edgeIntersection(centre: { x: number; y: number }, point: { x: number; y: number }, width: number, height: number): { x: number; y: number } {
+function edgeIntersection(centre: { x: number; y: number }, point: { x: number; y: number }, width: number, height: number, insetX = 0, insetY = 0): { x: number; y: number } {
   const dx = point.x - centre.x
   const dy = point.y - centre.y
   let t = Infinity
-  if (dx > 0) t = Math.min(t, (width - centre.x) / dx)
-  else if (dx < 0) t = Math.min(t, (0 - centre.x) / dx)
-  if (dy > 0) t = Math.min(t, (height - centre.y) / dy)
-  else if (dy < 0) t = Math.min(t, (0 - centre.y) / dy)
+  if (dx > 0) t = Math.min(t, (width - insetX - centre.x) / dx)
+  else if (dx < 0) t = Math.min(t, (insetX - centre.x) / dx)
+  if (dy > 0) t = Math.min(t, (height - insetY - centre.y) / dy)
+  else if (dy < 0) t = Math.min(t, (insetY - centre.y) / dy)
   return { x: centre.x + t * dx, y: centre.y + t * dy }
 }
 
 // Estimated on-screen rect of a hint bubble (anchor bottom, offset [0, -8], 28px tall).
 function hintBubbleRect(map: MapLibreMap, coordinates: LngLat, width: number): ScreenRect {
   const point = map.project(coordinates)
-  const height = 28
+  const height = 30
   return [point.x - width / 2, point.y - 8 - height, point.x + width / 2, point.y - 8]
 }
 
 // Estimated width of a hint bubble: padding + icon + name + optional "E to step in" prompt.
 function bubbleWidth(name: string, focused: boolean): number {
   const nameWidth = Math.min(name.length * 6, 140)
-  return 16 + 14 + 5 + nameWidth + (focused ? 6 + 90 : 0)
+  return 18 + 14 + 5 + nameWidth + (focused ? 6 + 90 : 0)
 }
 
 // Estimated on-screen rect of an edge arrow (anchor center).
@@ -441,8 +444,8 @@ function edgeArrowRect(map: MapLibreMap, point: [number, number], width: number,
 
 // Estimated size of an edge arrow: border + icon + label.
 function edgeArrowSize(label: string): [number, number] {
-  const labelWidth = label.length * 6
-  return [54 + labelWidth, 46]
+  const labelWidth = Math.max(24, Math.min(240, label.length * 6))
+  return [14 + labelWidth, 46]
 }
 
 // Build hint bubbles and edge arrows as screen objects, for collision avoidance
@@ -451,9 +454,10 @@ function walkScreenObjects(
   map: MapLibreMap,
   hints: MapHint[],
   edgeArrows: Array<{ place: Place; point: [number, number]; distance: number; bearing: number }>,
+  focusedHint: MapHint | null,
 ): ScreenObject[] {
   const objects: ScreenObject[] = []
-  const focused = hints[0]
+  const focused = hints.find((hint) => hint.place.id === focusedHint?.place.id) ?? hints[0]
   for (const hint of hints) {
     objects.push({
       id: `hint:${hint.place.id}`,
@@ -503,7 +507,7 @@ function createEdgeArrowElement(arrow: { place: Place; distance: number; bearing
 }
 
 /** HTML element for a hint card (TODO-gameplay.md 4.2 "Hint card"). Shows place info and action buttons;
- * floating next to the hint on desktop, docked to the map bottom on phones. */
+ * floating next to the hint on desktop, docked to the map bottom on smaller screens. */
 function createHintCardElement(hint: MapHint, isTouch: boolean, onStepIn: () => void, onLookAround: () => void, onAsk: () => void, onSave: () => void, narrationMode: 'ai' | 'simple'): HTMLElement {
   const element = document.createElement('div')
   element.className = 'hint-card'
@@ -1091,7 +1095,9 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
           setFocusedHint(null)
         }
       },
-      onHintFocused: setFocusedHint,
+      onHintFocused: (hint) => {
+        if (!hintCardOpenRef.current) setFocusedHint(hint)
+      },
       speedMultiplier: () => walkSpeedRef.current ?? 1,
     })
     walkControlRef.current = control
@@ -1183,9 +1189,9 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     }
     hintMarkersRef.current.forEach((m) => m.remove())
     hintMarkersRef.current = []
-    const focused = hints[0]
+    const focused = hints.find((hint) => hint.place.id === focusedHint?.place.id) ?? hints[0]
     const isTouch = window.matchMedia('(hover: none) and (pointer: coarse)').matches
-    const kept = new Set(resolveCollisions(walkScreenObjects(map, hints, edgeArrows)))
+    const kept = new Set(resolveCollisions(walkScreenObjects(map, hints, edgeArrows, focused)))
     for (const hint of hints) {
       if (!kept.has(`hint:${hint.place.id}`)) continue
       const element = createHintBubbleElement(hint, hint === focused, isTouch)
@@ -1193,7 +1199,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         event.stopPropagation()
         setFocusedHint(hint)
         setHintCardOpen(true)
-        if (walkControlRef.current) walkControlRef.current.walkTo(hint.place.coordinates)
+        walkControlRef.current?.walkTo(hint.place.coordinates)
       }
       const marker = new maplibregl.Marker({ element, anchor: 'bottom', offset: [0, -8] })
         .setLngLat(hint.place.coordinates)
@@ -1204,7 +1210,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       hintMarkersRef.current.forEach((m) => m.remove())
       hintMarkersRef.current = []
     }
-  }, [walking, hints, edgeArrows])
+  }, [walking, hints, edgeArrows, focusedHint])
 
   // Compute edge arrows for off-screen saved places within 1 km of the traveller (TODO-gameplay.md 4.2 "Hints beyond the screen").
   useEffect(() => {
@@ -1221,17 +1227,16 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       const arrows: Array<{ place: Place; point: [number, number]; distance: number; bearing: number }> = []
       for (const place of savedPlaces ?? []) {
         if (bounds.contains(place.coordinates)) continue
-        if (traveller) {
-          const distance = metresBetween(traveller.coordinates, place.coordinates)
-          if (distance > 1000) continue
-        }
-        const placePoint = map.project(place.coordinates)
-        const edge = edgeIntersection(centrePoint, placePoint, width, height)
+        const distance = traveller ? metresBetween(traveller.coordinates, place.coordinates) : 0
+        if (traveller && distance > 1000) continue
+        const label = `${place.name} · ${Math.round(distance)} m`
+        const [arrowWidth, arrowHeight] = edgeArrowSize(label)
+        const edge = edgeIntersection(centrePoint, map.project(place.coordinates), width, height, arrowWidth / 2 + 8, arrowHeight / 2 + 8)
         const geoPoint = map.unproject(new maplibregl.Point(edge.x, edge.y))
+        const placePoint = map.project(place.coordinates)
         const dx = placePoint.x - centrePoint.x
         const dy = placePoint.y - centrePoint.y
         const screenBearing = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360
-        const distance = traveller ? metresBetween(traveller.coordinates, place.coordinates) : 0
         arrows.push({ place, point: [geoPoint.lng, geoPoint.lat], distance, bearing: screenBearing })
       }
       setEdgeArrows(arrows)
@@ -1253,7 +1258,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     }
     edgeArrowMarkersRef.current.forEach((m) => m.remove())
     edgeArrowMarkersRef.current = []
-    const kept = new Set(resolveCollisions(walkScreenObjects(map, hints, edgeArrows)))
+    const kept = new Set(resolveCollisions(walkScreenObjects(map, hints, edgeArrows, focusedHint)))
     for (const arrow of edgeArrows) {
       if (!kept.has(`arrow:${arrow.place.id}`)) continue
       const element = createEdgeArrowElement(arrow)
@@ -1272,7 +1277,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       edgeArrowMarkersRef.current.forEach((m) => m.remove())
       edgeArrowMarkersRef.current = []
     }
-  }, [walking, edgeArrows, hints])
+  }, [walking, edgeArrows, hints, focusedHint])
 
   // Draw a faint dashed line showing the route to a place beyond the screen, when an edge arrow is clicked.
   useEffect(() => {
@@ -1334,32 +1339,50 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       () => { onHintSave?.(focusedHint.place); setHintCardOpen(false) },
       narrationMode,
     )
-    const marker = new maplibregl.Marker({ element, anchor: 'top' })
-      .setLngLat(focusedHint.place.coordinates)
-      .addTo(map)
+    const mapContainer = map.getContainer()
+    const dockToMap = window.matchMedia('(max-width: 1100px)').matches
+    let marker: Marker
+    let cleanupDock: (() => void) | null = null
+    if (dockToMap) {
+      element.style.width = `${Math.max(0, mapContainer.clientWidth - 20)}px`
+      marker = new maplibregl.Marker({ element, anchor: 'bottom-left' }).addTo(map)
+      const positionAtMapBottom = () => {
+        element.style.width = `${Math.max(0, mapContainer.clientWidth - 20)}px`
+        marker.setLngLat(map.unproject(new maplibregl.Point(10, Math.max(0, mapContainer.clientHeight - 10))))
+      }
+      map.on('move', positionAtMapBottom)
+      map.on('resize', positionAtMapBottom)
+      cleanupDock = () => {
+        map.off('move', positionAtMapBottom)
+        map.off('resize', positionAtMapBottom)
+      }
+      positionAtMapBottom()
+      const travellerPos = travellerPosRef.current?.coordinates ?? walkPosition?.coordinates ?? selectedPlace?.coordinates
+      if (travellerPos) {
+        const point = map.project(travellerPos)
+        const cardTop = mapContainer.clientHeight - 10 - element.offsetHeight
+        const travellerHeight = markerRef.current?.getElement().offsetHeight ?? 26
+        const travellerMaxY = cardTop - travellerHeight / 2 - 24
+        if (point.y > travellerMaxY) {
+          map.panBy([0, point.y - travellerMaxY], { duration: motionEnabledRef.current ? 300 : 0 })
+        }
+      }
+    } else {
+      marker = new maplibregl.Marker({ element, anchor: 'left', offset: [12, 0] })
+        .setLngLat(focusedHint.place.coordinates)
+        .addTo(map)
+      marker.setOffset([12, -element.offsetHeight / 2])
+    }
     hintCardMarkerRef.current = marker
     // Focus the first button so keyboard users can act immediately.
     const firstButton = element.querySelector('button')
     if (firstButton) firstButton.focus()
-    // On small screens the card docks to the map bottom; pan so the traveller
-    // stays at least 24 px above it (TODO-gameplay.md 4.4 "The hint card never covers the traveller").
-    if (window.matchMedia('(max-width: 1100px)').matches) {
-      const travellerPos = travellerPosRef.current?.coordinates ?? walkPosition?.coordinates ?? selectedPlace?.coordinates
-      if (travellerPos) {
-        const point = map.project(travellerPos)
-        const cardBottom = window.innerHeight - 10
-        const cardHeight = element.offsetHeight
-        const travellerMaxY = cardBottom - cardHeight - 24
-        if (point.y > travellerMaxY) {
-          map.panBy([0, point.y - travellerMaxY], { duration: 300 })
-        }
-      }
-    }
     return () => {
-      hintCardMarkerRef.current?.remove()
-      hintCardMarkerRef.current = null
+      cleanupDock?.()
+      marker.remove()
+      if (hintCardMarkerRef.current === marker) hintCardMarkerRef.current = null
     }
-  }, [walking, hintCardOpen, focusedHint, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, narrationMode])
+  }, [walking, hintCardOpen, focusedHint, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, narrationMode, walkPosition, selectedPlace])
 
   useEffect(() => {
     const map = mapRef.current

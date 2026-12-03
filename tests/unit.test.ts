@@ -10,7 +10,7 @@ import { enrichPlace } from '../src/providers/enrichment'
 import { parseWikimediaPhotos, searchScenePhotos } from '../src/providers/photos'
 import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, routeBetween, shortestPath, walkRoute, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
 import { HINT_LIMIT, HINT_METRES, SAVED_HINT_METRES, resolveCollisions, selectHints, type Hint, type ScreenObject, type ScreenRect } from '../src/providers/hints'
-import { walkNarrationEvents, narrationTemplate, NARRATION_MIN_INTERVAL_MS, canNarrate, type WalkNarrationEvent } from '../src/providers/walkNarration'
+import { walkNarrationEvents, narrationTemplate, NARRATION_MIN_INTERVAL_MS, canNarrate, nearestNeighbourhoodName, type WalkNarrationEvent } from '../src/providers/walkNarration'
 import { storyClockMillisecondsForWalk, walkSpeedMultiplier, withinZone } from '../src/components/mapWalk'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
 import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
@@ -1760,6 +1760,32 @@ test('walkNarrationEvents detects landmarks', () => {
   })
   assert.equal(events.length, 1)
   assert.equal(events[0].type, 'landmark')
+})
+
+test('nearestNeighbourhoodName chooses the closest loaded tile label', () => {
+  const labels = [
+    { name: 'Le Marais', coordinates: [2.36, 48.86] as LngLat },
+    { name: 'Latin Quarter', coordinates: [2.35, 48.85] as LngLat },
+  ]
+  assert.equal(nearestNeighbourhoodName(labels, [2.3501, 48.8501]), 'Latin Quarter')
+  assert.equal(nearestNeighbourhoodName([], [2.35, 48.85]), null)
+})
+
+test('walkNarrationEvents detects only a change between known neighbourhoods', () => {
+  const shared = {
+    hints: [],
+    shownHintIds: new Set<string>(),
+    landmarks: [],
+    shownLandmarkIds: new Set<string>(),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: null,
+  }
+  assert.deepEqual(walkNarrationEvents({ ...shared, neighbourhood: 'Le Marais' }), [])
+  const events = walkNarrationEvents({ ...shared, neighbourhood: 'Le Marais', previousNeighbourhood: 'Latin Quarter' })
+  assert.deepEqual(events, [{ type: 'neighbourhood', name: 'Le Marais' }])
+  assert.equal(narrationTemplate(events[0]), "You're now in Le Marais.")
 })
 
 test('walkNarrationEvents does not repeat already-shown landmarks', () => {

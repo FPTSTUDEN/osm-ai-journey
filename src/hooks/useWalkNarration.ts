@@ -11,7 +11,7 @@ export type WalkNarrationReturn = {
   announce: (text: string) => void
   /** Callbacks fed by mapWalk while walking. */
   onHints: (hints: Hint[]) => void
-  onPosition: (position: { coordinates: LngLat; bearing: number; streetName: string } | null) => void
+  onPosition: (position: { coordinates: LngLat; bearing: number; streetName: string; neighbourhood: string | null } | null) => void
   /** Call when the traveller steps into or out of a place. */
   onStepIn: (place: Place) => void
   onStepOut: (place: Place) => void
@@ -36,13 +36,14 @@ export function useWalkNarration({
   narrationRewrite?: (text: string, onRewrite: (rewritten: string) => void) => void
 }): WalkNarrationReturn {
   const [hints, setHints] = useState<Hint[]>([])
-  const [position, setPosition] = useState<{ coordinates: LngLat; bearing: number; streetName: string } | null>(null)
+  const [position, setPosition] = useState<{ coordinates: LngLat; bearing: number; streetName: string; neighbourhood: string | null } | null>(null)
   const shownHintIds = useRef<Set<string>>(new Set())
   const shownLandmarkIds = useRef<Set<string>>(new Set())
   const previousWeather = useRef<string | null>(null)
   const lastLineTime = useRef<number | null>(null)
   const lastAnnounceTime = useRef<number | null>(null)
   const previousStreetName = useRef<string | null>(null)
+  const previousNeighbourhood = useRef<string | null>(null)
   const pendingEvent = useRef<WalkNarrationEvent | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const rewriteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -145,7 +146,7 @@ export function useWalkNarration({
     setHints(newHints)
   }, [])
 
-  const onPosition = useCallback((newPosition: { coordinates: LngLat; bearing: number; streetName: string } | null) => {
+  const onPosition = useCallback((newPosition: { coordinates: LngLat; bearing: number; streetName: string; neighbourhood: string | null } | null) => {
     setPosition(newPosition)
   }, [])
 
@@ -154,6 +155,7 @@ export function useWalkNarration({
     const landmarks = position
       ? places.filter((place) => place.wikipediaTitle && metresBetween(position.coordinates, place.coordinates) < LANDMARK_METRES)
       : []
+    const neighbourhood = position?.neighbourhood ?? null
     const events = walkNarrationEvents({
       hints,
       shownHintIds: shownHintIds.current,
@@ -163,7 +165,10 @@ export function useWalkNarration({
       previousWeather: previousWeather.current,
       stepIn: null,
       stepOut: null,
+      neighbourhood,
+      previousNeighbourhood: previousNeighbourhood.current,
     })
+    previousNeighbourhood.current = neighbourhood
     if (events.length > 0) {
       pendingEvent.current = events[0]
       if (canNarrateNow()) {

@@ -2,6 +2,7 @@ import type { GeoJSONFeature, Map as MapLibreMap } from 'maplibre-gl'
 import type { Place } from '../types/domain'
 import { buildStreetGraph, junctionsAhead, routeBetween, walkRoute, routeToCoordinates, metresBetween, nameStreetLines, positionPoint, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAngle, turnAround, turnAtJunction, walkAlong, type JunctionAhead, type LngLat, type RouteLeg, type RouteProgress, type NameLine, type StreetGraph, type StreetLine, type TrailPoint, type Turn, type WalkPosition } from '../providers/streetGraph'
 import { selectHints, type Hint } from '../providers/hints'
+import { nearestNeighbourhoodName, type NeighbourhoodLabel } from '../providers/walkNarration'
 import { WALK_HELP, type WalkNotice } from '../hooks/useWalkMode'
 
 /** 5 km/h with time compressed 20× (TODO-gameplay.md 4.2 "Speed"): a 10-minute walk takes about 30 s. */
@@ -59,8 +60,8 @@ type Options = {
   onWalkStopped?: (position: { coordinates: LngLat; bearing: number; streetName: string } | null) => void
   /** Called whenever the hints ahead or to either side change. */
   onHints?: (hints: Hint[]) => void
-  /** Called each frame with the traveller's current position, bearing and street name while walking. */
-  onPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string }) => void
+  /** Called each frame with the traveller's position, bearing, street and nearest neighbourhood while walking. */
+  onPosition?: (position: { coordinates: LngLat; bearing: number; streetName: string; neighbourhood: string | null }) => void
   /** Called with story-clock milliseconds earned by distance walked at 5 km/h. */
   onStoryClockAdvance?: (milliseconds: number) => void
   /** True while a hint card is open; Escape closes the card instead of stopping walking. */
@@ -93,6 +94,22 @@ function loadedFeatures(map: MapLibreMap, sourceLayer: string): TileFeature[] {
 function lineParts(feature: GeoJSONFeature): LngLat[][] {
   const geometry = feature.geometry
   return (geometry.type === 'LineString' ? [geometry.coordinates] : geometry.type === 'MultiLineString' ? geometry.coordinates : []) as LngLat[][]
+}
+
+function loadedNeighbourhoodLabels(map: MapLibreMap): NeighbourhoodLabel[] {
+  const labels = new Map<string, NeighbourhoodLabel>()
+  for (const feature of loadedFeatures(map, 'place')) {
+    const properties = feature.properties ?? {}
+    const placeClass = String(properties.class ?? '').toLocaleLowerCase()
+    if (placeClass !== 'neighbourhood' && placeClass !== 'neighborhood') continue
+    const name = String(properties.name ?? '').trim()
+    const geometry = feature.geometry
+    if (!name || geometry.type !== 'Point' || !Array.isArray(geometry.coordinates)
+      || typeof geometry.coordinates[0] !== 'number' || typeof geometry.coordinates[1] !== 'number') continue
+    const coordinates: LngLat = [geometry.coordinates[0], geometry.coordinates[1]]
+    labels.set(`${name}:${coordinates[0]}:${coordinates[1]}`, { name, coordinates })
+  }
+  return [...labels.values()]
 }
 
 /** True when `point` ([lon, lat]) is inside `bounds` ([west, south, east, north]). */
@@ -163,6 +180,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
   let stopped = false
   let graph: StreetGraph | null = null
   let graphTileSignature = ''
+  let neighbourhoodLabels: NeighbourhoodLabel[] = []
   let graphDirty = true
   let graphBuildCount = 0
   let rebuildPending = false
@@ -228,7 +246,12 @@ let helpReOffered = false
       options.onHints?.(hints)
       options.onHintFocused?.(focusedHintIndex >= 0 ? hints[focusedHintIndex] : null)
     }
-    options.onPosition?.({ coordinates: at.coordinates, bearing, streetName: streetNameAt(graph, position) ?? '' })
+    options.onPosition?.({
+      coordinates: at.coordinates,
+      bearing,
+      streetName: streetNameAt(graph, position) ?? '',
+      neighbourhood: nearestNeighbourhoodName(neighbourhoodLabels, at.coordinates),
+    })
   }
 
   const accrueStoryClock = (metres: number) => {
@@ -418,6 +441,7 @@ let helpReOffered = false
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
     const action = KEY_ACTIONS[key]
     if (!action || (key.startsWith('Arrow') && ownsArrowKeys(event.target))) return
+    if (options.hintCardOpen()) options.onHintAction?.(null)
     // Re-show the help pill once, when the user first holds a walk key in the session.
     if (!helpReOffered) {
       helpReOffered = true
@@ -473,6 +497,7 @@ let helpReOffered = false
     if (stopped || !graph || !position) return
     const start = performance.now()
     const snapshot = loadedStreetSnapshot(map)
+    neighbourhoodLabels = loadedNeighbourhoodLabels(map)
     if (snapshot.signature === graphTileSignature) {
       graphDirty = false
       return
@@ -560,6 +585,7 @@ let helpReOffered = false
     }
     const buildStart = performance.now()
     const snapshot = loadedStreetSnapshot(map)
+    neighbourhoodLabels = loadedNeighbourhoodLabels(map)
     graph = buildStreetGraph(snapshot.lines)
     graphBuildMs = performance.now() - buildStart
     graphTileSignature = snapshot.signature

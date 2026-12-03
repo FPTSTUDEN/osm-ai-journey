@@ -1,12 +1,30 @@
 import type { Place } from '../types/domain'
 import type { Hint } from './hints'
+import { metresBetween, type LngLat } from './streetGraph'
 
 export type WalkNarrationEvent =
   | { type: 'hint-first-seen'; place: Place; distance: number; angle: number }
   | { type: 'landmark'; place: Place; distance: number }
+  | { type: 'neighbourhood'; name: string }
   | { type: 'weather'; weather: string }
   | { type: 'step-in'; place: Place }
   | { type: 'step-out'; place: Place }
+
+export type NeighbourhoodLabel = { name: string; coordinates: LngLat }
+
+/** Find the closest named neighbourhood label among those present in loaded map tiles. */
+export function nearestNeighbourhoodName(labels: NeighbourhoodLabel[], position: LngLat): string | null {
+  let nearest: NeighbourhoodLabel | null = null
+  let nearestDistance = Infinity
+  for (const label of labels) {
+    const distance = metresBetween(position, label.coordinates)
+    if (distance < nearestDistance) {
+      nearest = label
+      nearestDistance = distance
+    }
+  }
+  return nearest?.name ?? null
+}
 
 /** At most one narration line every 20 s of walking (TODO-gameplay.md 4.2 "Pacing"). */
 export const NARRATION_MIN_INTERVAL_MS = 20_000
@@ -15,8 +33,8 @@ export const NARRATION_MIN_INTERVAL_MS = 20_000
  * Detect the narration events that have occurred since the last check.
  *
  * Events are: the first time a hint appears for a place, reaching a landmark (a place
- * with a Wikipedia article within 60 m), weather changes, and stepping in or out.
- * Neighbourhood changes come from map tile labels and are passed in as `neighbourhood`.
+ * with a Wikipedia article within 60 m), neighbourhood changes, weather changes, and stepping in or out.
+ * Neighbourhood changes come from the nearest loaded map-tile label.
  */
 export function walkNarrationEvents({
   hints,
@@ -27,6 +45,8 @@ export function walkNarrationEvents({
   previousWeather,
   stepIn,
   stepOut,
+  neighbourhood = null,
+  previousNeighbourhood = null,
 }: {
   hints: Hint[]
   shownHintIds: Set<string>
@@ -36,6 +56,8 @@ export function walkNarrationEvents({
   previousWeather: string | null
   stepIn: Place | null
   stepOut: Place | null
+  neighbourhood?: string | null
+  previousNeighbourhood?: string | null
 }): WalkNarrationEvent[] {
   const events: WalkNarrationEvent[] = []
 
@@ -55,6 +77,10 @@ export function walkNarrationEvents({
     events.push({ type: 'weather', weather })
   }
 
+  if (neighbourhood && previousNeighbourhood && neighbourhood !== previousNeighbourhood) {
+    events.push({ type: 'neighbourhood', name: neighbourhood })
+  }
+
   if (stepIn) events.push({ type: 'step-in', place: stepIn })
   if (stepOut) events.push({ type: 'step-out', place: stepOut })
 
@@ -71,6 +97,8 @@ export function narrationTemplate(event: WalkNarrationEvent): string {
     }
     case 'landmark':
       return `Ahead: ${event.place.name}.`
+    case 'neighbourhood':
+      return `You're now in ${event.name}.`
     case 'weather':
       return `The weather is turning ${event.weather}.`
     case 'step-in':

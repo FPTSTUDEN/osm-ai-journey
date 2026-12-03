@@ -189,7 +189,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
       id: crypto.randomUUID(),
       from: selectedPlace ?? null,
       to: place,
-      routed: true,
+      routed: walkedPath.length > 1,
       geometry: walkedPath.length > 1 ? walkedPath : undefined,
       createdAt: new Date().toISOString(),
     }
@@ -274,7 +274,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
     onChoosePlace: choosePlace,
     onQueryChanged: () => setPendingDestination(null),
   })
-  // Walk narration: lines triggered by events (hint first seen, landmark, weather, step in/out),
+  // Walk narration: lines triggered by events (hint first seen, landmark, neighbourhood, weather, step in/out),
   // paced at most once every 20 s and announced through a polite live region (TODO-gameplay.md 4.2).
   const narration = useWalkNarration({
     places: mapSearch.places,

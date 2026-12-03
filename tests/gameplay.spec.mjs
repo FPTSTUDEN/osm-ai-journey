@@ -92,6 +92,20 @@ async function arriveAtCafe(page, { model = false, at = cafe } = {}) {
   return requests
 }
 
+async function expectWalkOverlaysDoNotOverlap(page) {
+  const boxes = await page.locator('.hint-bubble, .edge-arrow').evaluateAll((elements) => elements.map((element) => {
+    const { left, top, right, bottom } = element.getBoundingClientRect()
+    return { left, top, right, bottom }
+  }))
+  for (let first = 0; first < boxes.length; first += 1) {
+    for (let second = first + 1; second < boxes.length; second += 1) {
+      const a = boxes[first]
+      const b = boxes[second]
+      expect(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom).toBe(true)
+    }
+  }
+}
+
 test('scene control: chips, the Scene panel, lock, hiding and search share one scene', async ({ page }) => {
   test.setTimeout(120_000)
   const requests = await arriveAtCafe(page)
@@ -611,6 +625,10 @@ test('walk mode: the path walked so far is drawn on the map', async ({ page }) =
 
 test('walk mode: E opens a hint card with place info and action buttons', async ({ page }) => {
   test.setTimeout(120_000)
+  await page.addInitScript(() => {
+    const key = 'osm-ai-journey.settings.v1'
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), narrationMode: 'simple' }))
+  })
   await arriveAtCafe(page, { at: parisCafe })
   const actions = page.getByRole('group', { name: 'Actions' })
   await actions.getByRole('button', { name: 'Walk', exact: true }).click()
@@ -620,6 +638,7 @@ test('walk mode: E opens a hint card with place info and action buttons', async 
   const hint = page.locator('.hint-bubble').first()
   await page.keyboard.down('w')
   await expect(hint).toBeVisible({ timeout: 15_000 })
+  await expect.poll(async () => Number(await page.locator('.map-canvas').getAttribute('data-walked-path-length')), { timeout: 10_000 }).toBeGreaterThan(1)
   await page.keyboard.up('w')
   await page.keyboard.press('e')
 
@@ -630,11 +649,16 @@ test('walk mode: E opens a hint card with place info and action buttons', async 
   await expect(card.getByRole('button', { name: 'Step in' })).toBeVisible()
   await expect(card.getByRole('button', { name: 'Look around' })).toBeVisible()
 
-  // Esc closes the card but keeps walking.
+  // Starting to walk closes the card and keeps walk mode active.
+  await page.keyboard.down('w')
+  await expect(card).toHaveCount(0)
+  await page.keyboard.up('w')
+
+  // Reopen the card, then Escape closes it before the next Escape stops walking.
+  await page.keyboard.press('e')
+  await expect(card).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(card).toHaveCount(0)
-
-  // Esc again stops walking.
   await page.keyboard.press('Escape')
   await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
   await expect(page.locator('#story-map-panel')).toHaveClass(/story-panel-open/)
@@ -652,11 +676,19 @@ test('walk mode: hint bubbles appear for places ahead or to either side', async 
   const hint = page.locator('.hint-bubble').first()
   await page.keyboard.down('w')
   await expect(hint).toBeVisible({ timeout: 15_000 })
+  await expect.poll(async () => Number(await page.locator('.map-canvas').getAttribute('data-walked-path-length')), { timeout: 10_000 }).toBeGreaterThan(1)
   await page.keyboard.up('w')
 
   // The closest hint is focused and shows the key prompt.
   await expect(page.locator('.hint-bubble--focused')).toHaveCount(1)
   await expect(page.locator('.hint-bubble--focused .hint-bubble-prompt')).toHaveText('E to step in')
+  if (await page.locator('.hint-bubble').count() > 1) {
+    const focused = page.locator('.hint-bubble--focused')
+    const firstPlaceId = await focused.getAttribute('data-place-id')
+    await page.keyboard.press('q')
+    await expect.poll(() => focused.getAttribute('data-place-id')).not.toBe(firstPlaceId)
+  }
+  await expectWalkOverlaysDoNotOverlap(page)
 
   // Esc stops walking and leaves the map open.
   await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
@@ -731,6 +763,7 @@ test('walk mode: edge arrows appear for saved places off-screen', async ({ page 
   // The arrow shows the place name and distance.
   await expect(edgeArrow).toContainText(/Test Café/)
   await expect(edgeArrow).toContainText(/m/)
+  await expectWalkOverlaysDoNotOverlap(page)
 
   // Esc stops walking and leaves the map open.
   await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()
@@ -866,6 +899,7 @@ test('walk mode: stepping into a place records a journey leg with the path walke
   const hint = page.locator('.hint-bubble').first()
   await page.keyboard.down('w')
   await expect(hint).toBeVisible({ timeout: 15_000 })
+  await expect.poll(async () => Number(await page.locator('.map-canvas').getAttribute('data-walked-path-length')), { timeout: 10_000 }).toBeGreaterThan(1)
   await page.keyboard.up('w')
   await page.keyboard.press('e')
 
@@ -877,9 +911,18 @@ test('walk mode: stepping into a place records a journey leg with the path walke
 
   // Walking stops when stepping in.
   await expect(page.locator('.map-header').getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'false')
+  const stepOut = actions.getByRole('button', { name: 'Step out', exact: true })
+  await expect(stepOut).toBeVisible()
+  await stepOut.click()
+  await expect(page.getByText(/^You step back outside /)).toBeVisible()
+  await expect(actions.getByRole('button', { name: 'Step in', exact: true })).toBeVisible()
 
   // Open the Journal/travelogue panel to check the recorded leg.
   await page.getByRole('button', { name: 'Journal' }).click()
   await expect(page.locator('[aria-label="Journey legs"]')).toBeVisible()
-  await expect(page.locator('[aria-label="Journey legs"] .journey-leg')).toHaveCount(1)
+  const leg = page.locator('[aria-label="Journey legs"] .journey-leg')
+  await expect(leg).toHaveCount(2)
+  const walkedLeg = leg.last()
+  expect(Number(await walkedLeg.getAttribute('data-geometry-points'))).toBeGreaterThan(1)
+  await expect(walkedLeg).toContainText('routed')
 })
