@@ -1,5 +1,6 @@
 import type { JourneyConversation, JourneyLeg, JourneyState, JourneyTimeline, Place, StoryBranch, StoryProgress } from '../types/domain'
 import { DEFAULT_PERSONA_ID } from '../providers/config'
+import { normalizeStoryClockOffset } from '../providers/storyClock'
 import { normalizeMessages } from './messages'
 
 export function isPlace(value: unknown): value is Place {
@@ -57,6 +58,9 @@ function parseTimeline(value: unknown): JourneyTimeline {
     mapViewport: timeline.mapViewport ?? null,
     destinationHistory: timeline.destinationHistory,
     currentScene: timeline.currentScene,
+    ...(timeline.sceneTag !== undefined ? { sceneTag: timeline.sceneTag } : {}),
+    ...(typeof timeline.scenePhotoId === 'string' ? { scenePhotoId: timeline.scenePhotoId } : {}),
+    ...(timeline.storyClockOffsetMs !== undefined ? { storyClockOffsetMs: normalizeStoryClockOffset(timeline.storyClockOffsetMs) } : {}),
     messages,
     knownPeople: timeline.knownPeople,
     knownEntities: timeline.knownEntities,
@@ -148,6 +152,9 @@ export function parseJourneyJson(value: unknown): JourneyState {
     mapViewport: journey.mapViewport ?? null,
     destinationHistory: journey.destinationHistory,
     currentScene: journey.currentScene,
+    ...(journey.sceneTag !== undefined ? { sceneTag: journey.sceneTag } : {}),
+    ...(typeof journey.scenePhotoId === 'string' ? { scenePhotoId: journey.scenePhotoId } : {}),
+    ...(journey.storyClockOffsetMs !== undefined ? { storyClockOffsetMs: normalizeStoryClockOffset(journey.storyClockOffsetMs) } : {}),
     messages,
     knownPeople: journey.knownPeople,
     knownEntities: journey.knownEntities,

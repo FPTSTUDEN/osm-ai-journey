@@ -10,6 +10,8 @@ import { placeFilterById } from '../providers/placeFilters'
 import type { DoAction } from '../providers/journeyActions'
 import type { NarrationMode } from '../types/domain'
 import { SceneLabel } from './SceneLabel'
+import { WaitUntilMenu } from './WaitUntilMenu'
+import type { WaitTarget } from '../providers/storyClock'
 
 type DialogueBoxProps = {
   entries: ChatEntry[]
@@ -42,6 +44,7 @@ type DialogueBoxProps = {
   onShowSuggestedPlaces: (filterId: string, suggestedBy: string, suggestedColor: string) => void
   doActions: DoAction[]
   onDoAction: (action: DoAction) => void
+  onWaitUntil: (target: WaitTarget) => void
   onSayAction: (prompt: string) => void
   narrationMode: NarrationMode
   canTalk: boolean
@@ -113,6 +116,7 @@ export function DialogueBox({
   onShowSuggestedPlaces,
   doActions,
   onDoAction,
+  onWaitUntil,
   onSayAction,
   narrationMode,
   canTalk,
@@ -136,8 +140,8 @@ export function DialogueBox({
   const activeSpeaker = activeEntry?.role === 'assistant' ? speakerFor(activeEntry) : null
   const visibleEntries = expanded || presentationMode === 'chat'
     ? entries
-    : presentationMode === 'visual-novel' && progress
-      ? entries.filter((entry) => entry.id === progress.entryId)
+    : presentationMode === 'visual-novel' && storyProgress
+      ? entries.filter((entry) => entry.id === storyProgress.entryId)
       : entries.slice(-1)
   const canMovePrevious = activeStopIndex > 0
   const canMoveNext = activeStopIndex >= 0 && activeStopIndex < allStops.length - 1
@@ -258,7 +262,9 @@ export function DialogueBox({
       {/* Re-keyed when a reply finishes, so the chips appear one after another instead of jumping while text streams. */}
       <div className="dialogue-action-row">
         <div className="dialogue-action-group" role="group" aria-label="Actions">
-          {doActions.map((action) => <button key={action.type} type="button" className={`dialogue-action dialogue-action-do ${action.active ? 'is-active' : ''}`} aria-pressed={action.active === undefined ? undefined : action.active} onClick={() => onDoAction(action)}><Icon name={action.type === 'look-around' ? 'eye' : action.type === 'step-in' || action.type === 'step-out' ? 'door' : action.type === 'sit-down' || action.type === 'stand-up' ? 'seat' : 'walk'} size={15} />{action.label}</button>)}
+          {doActions.map((action) => action.type === 'wait'
+            ? <WaitUntilMenu key={action.type} label={action.label} icon="sun" buttonClassName="dialogue-action dialogue-action-do" onSelect={onWaitUntil} />
+            : <button key={action.type} type="button" className={`dialogue-action dialogue-action-do ${action.active ? 'is-active' : ''}`} aria-pressed={action.active === undefined ? undefined : action.active} onClick={() => onDoAction(action)}><Icon name={action.type === 'look-around' ? 'eye' : action.type === 'step-in' || action.type === 'step-out' ? 'door' : action.type === 'sit-down' || action.type === 'stand-up' ? 'seat' : 'walk'} size={15} />{action.label}</button>)}
         </div>
         {canTalk && <><span className="dialogue-action-divider" aria-hidden="true" /><div className="dialogue-action-group" role="group" aria-label="Talk">
           <button type="button" className="dialogue-action dialogue-action-say" disabled={llmState === 'loading'} onClick={() => onSayAction(destinationName ? `Tell me about ${destinationName}.` : 'What should we do next?')}><Icon name="chat" size={15} />Ask {speakerFor(latestEntry).name}</button>

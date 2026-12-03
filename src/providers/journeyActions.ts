@@ -58,6 +58,7 @@ export function availableDoActions(place: Place | null, state: { inside: boolean
         : `You sit down at ${place.name}.`
       actions.push({ type: 'sit-down', label: 'Sit down', text, requestsReply: true })
     }
+    actions.push({ type: 'wait', label: 'Wait until…', text: '', requestsReply: false })
   }
 
   // Walk starts or stops walk mode (TODO-gameplay.md 4.2). It adds no story entry: the walk itself is the story.

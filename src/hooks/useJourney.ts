@@ -18,7 +18,7 @@ function newConversation(messages = starterEntries()): JourneyConversation {
 
 function emptyJourney(): JourneyState {
   const conversation = newConversation()
-  return { id: 'active', personaId: DEFAULT_PERSONA_ID, currentDestination: null, mapViewport: null, destinationHistory: [], currentScene: 1, sceneTag: undefined, scenePhotoId: undefined, messages: conversation.messages, knownPeople: [], knownEntities: [], userFacts: [], narrativeEvents: [], conversationSummary: '', storyProgress: null, legs: [], branches: [], conversations: [conversation], activeConversationId: conversation.id }
+  return { id: 'active', personaId: DEFAULT_PERSONA_ID, currentDestination: null, mapViewport: null, destinationHistory: [], currentScene: 1, sceneTag: undefined, scenePhotoId: undefined, storyClockOffsetMs: 0, messages: conversation.messages, knownPeople: [], knownEntities: [], userFacts: [], narrativeEvents: [], conversationSummary: '', storyProgress: null, legs: [], branches: [], conversations: [conversation], activeConversationId: conversation.id }
 }
 
 export function newJourneyEvent(type: NarrativeEvent['type'], text: string, placeId?: string): NarrativeEvent {
@@ -35,6 +35,7 @@ export function useJourney() {
   const [currentScene, setCurrentScene] = useState(1)
   const [sceneTag, setSceneTag] = useState<SceneTag | undefined>(undefined)
   const [scenePhotoId, setScenePhotoId] = useState<string | undefined>(undefined)
+  const [storyClockOffsetMs, setStoryClockOffsetMs] = useState(0)
   const [narrativeEvents, setNarrativeEvents] = useState<NarrativeEvent[]>([])
   const [knownPeople, setKnownPeople] = useState<string[]>([])
   const [knownEntities, setKnownEntities] = useState<string[]>([])
@@ -55,7 +56,7 @@ export function useJourney() {
   const [journeyLoadAttempt, setJourneyLoadAttempt] = useState(0)
 
   function timeline(): JourneyTimeline {
-    return { personaId, currentDestination: selectedPlace, mapViewport, position: walkPosition, destinationHistory, currentScene, sceneTag, scenePhotoId, messages, knownPeople, knownEntities, userFacts, narrativeEvents, conversationSummary, storyProgress, legs }
+    return { personaId, currentDestination: selectedPlace, mapViewport, position: walkPosition, destinationHistory, currentScene, sceneTag, scenePhotoId, storyClockOffsetMs, messages, knownPeople, knownEntities, userFacts, narrativeEvents, conversationSummary, storyProgress, legs }
   }
 
   function checkpoint(): StoryCheckpoint {
@@ -94,6 +95,7 @@ export function useJourney() {
     setCurrentScene(snapshot.currentScene)
     setSceneTag(snapshot.sceneTag)
     setScenePhotoId(snapshot.scenePhotoId)
+    setStoryClockOffsetMs(snapshot.storyClockOffsetMs ?? 0)
     setMessages(snapshot.messages)
     setNarrativeEvents(snapshot.narrativeEvents)
     setKnownPeople(snapshot.knownPeople)
@@ -114,6 +116,7 @@ export function useJourney() {
     setCurrentScene(snapshot.currentScene)
     setSceneTag(snapshot.sceneTag)
     setScenePhotoId(snapshot.scenePhotoId)
+    setStoryClockOffsetMs(snapshot.storyClockOffsetMs ?? 0)
     setNarrativeEvents(snapshot.narrativeEvents)
     setKnownPeople(snapshot.knownPeople)
     setKnownEntities(snapshot.knownEntities)
@@ -138,6 +141,9 @@ export function useJourney() {
       setWalkPosition(restored.position ?? null)
       setDestinationHistory(restored.destinationHistory)
       setCurrentScene(restored.currentScene)
+      setSceneTag(restored.sceneTag)
+      setScenePhotoId(restored.scenePhotoId)
+      setStoryClockOffsetMs(restored.storyClockOffsetMs ?? 0)
       setKnownPeople(restored.knownPeople)
       setKnownEntities(restored.knownEntities)
       setUserFacts(restored.userFacts)
@@ -181,7 +187,7 @@ export function useJourney() {
     if (!journeyReady) return
     if (skipDiscreteSave.current) { skipDiscreteSave.current = false; return }
     flushSave()
-  }, [activeConversationId, branches, conversationSummary, conversations, currentScene, destinationHistory, journeyReady, knownEntities, knownPeople, legs, narrativeEvents, personaId, savedPlaces, selectedPlace, storyProgress, userFacts])
+  }, [activeConversationId, branches, conversationSummary, conversations, currentScene, destinationHistory, journeyReady, knownEntities, knownPeople, legs, narrativeEvents, personaId, savedPlaces, scenePhotoId, sceneTag, selectedPlace, storyProgress, userFacts])
 
   // Streamed replies change `messages` per token and the map reports every move: debounce only those.
   const skipDebouncedSave = useRef(true)
@@ -190,7 +196,7 @@ export function useJourney() {
     if (skipDebouncedSave.current) { skipDebouncedSave.current = false; return }
     window.clearTimeout(pendingSave.current)
     pendingSave.current = window.setTimeout(flushSave, 400)
-  }, [journeyReady, mapViewport, messages, walkPosition])
+  }, [journeyReady, mapViewport, messages, storyClockOffsetMs, walkPosition])
 
   // Do not lose a pending debounced save when the tab is hidden, closed or the hook unmounts.
   useEffect(() => {
@@ -215,6 +221,7 @@ export function useJourney() {
     setCurrentScene(journey.currentScene)
     setSceneTag(journey.sceneTag)
     setScenePhotoId(journey.scenePhotoId)
+    setStoryClockOffsetMs(journey.storyClockOffsetMs ?? 0)
     setKnownPeople(journey.knownPeople)
     setKnownEntities(journey.knownEntities)
     setUserFacts(journey.userFacts)
@@ -241,6 +248,7 @@ export function useJourney() {
     setCurrentScene(journey.currentScene)
     setSceneTag(journey.sceneTag)
     setScenePhotoId(journey.scenePhotoId)
+    setStoryClockOffsetMs(journey.storyClockOffsetMs ?? 0)
     setKnownPeople(journey.knownPeople)
     setKnownEntities(journey.knownEntities)
     setUserFacts(journey.userFacts)
@@ -353,6 +361,7 @@ export function useJourney() {
     currentScene, setCurrentScene,
     sceneTag, setSceneTag,
     scenePhotoId, setScenePhotoId,
+    storyClockOffsetMs, setStoryClockOffsetMs,
     narrativeEvents, setNarrativeEvents,
     knownPeople, setKnownPeople,
     knownEntities, setKnownEntities,

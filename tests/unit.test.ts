@@ -15,6 +15,7 @@ import { storyClockMillisecondsForWalk, walkSpeedMultiplier, withinZone } from '
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
 import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
+import { storyClockWaitDuration } from '../src/providers/storyClock'
 import { matchesPhrase, mergeTags, normalizeSceneSuggestion, sceneContextLine, sceneEntryText, sceneLabel, seasonFor, tagFromKeywords, tagFromPlaceFacts, tagsForAction, vocabularyForPlace, weatherFromCode, withValue } from '../src/providers/sceneTags'
 import { normalizeSceneChanges } from '../src/storage/settings'
 import { revealedTextLength } from '../src/components/typewriter'
@@ -411,7 +412,7 @@ test('a leg created from a walked path keeps its geometry through journey export
   assert.deepEqual([...visited], ['cafe-a', 'cafe-b'])
 })
 
-test('journey export round-trips the saved walk position', () => {
+test('journey export round-trips the saved walk position, scene and story clock', () => {
   const position = { coordinates: [2.352, 48.856], bearing: 90, streetName: 'Rue de Rivoli' }
   const journeyWithPosition = {
     id: 'active' as const,
@@ -421,13 +422,21 @@ test('journey export round-trips the saved walk position', () => {
     currentScene: 1,
     messages: [entry('user', 'hello')],
     knownPeople: [], knownEntities: [], userFacts: [], narrativeEvents: [],
-    conversationSummary: '', storyProgress: null, legs: [], position,
+    conversationSummary: '', storyProgress: null, legs: [], position, storyClockOffsetMs: 21_600_000,
+    sceneTag: { placeId: 'current', setting: 'outside', time: 'sunset' as const }, scenePhotoId: 'sunset-photo',
   }
   const restored = parseJourneyJson(JSON.parse(journeyJson(journeyWithPosition)))
   assert.deepEqual(restored.position, position)
+  assert.equal(restored.storyClockOffsetMs, journeyWithPosition.storyClockOffsetMs)
+  assert.deepEqual(restored.sceneTag, journeyWithPosition.sceneTag)
+  assert.equal(restored.scenePhotoId, journeyWithPosition.scenePhotoId)
   // A branch snapshot keeps the position too, so rewinding to it restores where the traveller stood.
   const branch = { ...journeyWithPosition, branches: [{ id: 'b', label: 'Rewound', createdAt: '2026-01-01T00:00:00.000Z', snapshot: { ...journeyWithPosition, position } }] }
-  assert.deepEqual(parseJourneyJson(JSON.parse(journeyJson(branch))).branches?.[0].snapshot.position, position)
+  const restoredBranch = parseJourneyJson(JSON.parse(journeyJson(branch))).branches?.[0].snapshot
+  assert.deepEqual(restoredBranch?.position, position)
+  assert.equal(restoredBranch?.storyClockOffsetMs, journeyWithPosition.storyClockOffsetMs)
+  assert.deepEqual(restoredBranch?.sceneTag, journeyWithPosition.sceneTag)
+  assert.equal(restoredBranch?.scenePhotoId, journeyWithPosition.scenePhotoId)
 })
 
 test('journey export preserves conversation history and validates the active conversation', () => {
@@ -472,15 +481,16 @@ test('journey prompt keeps concise roleplay boundaries', () => {
 
 test('Do actions depend on the place type and current place state', () => {
   const cafe = { ...place('cafe', 'Café Marlette', 'food_and_drink'), subcategory: 'cafe' }
-  assert.deepEqual(availableDoActions(cafe, { inside: false, sitting: false, walk: 'off' }).map((action) => action.type), ['step-in', 'look-around', 'sit-down', 'walk'])
-  assert.deepEqual(availableDoActions(cafe, { inside: true, sitting: true, walk: 'off' }).map((action) => action.type), ['step-out', 'look-around', 'stand-up', 'walk'])
+  assert.deepEqual(availableDoActions(cafe, { inside: false, sitting: false, walk: 'off' }).map((action) => action.type), ['step-in', 'look-around', 'sit-down', 'wait', 'walk'])
+  assert.equal(availableDoActions(cafe, { inside: false, sitting: false }).find((action) => action.type === 'wait')?.requestsReply, false)
+  assert.deepEqual(availableDoActions(cafe, { inside: true, sitting: true, walk: 'off' }).map((action) => action.type), ['step-out', 'look-around', 'stand-up', 'wait', 'walk'])
 
   const unknown = place('unknown', 'Unclassified place', 'unknown')
-  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, walk: 'open-map' }).map((action) => action.type), ['look-around', 'walk'])
+  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, walk: 'open-map' }).map((action) => action.type), ['look-around', 'wait', 'walk'])
   // Walk is pressed while walking; without a keyboard it only opens the map, so it is hidden once the map is open.
   assert.equal(availableDoActions(unknown, { inside: false, sitting: false, walk: 'on' }).find((action) => action.type === 'walk')?.active, true)
   assert.equal(availableDoActions(unknown, { inside: false, sitting: false, walk: 'off' }).find((action) => action.type === 'walk')?.active, false)
-  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false }).map((action) => action.type), ['look-around'])
+  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false }).map((action) => action.type), ['look-around', 'wait'])
   assert.deepEqual(availableDoActions(null, { inside: false, sitting: false }).map((action) => action.type), [])
   const fountain = { ...place('fountain', 'Medici Fountain', 'leisure'), subcategory: 'fountain' }
   assert.match(availableDoActions(fountain, { inside: false, sitting: false }).find((action) => action.type === 'sit-down')?.text ?? '', /sit by Medici Fountain/)
@@ -537,17 +547,22 @@ test('stored action entries retain their action type, place and checkpoint', () 
     narrativeEvents: [],
     conversationSummary: '',
     legs: [],
+    storyClockOffsetMs: 1_800_000,
+    sceneTag: { placeId: 'cafe', setting: 'outside', time: 'dawn' as const },
+    scenePhotoId: 'before-wait-photo',
   }
   const restored = normalizeMessages([{
-    ...entry('action', 'You step into Café Marlette.'),
-    actionType: 'step-in',
+    ...entry('action', 'You wait for the first light.'),
+    actionType: 'wait',
     placeId: 'cafe',
     checkpoint,
   }])![0]
   assert.equal(restored.role, 'action')
-  assert.equal(restored.actionType, 'step-in')
+  assert.equal(restored.actionType, 'wait')
   assert.equal(restored.placeId, 'cafe')
   assert.equal(restored.checkpoint?.currentDestination?.id, 'cafe')
+  assert.equal(restored.checkpoint?.storyClockOffsetMs, checkpoint.storyClockOffsetMs)
+  assert.deepEqual(restored.checkpoint?.sceneTag, checkpoint.sceneTag)
 })
 
 test('legacy string messages migrate with the old role alternation and arrival lines become events', () => {
@@ -1253,6 +1268,25 @@ test('solar times are right for the place in any device time zone', () => {
   const toSunset = minutesToSunset(new Date(Date.UTC(2026, 10, 26, 10)), hanoi)
   assert.ok(toSunset !== null && toSunset > 0 && toSunset < 20)
   assert.equal(solarTimes(new Date(Date.UTC(2026, 11, 21, 12)), [18.96, 69.65]), null)
+})
+
+test('waiting advances to the next solar dawn, morning, sunset or night', () => {
+  const hanoi: [number, number] = [105.8342, 21.0278]
+  const now = new Date(Date.UTC(2026, 10, 26, 10))
+  const expectedPhases = { dawn: 'dawn', morning: 'day', sunset: 'dusk', night: 'night' } as const
+  for (const target of ['dawn', 'morning', 'sunset', 'night'] as const) {
+    const duration = storyClockWaitDuration(now, 0, target, hanoi)
+    assert.ok(duration > 0)
+    assert.equal(dayPhaseFor(new Date(now.getTime() + duration), hanoi), expectedPhases[target])
+  }
+  assert.ok(storyClockWaitDuration(now, 0, 'sunset', hanoi) < 30 * 60_000)
+})
+
+test('waiting falls back to local fixed hours when solar times are unavailable', () => {
+  const now = new Date(2026, 11, 21, 16, 0)
+  const nextSunset = new Date(now)
+  nextSunset.setHours(17, 0, 0, 0)
+  assert.equal(storyClockWaitDuration(now, 0, 'sunset', [18.96, 69.65]), nextSunset.getTime() - now.getTime())
 })
 
 test('sceneChanges setting normalizes and defaults to ask-me', () => {

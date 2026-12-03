@@ -55,7 +55,7 @@ const parisCafe = { ...cafe, osm_id: 316, lat: '48.85406', lon: '2.34335' }
 const searchedPhotos = { query: { pages: { 9: commonsFile(9, 'Rooftop view over the city', 'Rooftop view') } } }
 
 /** Arrive at a café with mocked photos. Returns the Commons keyword searches and model requests made. */
-async function arriveAtCafe(page, { model = false, at = cafe } = {}) {
+async function arriveAtCafe(page, { model = false, at = cafe, photos = nearbyPhotos } = {}) {
   const requests = { searches: [], model: 0 }
   await page.route('https://nominatim.openstreetmap.org/search**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify([at]) }))
   await page.route('https://images.test/**', (route) => route.fulfill({ contentType: 'image/png', body: png }))
@@ -65,7 +65,7 @@ async function arriveAtCafe(page, { model = false, at = cafe } = {}) {
       requests.searches.push(url.searchParams.get('gsrsearch'))
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify(searchedPhotos) })
     }
-    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(nearbyPhotos) })
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(photos) })
   })
   // When the caller provides its own llm route (model: true), don't install the 500 fallback here
   // so the caller's route is the first registered and wins for llm.test requests.
@@ -91,6 +91,96 @@ async function arriveAtCafe(page, { model = false, at = cafe } = {}) {
   await expect(page.locator('.photo-chip').first()).toBeVisible({ timeout: 15_000 })
   return requests
 }
+
+test('waiting from the Sunset chip advances time, changes the scene and records a local action', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 390, height: 844 })
+  let modelRequests = 0
+  await page.clock.setFixedTime(new Date('2026-11-26T00:00:00Z'))
+  await page.addInitScript(() => {
+    const key = 'osm-ai-journey.settings.v1'
+    const saved = JSON.parse(localStorage.getItem(key) ?? '{}')
+    localStorage.setItem(key, JSON.stringify({ ...saved, narrationMode: 'simple', mapLook: { ...saved.mapLook, timeTint: true }, motionPreference: 'off' }))
+  })
+  await page.route('**/v1/chat/completions', async (route) => {
+    modelRequests += 1
+    await route.abort()
+  })
+  const sunsetPhotos = { query: { pages: { 5: commonsFile(5, 'Cafe at sunset', 'Sunset at the cafe') } } }
+  await arriveAtCafe(page, { photos: sunsetPhotos })
+
+  const actions = page.getByRole('group', { name: 'Actions' })
+  const waitTrigger = actions.getByRole('button', { name: 'Wait until…' })
+  await waitTrigger.click()
+  const waitChoices = page.getByRole('group', { name: 'Wait until' })
+  for (const target of ['dawn', 'morning', 'sunset', 'night']) {
+    await expect(waitChoices.getByRole('button', { name: `Wait until ${target}` })).toBeVisible()
+  }
+  await page.keyboard.press('Escape')
+  await expect(waitTrigger).toHaveAttribute('aria-expanded', 'false')
+
+  await page.getByRole('button', { name: 'Sunset options' }).click()
+  await page.getByRole('group', { name: 'Wait until' }).getByRole('button', { name: 'Wait until sunset' }).click()
+  await expect(page.getByText('You wait as the light turns gold.')).toBeVisible()
+  await expect(page.locator('.scene-label-button')).toHaveAttribute('aria-label', /Sunset/)
+  expect(modelRequests).toBe(0)
+
+  await page.locator('.story-dock button').nth(0).click()
+  const mapCanvas = page.locator('.map-canvas')
+  await expect.poll(async () => Number(await mapCanvas.getAttribute('data-story-clock-offset-ms'))).toBeGreaterThan(0)
+  await expect(page.locator('.map-look-tint')).toHaveAttribute('data-phase', 'dusk')
+})
+
+test('rewinding to the preceding story stop restores the clock and scene before waiting', async ({ page }) => {
+  test.setTimeout(120_000)
+  let modelRequests = 0
+  await page.clock.setFixedTime(new Date('2026-11-26T00:00:00Z'))
+  await page.addInitScript(() => {
+    const key = 'osm-ai-journey.settings.v1'
+    const saved = JSON.parse(localStorage.getItem(key) ?? '{}')
+    localStorage.setItem(key, JSON.stringify({ ...saved, storyPresentationMode: 'visual-novel', mapLook: { ...saved.mapLook, timeTint: true }, motionPreference: 'off' }))
+  })
+  await page.route('https://llm.test/v1/chat/completions', async (route) => {
+    modelRequests += 1
+    await route.fulfill({
+      contentType: 'text/event-stream',
+      body: `data: ${JSON.stringify({ choices: [{ delta: { content: 'The companion is here.' } }] })}\n\ndata: [DONE]\n\n`,
+    })
+  })
+  await arriveAtCafe(page, { model: true })
+
+  const composer = page.getByPlaceholder(/Speak freely/)
+  const send = page.getByRole('button', { name: 'Send message' })
+  await composer.fill('A first message.')
+  await send.click()
+  await expect(page.getByText('The companion is here.', { exact: true }).last()).toBeVisible()
+  await expect(send).toBeEnabled()
+  await composer.fill('A second message.')
+  await send.click()
+  await expect(page.getByText('The companion is here.', { exact: true }).last()).toBeVisible()
+  await expect(send).toBeEnabled()
+  expect(modelRequests).toBe(2)
+
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Wait until…' }).click()
+  await page.getByRole('group', { name: 'Wait until' }).getByRole('button', { name: 'Wait until sunset' }).click()
+  await expect(page.getByText('You wait as the light turns gold.')).toBeVisible()
+  expect(modelRequests).toBe(2)
+
+  const previous = page.locator('.story-progress-controls button[aria-label="Previous story block"]')
+  await expect(previous).toBeEnabled()
+  await previous.click()
+  await composer.fill('rewind')
+  await send.click()
+  await expect(page.getByText('The companion is here.', { exact: true }).last()).toBeVisible()
+  await expect(page.getByText('You wait as the light turns gold.')).toHaveCount(0)
+  expect(modelRequests).toBe(3)
+
+  await page.locator('.story-dock button').nth(0).click()
+  await expect(page.locator('.map-canvas')).toHaveAttribute('data-story-clock-offset-ms', '0')
+  await expect(page.locator('.map-look-tint')).toHaveAttribute('data-phase', 'day')
+  await expect(page.locator('.scene-label-button')).not.toHaveAttribute('aria-label', /Sunset look/)
+})
 
 async function expectWalkOverlaysDoNotOverlap(page) {
   const boxes = await page.locator('.hint-bubble, .edge-arrow').evaluateAll((elements) => elements.map((element) => {

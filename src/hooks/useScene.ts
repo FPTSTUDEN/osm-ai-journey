@@ -5,10 +5,11 @@ import {
   type SceneCard, type SceneChip,
 } from '../providers/scenePhotos'
 import {
-  mergeTags, sceneLabel, tagFromKeywords, tagFromPlaceFacts, tagHasValue, tagValues, tagsForAction, valueLabel, withValue, withoutValue,
+  mergeTags, sceneLabel, tagFromKeywords, tagFromPlaceFacts, tagHasValue, tagValues, tagsForAction, TIME_VALUES, valueLabel, withValue, withoutValue,
   type SceneContext,
 } from '../providers/sceneTags'
-import type { JourneyActionType, Place, PlacePhoto, SceneChanges, SceneTag } from '../types/domain'
+import type { JourneyActionType, Place, PlacePhoto, SceneChanges, SceneTag, SceneTime } from '../types/domain'
+import type { WaitTarget } from '../providers/storyClock'
 import { metresBetween, type LngLat } from '../providers/streetGraph'
 
 const HIDDEN_PHOTOS_KEY = 'osm-ai-journey.hidden-photos.v2'
@@ -248,6 +249,25 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     }
   }, [newSceneChange, photo?.id, place, placeId, pool, runSearch, sceneTag, setSceneTag, setScenePhotoId])
 
+  const waitUntil = useCallback((target: WaitTarget) => {
+    if (!place) return
+    const time: SceneTime = target === 'morning' ? 'day' : target
+    const setting = sceneTag?.setting ?? 'outside'
+    const pinned = (sceneTag?.pinned ?? []).filter((value) => !TIME_VALUES.includes(value as SceneTime))
+    const tag: SceneTag = {
+      ...(sceneTag ?? {}),
+      setting,
+      time,
+      placeId,
+      pinned: [...new Set([...pinned, setting, time])],
+    }
+    const matchingPhoto = bestPhotoFor(pool, tag)
+    newSceneChange()
+    setSceneTag(tag)
+    setScenePhotoId(matchingPhoto?.id ?? photo?.id)
+    if (!matchingPhoto) setNotice(`No ${target} photo nearby; keeping this one.`)
+  }, [newSceneChange, place, placeId, photo?.id, pool, sceneTag, setNotice, setScenePhotoId, setSceneTag])
+
   const showBanner = useCallback((next: SceneBannerState) => {
     if (sceneChanges !== 'ask-me' || locked) return
     if (shownBanners.current.has(next.id)) return
@@ -449,7 +469,7 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     toggleLock: () => setLocked((current) => !current),
     unlock: () => setLocked(false),
     toggleRefine, pickCard, pickPhotoChip, pickPhoto, pickSearchResult, anotherPhoto, hideCurrent, undoHide,
-    clearUndo: () => setUndo(null), describe, applyAction, noteMessage, acceptBanner, dismissBanner, notifyActivity,
+    clearUndo: () => setUndo(null), describe, applyAction, waitUntil, noteMessage, acceptBanner, dismissBanner, notifyActivity,
     streetName: walkerPosition?.streetName ?? '',
     isStreetScene: shownTag?.setting === 'street',
   }

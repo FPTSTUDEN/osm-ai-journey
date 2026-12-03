@@ -22,6 +22,7 @@ function isStoryCheckpoint(value: unknown): value is StoryCheckpoint {
   const checkpoint = value as Partial<StoryCheckpoint>
   return (checkpoint.currentDestination === null || Boolean(checkpoint.currentDestination && typeof checkpoint.currentDestination === 'object'))
     && (checkpoint.personaId === undefined || typeof checkpoint.personaId === 'string')
+    && (checkpoint.storyClockOffsetMs === undefined || (typeof checkpoint.storyClockOffsetMs === 'number' && Number.isFinite(checkpoint.storyClockOffsetMs) && checkpoint.storyClockOffsetMs >= 0))
     && Array.isArray(checkpoint.destinationHistory)
     && typeof checkpoint.currentScene === 'number'
     && Number.isInteger(checkpoint.currentScene)
@@ -54,7 +55,7 @@ function normalizeEntry(entry: ChatEntry): ChatEntry {
 }
 
 function isActionType(value: unknown): value is NonNullable<ChatEntry['actionType']> {
-  return value === 'step-in' || value === 'step-out' || value === 'look-around' || value === 'sit-down' || value === 'stand-up' || value === 'walk' || value === 'set-scene'
+  return value === 'step-in' || value === 'step-out' || value === 'look-around' || value === 'sit-down' || value === 'stand-up' || value === 'walk' || value === 'wait' || value === 'set-scene'
 }
 
 /**

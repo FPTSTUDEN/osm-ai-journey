@@ -60,7 +60,7 @@ export type StoryPresentationMode = 'novel' | 'visual-novel' | 'chat'
 export type MotionPreference = 'on' | 'auto' | 'off'
 export type NarrationMode = 'ai' | 'simple'
 /** `set-scene` records a scene the user picked (a card, a chip on the photo or a search result). It asks for no reply. */
-export type JourneyActionType = 'step-in' | 'step-out' | 'look-around' | 'sit-down' | 'stand-up' | 'walk' | 'set-scene' | 'narration'
+export type JourneyActionType = 'step-in' | 'step-out' | 'look-around' | 'sit-down' | 'stand-up' | 'walk' | 'wait' | 'set-scene' | 'narration'
 
 export type SceneSetting = string
 export type SceneTime = 'dawn' | 'sunrise' | 'day' | 'sunset' | 'dusk' | 'night'
@@ -170,6 +170,8 @@ export type JourneyTimeline = {
   currentScene: number
   sceneTag?: SceneTag
   scenePhotoId?: string
+  /** Elapsed story time from the device clock, shared by walking and explicit waits. */
+  storyClockOffsetMs?: number
   messages: ChatEntry[]
   knownPeople: string[]
   knownEntities: string[]

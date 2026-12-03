@@ -24,6 +24,7 @@ import { useWalkNarration } from './hooks/useWalkNarration'
 import { walkSpeedMultiplier } from './components/mapWalk'
 import { placeFilterById } from './providers/placeFilters'
 import { availableDoActions, currentPlaceActivity, recordJourneyAction } from './providers/journeyActions'
+import { storyClockWaitDuration, type WaitTarget } from './providers/storyClock'
 import { filterUsablePhotos } from './providers/photos'
 import { sceneEntryText, seasonFor, tagsForAction, weatherFromCode, type SceneContext } from './providers/sceneTags'
 import { weatherLabel } from './providers/weather'
@@ -59,7 +60,7 @@ function App() {
     checkpoint, forkAt, switchBranch, applyJourney: applyJourneyState,
     resetJourney: resetJourneyState, snapshot: journeySnapshot, deleteJourney: deleteSavedJourney,
     appendArrival, appendLeg, legs, savedPlaces, toggleSavedPlace,
-    walkPosition, setWalkPosition,
+    walkPosition, setWalkPosition, storyClockOffsetMs, setStoryClockOffsetMs,
   } = useJourney()
   const appSettings = useAppSettings(showSettings, companionArtInputRef, personaId)
   const { settings, setSettings, connectionState, connectionMessage, checkLlmConnection, changeProvider, companionImageUrl, companionArtError, uploadCompanionArt, removeCompanionArt } = appSettings
@@ -89,13 +90,13 @@ function App() {
   }, [])
   const placeData = usePlaceData(selectedPlace, settings)
   const walk = useWalkMode()
-  const [storyClockOffsetMs, setStoryClockOffsetMs] = useState(0)
-  const storyClockOffsetRef = useRef(0)
+  const storyClockOffsetRef = useRef(storyClockOffsetMs)
+  storyClockOffsetRef.current = storyClockOffsetMs
   const onWalkStoryClockAdvance = useCallback((milliseconds: number) => {
     if (!Number.isFinite(milliseconds) || milliseconds <= 0) return
     storyClockOffsetRef.current += milliseconds
     setStoryClockOffsetMs(storyClockOffsetRef.current)
-  }, [])
+  }, [setStoryClockOffsetMs])
   const { context: placeContext, contextState, contextCached, photos: destinationPhotos, photosState, photosCached, weather, weatherState, weatherError, loadWeather } = placeData
   const placePhase = usePlacePhase(selectedPlace?.coordinates, storyClockOffsetMs)
   const usablePhotos = useMemo(() => filterUsablePhotos(destinationPhotos), [destinationPhotos])
@@ -412,6 +413,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
 
   function doJourneyAction(action: (typeof doActions)[number]) {
     const placeId = selectedPlace?.id
+    if (action.type === 'wait') return
     if (action.type === 'walk') {
       if (storyMode && !mapOpen) toggleStoryPanel('map')
       if (walkAvailable) walk.toggle()
@@ -422,6 +424,20 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
     if (action.type === 'step-out' && selectedPlace) narration.onStepOut(selectedPlace)
     void scene.applyAction(action.type)
     chat.performAction({ type: action.type, text: action.text, placeId, requestsReply: action.requestsReply })
+  }
+
+  function waitUntil(target: WaitTarget) {
+    if (!selectedPlace) return
+    const duration = storyClockWaitDuration(new Date(), storyClockOffsetRef.current, target, selectedPlace.coordinates)
+    const text = target === 'dawn' ? 'You wait for the first light.'
+      : target === 'morning' ? 'You wait for the morning.'
+        : target === 'sunset' ? 'You wait as the light turns gold.'
+          : 'You wait as night settles in.'
+    scene.notifyActivity()
+    scene.waitUntil(target)
+    storyClockOffsetRef.current += duration
+    setStoryClockOffsetMs(storyClockOffsetRef.current)
+    chat.performAction({ type: 'wait', text, placeId: selectedPlace.id, requestsReply: false })
   }
 
   function sayToCompanion(prompt: string) {
@@ -654,12 +670,13 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
           motionEnabled={motionEnabled}
           doActions={doActions}
           onDoAction={doJourneyAction}
+          onWaitUntil={waitUntil}
           onSayAction={sayToCompanion}
           narrationMode={narrationMode}
           canTalk={canTalk}
           sceneLabelText={scene.label}
           sceneLocked={scene.locked}
-          sceneChips={storyMode && selectedPlace && !scenePanelOpen && llmState !== 'loading' ? <PhotoChips scene={scene} onMore={toggleScenePanel} /> : null}
+          sceneChips={storyMode && selectedPlace && !scenePanelOpen && llmState !== 'loading' ? <PhotoChips scene={scene} onMore={toggleScenePanel} onWaitUntil={waitUntil} /> : null}
           scenePanelOpen={scenePanelOpen}
           onToggleScenePanel={toggleScenePanel}
         />
