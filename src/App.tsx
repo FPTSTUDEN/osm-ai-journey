@@ -90,6 +90,18 @@ function App() {
   }, [])
   const placeData = usePlaceData(selectedPlace, settings)
   const walk = useWalkMode()
+  const [phoneViewport, setPhoneViewport] = useState(() => window.matchMedia('(max-width: 520px)').matches)
+  const [walkDialogueExpanded, setWalkDialogueExpanded] = useState(false)
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 520px)')
+    const update = () => setPhoneViewport(query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  useEffect(() => {
+    if (!walk.walking || !phoneViewport) setWalkDialogueExpanded(false)
+  }, [phoneViewport, walk.walking])
+  const walkPaused = walk.walking && phoneViewport && walkDialogueExpanded
   const storyClockOffsetRef = useRef(storyClockOffsetMs)
   storyClockOffsetRef.current = storyClockOffsetMs
   const onWalkStoryClockAdvance = useCallback((milliseconds: number) => {
@@ -556,7 +568,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
     <>
       <div id="walk-narration-live-region" aria-live="polite" className="sr-only" />
       <StartupScreen state={journeyLoadState} stage={journeyLoadStage} error={journeyLoadError} onRetry={retryJourneyLoad} onContinue={continueWithoutSavedJourney} />
-      <main inert={journeyLoadState !== 'ready'} style={storyMode && settings.mapPanelWidth ? { '--map-width': `${settings.mapPanelWidth}px` } as CSSProperties : undefined} className={`app-shell presentation-${presentationMode} ${storyMode ? 'story-mode' : 'explore-mode'} ${storyOpening ? 'story-opening' : ''}       ${storyMode && storyPanels.length === 0 && !scenePanelOpen && (Boolean(selectedPlace) || messages.some((entry) => entry.role === 'user' || entry.role === 'action')) ? 'story-no-side-panels' : ''} ${storyMode && storyPanels.includes('map') ? 'story-map-open' : ''} ${storyMode && (storyPanels.includes('destination') || scenePanelOpen) ? 'story-destination-open' : ''} ${storyMode && storyPanels.includes('map') && (storyPanels.includes('destination') || scenePanelOpen) ? 'story-map-and-destination' : ''} ${storyMode && storyPanels.includes('destination') && storyPanels.includes('travelogue') ? 'story-panels-stacked' : ''}`}>
+      <main inert={journeyLoadState !== 'ready'} style={storyMode && settings.mapPanelWidth ? { '--map-width': `${settings.mapPanelWidth}px` } as CSSProperties : undefined} className={`app-shell presentation-${presentationMode} ${storyMode ? 'story-mode' : 'explore-mode'} ${storyOpening ? 'story-opening' : ''} ${walk.walking ? 'walk-mode-active' : ''} ${walkPaused ? 'walk-dialogue-expanded' : ''} ${storyMode && storyPanels.length === 0 && !scenePanelOpen && (Boolean(selectedPlace) || messages.some((entry) => entry.role === 'user' || entry.role === 'action')) ? 'story-no-side-panels' : ''} ${storyMode && storyPanels.includes('map') ? 'story-map-open' : ''} ${storyMode && (storyPanels.includes('destination') || scenePanelOpen) ? 'story-destination-open' : ''} ${storyMode && storyPanels.includes('map') && (storyPanels.includes('destination') || scenePanelOpen) ? 'story-map-and-destination' : ''} ${storyMode && storyPanels.includes('destination') && storyPanels.includes('travelogue') ? 'story-panels-stacked' : ''}`}>
       <header className="topbar">
         <div className="brand-lockup">
           <div className="brand-mark" aria-hidden="true"><Icon name="brand" size={16} /></div>
@@ -621,6 +633,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
           activePersona={activePersona}
           onFocusComposer={() => composerInputRef.current?.focus()}
           walk={walk}
+          walkPaused={walkPaused}
           storyClockOffsetMs={storyClockOffsetMs}
           onWalkStoryClockAdvance={onWalkStoryClockAdvance}
           walkAvailable={walkAvailable}
@@ -679,6 +692,10 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
           sceneChips={storyMode && selectedPlace && !scenePanelOpen && llmState !== 'loading' ? <PhotoChips scene={scene} onMore={toggleScenePanel} onWaitUntil={waitUntil} /> : null}
           scenePanelOpen={scenePanelOpen}
           onToggleScenePanel={toggleScenePanel}
+          walking={walk.walking}
+          phoneViewport={phoneViewport}
+          walkDialogueExpanded={walkDialogueExpanded}
+          onWalkDialogueExpandedChange={setWalkDialogueExpanded}
         />
         {storyMode && <SceneBanner banner={scene.banner} held={scenePanelOpen || llmState === 'loading'} onAccept={scene.acceptBanner} onDismiss={scene.dismissBanner} />}
       </section>

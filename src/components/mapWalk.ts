@@ -176,7 +176,7 @@ const KEY_ACTIONS: Record<string, 'forward' | 'back' | 'left' | 'right'> = {
  * Walk the traveller along the loaded streets with the keyboard. Eases to street zoom, snaps to the nearest street
  * and listens for keys until the returned function is called. The marker stays wherever the walk ended.
  */
-export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => void; turnTowards: (bearing: number) => void; walkTo: (point: LngLat) => boolean; routeTo: (target: LngLat) => LngLat[] | null } {
+export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => void; turnTowards: (bearing: number) => void; walkTo: (point: LngLat) => boolean; routeTo: (target: LngLat) => LngLat[] | null; setPaused: (paused: boolean) => void } {
   let stopped = false
   let graph: StreetGraph | null = null
   let graphTileSignature = ''
@@ -191,6 +191,7 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
   let fast = false
   let pendingTurn: Turn = null
   let paused = false
+  let userPaused = false
   let frame = 0
   let last = 0
   let listening = false
@@ -333,6 +334,14 @@ let helpReOffered = false
     if (stopped || !graph || !position) return
     const seconds = Math.min((now - last) / 1000, 0.1)
     last = now
+    if (userPaused) {
+      const companion = companionAt(now)
+      if (companion) options.moveCompanion(companion)
+      if (route || paused || (trail.length > 0 && now - trail[trail.length - 1].time < COMPANION_LAG_MS)) {
+        frame = requestAnimationFrame(tick)
+      }
+      return
+    }
     if (map.getZoom() < WALK_MIN_ZOOM) {
       if (!paused) options.onNotice({ kind: 'paused', text: ZOOM_IN_MESSAGE })
       paused = true
@@ -386,7 +395,7 @@ let helpReOffered = false
     const companion = companionAt(now)
     if (companion) options.moveCompanion(companion)
     // Keep ticking while walking, or until the companion has caught up after a stop.
-    if (forward || paused || (trail.length > 0 && now - trail[trail.length - 1].time < COMPANION_LAG_MS)) {
+    if (forward || paused || route !== null || (trail.length > 0 && now - trail[trail.length - 1].time < COMPANION_LAG_MS)) {
       frame = requestAnimationFrame(tick)
     }
   }
@@ -417,6 +426,7 @@ let helpReOffered = false
       options.onStop()
       return
     }
+    if (userPaused) return
     if (event.key === 'Shift') {
       fast = true
       event.stopImmediatePropagation()
@@ -676,6 +686,19 @@ let helpReOffered = false
     }
   }
 
+  const setPaused = (next: boolean) => {
+    userPaused = next
+    if (next) {
+      forward = false
+      fast = false
+    } else {
+      last = performance.now()
+      if (route) frame ||= requestAnimationFrame(tick)
+    }
+    if (userPaused) map.getContainer().dataset.walkPaused = 'true'
+    else delete map.getContainer().dataset.walkPaused
+  }
+
   return {
     stop: () => {
       stopped = true
@@ -705,5 +728,6 @@ let helpReOffered = false
     turnTowards,
     routeTo,
     walkTo,
+    setPaused,
   }
 }

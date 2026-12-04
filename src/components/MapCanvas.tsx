@@ -79,6 +79,8 @@ type MapCanvasProps = {
   storyClockOffsetMs?: number
   /** Walk mode (TODO-gameplay.md 4.2): the traveller walks the loaded streets with the keyboard. */
   walking?: boolean
+  /** Walking stays enabled but pauses while the phone dialogue is expanded. */
+  walkPaused?: boolean
   onWalkStart?: () => void
   onWalkStop?: (problem?: string) => void
   onWalkNotice?: (notice: WalkNotice | null) => void
@@ -390,6 +392,7 @@ function createHintBubbleElement(hint: MapHint, isFocused: boolean, isTouch: boo
   element.style.position = 'absolute'
   element.style.pointerEvents = 'auto'
   element.style.zIndex = '20'
+  element.style.touchAction = 'manipulation'
 
   const icon = document.createElement('span')
   icon.className = 'hint-bubble-icon'
@@ -586,7 +589,7 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase, storyClockOffsetMs = 0, walking = false, onWalkStart, onWalkStop, onWalkNotice, onStoryClockAdvance, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath, onNarrationHints, onNarrationPosition, walkSpeed, narrationMode = 'ai', zoneBounds, isOffline }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase, storyClockOffsetMs = 0, walking = false, walkPaused = false, onWalkStart, onWalkStop, onWalkNotice, onStoryClockAdvance, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath, onNarrationHints, onNarrationPosition, walkSpeed, narrationMode = 'ai', zoneBounds, isOffline }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -598,7 +601,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const junctionMarkersRef = useRef<Marker[]>([])
   const hintMarkersRef = useRef<Marker[]>([])
   const hintCardMarkerRef = useRef<Marker | null>(null)
-  const walkControlRef = useRef<{ turnTowards: (bearing: number) => void; walkTo: (point: LngLat) => boolean; routeTo: (target: LngLat) => LngLat[] | null } | null>(null)
+  const walkControlRef = useRef<{ turnTowards: (bearing: number) => void; walkTo: (point: LngLat) => boolean; routeTo: (target: LngLat) => LngLat[] | null; setPaused: (paused: boolean) => void } | null>(null)
   // A tap that starts walk mode: walked to as soon as the walk has snapped to a street.
   const pendingWalkTargetRef = useRef<LngLat | null>(null)
   const travellerPosRef = useRef<{ coordinates: LngLat; bearing: number; streetName: string } | null>(null)
@@ -660,12 +663,20 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   const onWalkedPathRef = useRef(onWalkedPath)
   const onNarrationPositionRef = useRef(onNarrationPosition)
   const onNarrationHintsRef = useRef(onNarrationHints)
+  const onHintStepInRef = useRef(onHintStepIn)
+  const onHintLookAroundRef = useRef(onHintLookAround)
+  const onHintAskRef = useRef(onHintAsk)
+  const onHintSaveRef = useRef(onHintSave)
   onWalkStopRef.current = onWalkStop
   onWalkNoticeRef.current = onWalkNotice
   onWalkPositionRef.current = onWalkPosition
   onWalkedPathRef.current = onWalkedPath
   onNarrationPositionRef.current = onNarrationPosition
   onNarrationHintsRef.current = onNarrationHints
+  onHintStepInRef.current = onHintStepIn
+  onHintLookAroundRef.current = onHintLookAround
+  onHintAskRef.current = onHintAsk
+  onHintSaveRef.current = onHintSave
   onWalkStartRef.current = onWalkStart
   walkingRef.current = walking
   const routeStyleRef = useRef(routeStyle)
@@ -688,6 +699,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   hintCardOpenRef.current = hintCardOpen
   const walkSpeedRef = useRef(walkSpeed)
   walkSpeedRef.current = walkSpeed
+  const walkPausedRef = useRef(walkPaused)
+  walkPausedRef.current = walkPaused
   const savedPlacesRef = useRef(savedPlaces)
   savedPlacesRef.current = savedPlaces
   const [edgeArrows, setEdgeArrows] = useState<Array<{ place: Place; point: [number, number]; distance: number; bearing: number }>>([])
@@ -780,6 +793,8 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     }
 
     const handleClick = (event: MapMouseEvent) => {
+      const target = event.originalEvent.target
+      if (target instanceof Element && target.closest('.hint-bubble, .hint-card, .edge-arrow')) return
       const hit = placeAt(event.point)
       if (hit) { clearHover(); onPlaceSelectedRef.current(hit.place) }
       else {
@@ -1088,9 +1103,11 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       hintCardOpen: () => hintCardOpenRef.current,
       onHintAction: (hint) => {
         if (hint) {
+          hintCardOpenRef.current = true
           setFocusedHint(hint)
           setHintCardOpen(true)
         } else {
+          hintCardOpenRef.current = false
           setHintCardOpen(false)
           setFocusedHint(null)
         }
@@ -1101,6 +1118,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       speedMultiplier: () => walkSpeedRef.current ?? 1,
     })
     walkControlRef.current = control
+    control.setPaused(walkPausedRef.current)
     if (pendingWalkTargetRef.current) {
       control.walkTo(pendingWalkTargetRef.current)
       pendingWalkTargetRef.current = null
@@ -1108,6 +1126,10 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     return control.stop
     // selectedPlace is read once at the start; App stops walking when the place changes.
   }, [walking])
+
+  useEffect(() => {
+    walkControlRef.current?.setPaused(walkPaused)
+  }, [walkPaused])
 
   // Draw the path walked so far, using the chosen route style (TODO-gameplay.md 4.2 "Walked path").
   // The line stays visible after walking stops; onPath redraws it while walking. Only removed when
@@ -1197,10 +1219,13 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       const element = createHintBubbleElement(hint, hint === focused, isTouch)
       element.onclick = (event) => {
         event.stopPropagation()
+        hintCardOpenRef.current = true
         setFocusedHint(hint)
         setHintCardOpen(true)
         walkControlRef.current?.walkTo(hint.place.coordinates)
       }
+      element.addEventListener('pointerdown', (event) => event.stopPropagation())
+      element.addEventListener('touchstart', (event) => event.stopPropagation(), { passive: true })
       const marker = new maplibregl.Marker({ element, anchor: 'bottom', offset: [0, -8] })
         .setLngLat(hint.place.coordinates)
         .addTo(map)
@@ -1333,10 +1358,10 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const element = createHintCardElement(
       focusedHint,
       isTouch,
-      () => { onHintStepIn?.(focusedHint.place); setHintCardOpen(false) },
-      () => { onHintLookAround?.(focusedHint.place); setHintCardOpen(false) },
-      () => { onHintAsk?.(focusedHint.place); setHintCardOpen(false) },
-      () => { onHintSave?.(focusedHint.place); setHintCardOpen(false) },
+      () => { onHintStepInRef.current?.(focusedHint.place); hintCardOpenRef.current = false; setHintCardOpen(false) },
+      () => { onHintLookAroundRef.current?.(focusedHint.place); hintCardOpenRef.current = false; setHintCardOpen(false) },
+      () => { onHintAskRef.current?.(focusedHint.place); hintCardOpenRef.current = false; setHintCardOpen(false) },
+      () => { onHintSaveRef.current?.(focusedHint.place); hintCardOpenRef.current = false; setHintCardOpen(false) },
       narrationMode,
     )
     const mapContainer = map.getContainer()
@@ -1345,7 +1370,9 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     let cleanupDock: (() => void) | null = null
     if (dockToMap) {
       element.style.width = `${Math.max(0, mapContainer.clientWidth - 20)}px`
-      marker = new maplibregl.Marker({ element, anchor: 'bottom-left' }).addTo(map)
+      marker = new maplibregl.Marker({ element, anchor: 'bottom-left' })
+        .setLngLat(map.unproject(new maplibregl.Point(10, Math.max(0, mapContainer.clientHeight - 10))))
+        .addTo(map)
       const positionAtMapBottom = () => {
         element.style.width = `${Math.max(0, mapContainer.clientWidth - 20)}px`
         marker.setLngLat(map.unproject(new maplibregl.Point(10, Math.max(0, mapContainer.clientHeight - 10))))
@@ -1362,7 +1389,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         const point = map.project(travellerPos)
         const cardTop = mapContainer.clientHeight - 10 - element.offsetHeight
         const travellerHeight = markerRef.current?.getElement().offsetHeight ?? 26
-        const travellerMaxY = cardTop - travellerHeight / 2 - 24
+        const travellerMaxY = cardTop - travellerHeight / 2 - 28
         if (point.y > travellerMaxY) {
           map.panBy([0, point.y - travellerMaxY], { duration: motionEnabledRef.current ? 300 : 0 })
         }
@@ -1382,7 +1409,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       marker.remove()
       if (hintCardMarkerRef.current === marker) hintCardMarkerRef.current = null
     }
-  }, [walking, hintCardOpen, focusedHint, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, narrationMode, walkPosition, selectedPlace])
+  }, [walking, hintCardOpen, focusedHint, narrationMode, walkPosition, selectedPlace])
 
   useEffect(() => {
     const map = mapRef.current

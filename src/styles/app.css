@@ -1470,3 +1470,90 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
   color: #a5bcae;
   text-align: center;
 }
+
+@media (max-width: 520px) {
+  .story-mode.walk-mode-active .workspace .map-layout--compact {
+    bottom: 236px;
+  }
+  .story-mode.walk-mode-active .workspace .map-layout--compact .dock-history {
+    display: none;
+  }
+  .story-mode.walk-mode-active.walk-dialogue-expanded .workspace .map-layout--compact {
+    bottom: calc(32vh + 86px);
+  }
+  .story-mode.walk-mode-active .dialogue-panel {
+    bottom: 74px;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel {
+    height: 162px;
+    min-height: 0;
+    max-height: 162px;
+    gap: 6px;
+    padding: 8px 0;
+    overflow: hidden;
+  }
+  .story-mode.walk-mode-active .dialogue-panel[data-walk-dialogue-expanded='false'] .dialogue-heading {
+    min-height: 28px;
+    justify-content: flex-end;
+  }
+  .story-mode.walk-mode-active .dialogue-panel[data-walk-dialogue-expanded='false'] .dialogue-nameplate,
+  .story-mode.walk-mode-active .dialogue-panel[data-walk-dialogue-expanded='false'] .dialogue-heading-actions > :not(.walk-dialogue-toggle) {
+    display: none;
+  }
+  .walk-dialogue-toggle {
+    min-height: 28px;
+    padding: 5px 9px;
+    border: 1px solid #496b5a;
+    border-radius: 8px;
+    background: #12201ca8;
+    color: #d3e2d4;
+    font: 9px ui-monospace, monospace;
+    pointer-events: auto;
+  }
+  .walk-dialogue-toggle:hover {
+    border-color: #c5e3a4;
+    color: #e0edbc;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .dialogue-scene-chips,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .dialogue-continue-row,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .dialogue-error,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .optional-suggestions,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .composer,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .narration-mode-note,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .journey-footer,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .vn-character-stage {
+    display: none;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .conversation {
+    flex: 0 0 48px;
+    height: 48px;
+    max-height: 48px;
+    margin: 0 12px;
+    padding: 6px 10px;
+    overflow: hidden;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .story-entry-list {
+    min-height: 0;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .message p,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .vn-dialogue p,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .vn-narration,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .vn-action,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .chat-narration p,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .chat-line p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .vn-nameplate,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .chat-speaker {
+    display: none;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .dialogue-action-row {
+    flex: 0 0 40px;
+    min-height: 40px;
+    margin: 0 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+}

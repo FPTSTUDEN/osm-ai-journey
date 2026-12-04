@@ -553,6 +553,98 @@ test('walk mode: touch users can tap a street and stop with the 44px control', a
   }
 })
 
+test('walk mode: phone dialogue expands to pause walking and collapses to resume', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => {
+    const key = 'osm-ai-journey.settings.v1'
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), narrationMode: 'ai' }))
+  })
+  let modelRequests = 0
+  await page.route('https://llm.test/**', async (route) => {
+    modelRequests += 1
+    await route.abort()
+  })
+  await arriveAtCafe(page, { model: true })
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+  const dialogue = page.locator('.dialogue-panel')
+  const mapPanel = page.locator('.map-panel--compact')
+  const mapCanvas = page.locator('.map-canvas')
+  const traveller = page.locator('.traveller-map-marker')
+  await expect(dialogue).toHaveAttribute('data-walk-dialogue-expanded', 'false')
+  await expect(dialogue.locator('.composer')).toBeHidden()
+  await expect(dialogue.locator('.story-entry-list > *')).toHaveCount(1)
+  await expect(dialogue.getByRole('group', { name: 'Actions' })).toBeVisible()
+  expect(await dialogue.locator('.message p').evaluate((line) => getComputedStyle(line).whiteSpace)).toBe('nowrap')
+  const mapBounds = await mapPanel.boundingBox()
+  const dialogueBounds = await dialogue.boundingBox()
+  expect(mapBounds.y).toBeGreaterThanOrEqual(95)
+  expect(Math.abs(844 - mapBounds.y - mapBounds.height - 236)).toBeLessThan(2)
+  expect(mapBounds.y + mapBounds.height).toBeLessThanOrEqual(dialogueBounds.y + 1)
+
+  const startPosition = await traveller.getAttribute('data-coordinates')
+  await page.keyboard.down('w')
+  await expect.poll(() => traveller.getAttribute('data-coordinates')).not.toBe(startPosition)
+  await page.keyboard.up('w')
+  await dialogue.locator('.conversation').click({ position: { x: 30, y: 20 } })
+  await expect(dialogue).toHaveAttribute('data-walk-dialogue-expanded', 'true')
+  await expect(mapCanvas).toHaveAttribute('data-walk-paused', 'true')
+  await expect(dialogue.locator('.composer')).toBeVisible()
+
+  const pausedPosition = await traveller.getAttribute('data-coordinates')
+  await page.keyboard.down('w')
+  await page.waitForTimeout(400)
+  await expect(traveller).toHaveAttribute('data-coordinates', pausedPosition)
+  await page.keyboard.up('w')
+  await dialogue.getByRole('button', { name: 'Collapse dialogue and resume walking' }).click()
+  await expect(dialogue).toHaveAttribute('data-walk-dialogue-expanded', 'false')
+  await expect(mapCanvas).not.toHaveAttribute('data-walk-paused', 'true')
+  await page.keyboard.down('w')
+  await expect.poll(() => traveller.getAttribute('data-coordinates')).not.toBe(pausedPosition)
+  await page.keyboard.up('w')
+  await dialogue.getByRole('group', { name: 'Talk' }).getByRole('button', { name: 'Ask The Wayfinder' }).click()
+  await expect(dialogue.locator('.composer')).toBeVisible()
+  await expect(dialogue.locator('textarea')).toBeFocused()
+  expect(modelRequests).toBe(0)
+})
+
+test('walk mode: touch hint opens its card and keeps it clear of the traveller', async ({ browser }) => {
+  test.setTimeout(120_000)
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  try {
+    const page = await context.newPage()
+    await page.addInitScript(() => {
+      const key = 'osm-ai-journey.settings.v1'
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), narrationMode: 'simple' }))
+    })
+    await arriveAtCafe(page, { at: parisCafe })
+    await page.getByRole('group', { name: 'Actions' }).getByRole('button', { name: 'Walk', exact: true }).click()
+    await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+
+    await page.keyboard.down('w')
+    const hint = page.locator('.hint-bubble--focused')
+    await expect(hint).toBeVisible({ timeout: 15_000 })
+    await page.keyboard.up('w')
+    await hint.tap()
+
+    const card = page.locator('.hint-card')
+    await expect(card).toBeVisible({ timeout: 5_000 })
+    const cardBounds = await card.boundingBox()
+    const mapBounds = await page.locator('.map-panel--compact').boundingBox()
+    const travellerBounds = await page.locator('.traveller-map-marker').boundingBox()
+    expect(cardBounds.x).toBeGreaterThanOrEqual(mapBounds.x)
+    expect(cardBounds.y).toBeGreaterThan(mapBounds.y)
+    expect(cardBounds.x + cardBounds.width).toBeLessThanOrEqual(mapBounds.x + mapBounds.width)
+    expect(cardBounds.y + cardBounds.height).toBeLessThanOrEqual(mapBounds.y + mapBounds.height)
+    expect(travellerBounds.y + travellerBounds.height + 24).toBeLessThanOrEqual(cardBounds.y)
+  } finally {
+    await context.close()
+  }
+})
+
 test('walk mode: junction chevrons appear near a junction, with street names and lime highlight on the picked branch', async ({ page }) => {
   // Real OpenFreeMap tiles in Paris: named streets close together, so a named junction is a few seconds' walk away.
   test.setTimeout(120_000)
