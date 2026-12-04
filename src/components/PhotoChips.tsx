@@ -7,15 +7,16 @@ type PhotoChipsProps = {
   scene: SceneState
   onMore: () => void
   onWaitUntil: (target: WaitTarget) => void
+  companionColor?: string
 }
 
 /** The top scene chips along the photo, just above the dialogue box. One click changes the scene. */
-export function PhotoChips({ scene, onMore, onWaitUntil }: PhotoChipsProps) {
+export function PhotoChips({ scene, onMore, onWaitUntil, companionColor }: PhotoChipsProps) {
   if (!scene.photoChips.length && !scene.notice) return null
   return (
     <div className="photo-chips" role="group" aria-label="Change scene">
       {scene.photoChips.map((chip) => <span className="photo-chip-wrap" key={`${chip.kind}-${chip.value}`}>
-        <TagChip chip={chip} variant="photo" onSelect={scene.pickPhotoChip} />
+        <TagChip chip={chip} variant="photo" onSelect={scene.pickPhotoChip} companionColor={companionColor} />
         {chip.value === 'sunset' && <WaitUntilMenu label="Sunset options" targets={['sunset']} icon="more" buttonClassName="photo-chip wait-until-photo-trigger" onSelect={onWaitUntil} />}
       </span>)}
       {scene.photoChips.length > 0 && <button type="button" className="photo-chip photo-chip-more" onClick={onMore}>More…</button>}

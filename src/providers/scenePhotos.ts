@@ -19,6 +19,7 @@ export type SceneChip = {
   count: number
   selected: boolean
   source: ChipSource
+  companionSuggested: boolean
 }
 
 export type SceneCard = {
@@ -175,16 +176,23 @@ export function buildChips({ photos, place, context, refine, messageValues = [],
     ...SEASON_VALUES.map((value) => ({ value, source: 'season' as const })),
   ]
   const selectedValues = tagValues(refine)
+  const companionValues = new Set(tagValues(modelSuggestion).slice(0, 2))
   const seen = new Set<string>()
   const chips: SceneChip[] = []
   for (const { value, source } of candidates) {
-    if (seen.has(value)) continue
+    if (seen.has(value)) {
+      if (companionValues.has(value)) {
+        const existing = chips.find((chip) => chip.value === value)
+        if (existing) existing.companionSuggested = true
+      }
+      continue
+    }
     seen.add(value)
     const selected = selectedValues.includes(value)
     const values = tagValues(selected ? refine : withValue(refine, value))
     const count = photos.filter((photo) => photoMatchesAll(photo, values)).length
     if (!count && !selected) continue
-    chips.push({ kind: kindOfValue(value), value, label: valueLabel(value), count, selected, source })
+    chips.push({ kind: kindOfValue(value), value, label: valueLabel(value), count, selected, source, companionSuggested: companionValues.has(value) })
   }
   return chips
 }

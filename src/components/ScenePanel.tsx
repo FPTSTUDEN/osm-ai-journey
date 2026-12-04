@@ -15,6 +15,8 @@ type ScenePanelProps = {
   onSceneChangesChange: (value: SceneChanges) => void
   onClose: () => void
   companionName: string
+  /** The companion's colour, used for model-sourced chips and suggestion cards. */
+  companionColor?: string
 }
 
 const VISIBLE_CHIPS = 6
@@ -32,7 +34,7 @@ function distanceText(meters: number | undefined) {
 }
 
 /** The Scene panel in the right panel slot: current photo, chips, suggestion cards, search and controls. */
-export function ScenePanel({ scene, place, sceneNumber, sceneChanges, onSceneChangesChange, onClose, companionName }: ScenePanelProps) {
+export function ScenePanel({ scene, place, sceneNumber, sceneChanges, onSceneChangesChange, onClose, companionName, companionColor }: ScenePanelProps) {
   const [showAllChips, setShowAllChips] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
   useEffect(() => { headingRef.current?.focus() }, [])
@@ -77,7 +79,7 @@ export function ScenePanel({ scene, place, sceneNumber, sceneChanges, onSceneCha
         {scene.chips.length > 0 && <>
           <p className="eyebrow scene-panel-heading">Refine</p>
           <div className="scene-chips" role="group" aria-label="Scene tags">
-            {chips.map((chip) => <TagChip key={`${chip.kind}-${chip.value}`} chip={chip} loading={scene.loadingChip === chip.value} onSelect={(selected) => scene.toggleRefine(selected.value)} />)}
+            {chips.map((chip) => <TagChip key={`${chip.kind}-${chip.value}`} chip={chip} loading={scene.loadingChip === chip.value} onSelect={(selected) => scene.toggleRefine(selected.value)} companionColor={companionColor} />)}
             {scene.chips.length > VISIBLE_CHIPS && <button type="button" className="tag-chip tag-chip-more" aria-expanded={showAllChips} onClick={() => setShowAllChips((open) => !open)}>{showAllChips ? 'Fewer' : `More (${scene.chips.length - VISIBLE_CHIPS})`}</button>}
           </div>
         </>}
@@ -89,7 +91,7 @@ export function ScenePanel({ scene, place, sceneNumber, sceneChanges, onSceneCha
               <button key={card.photo.id} type="button" className="scene-card" onClick={() => scene.pickCard(card)} aria-label={`${card.label}, ${card.source.toLocaleLowerCase()}`}>
                 <img src={card.photo.thumbnailUrl} alt="" loading="lazy" />
                 <b>{card.label}</b>
-                <small>{card.source}</small>
+                <small style={{ color: card.source === 'Companion suggests' ? companionColor : undefined }}>{card.source}</small>
               </button>
             ))}
           </div>

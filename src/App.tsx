@@ -27,6 +27,7 @@ import { availableDoActions, currentPlaceActivity, recordJourneyAction } from '.
 import { storyClockWaitDuration, type WaitTarget } from './providers/storyClock'
 import { filterUsablePhotos } from './providers/photos'
 import { sceneEntryText, seasonFor, tagsForAction, weatherFromCode, type SceneContext } from './providers/sceneTags'
+import { resolvePersonaColor } from './providers/personaColors'
 import { weatherLabel } from './providers/weather'
 import { usePlacePhase } from './hooks/useMapLook'
 import { DEFAULT_PERSONA, DEFAULT_PERSONA_ID } from './providers/config'
@@ -69,6 +70,7 @@ function App() {
   const sceneChanges = settings.sceneChanges ?? 'ask-me'
   const personaProfiles = settings.personaProfiles ?? [DEFAULT_PERSONA]
   const activePersona = personaProfiles.find((profile) => profile.id === personaId) ?? personaProfiles[0] ?? DEFAULT_PERSONA
+  const companionColor = resolvePersonaColor(activePersona.id, activePersona.color)
   const activePersonaId = personaProfiles.some((profile) => profile.id === personaId) ? personaId : DEFAULT_PERSONA_ID
   const personaImageUrl = companionImageUrl ?? PERSONA_SPRITES[activePersona.spriteId]?.src ?? PERSONA_SPRITES[DEFAULT_PERSONA.spriteId].src
   const speakerFor = useEntrySpeakers({ entries: messages, activePersona, activeImageUrl: personaImageUrl, personaProfiles })
@@ -689,7 +691,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
           canTalk={canTalk}
           sceneLabelText={scene.label}
           sceneLocked={scene.locked}
-          sceneChips={storyMode && selectedPlace && !scenePanelOpen && llmState !== 'loading' ? <PhotoChips scene={scene} onMore={toggleScenePanel} onWaitUntil={waitUntil} /> : null}
+          sceneChips={storyMode && selectedPlace && !scenePanelOpen && llmState !== 'loading' ? <PhotoChips scene={scene} onMore={toggleScenePanel} onWaitUntil={waitUntil} companionColor={companionColor} /> : null}
           scenePanelOpen={scenePanelOpen}
           onToggleScenePanel={toggleScenePanel}
           walking={walk.walking}
@@ -700,7 +702,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
         {storyMode && <SceneBanner banner={scene.banner} held={scenePanelOpen || llmState === 'loading'} onAccept={scene.acceptBanner} onDismiss={scene.dismissBanner} />}
       </section>
 
-      {storyMode && scenePanelOpen && selectedPlace && <ScenePanel scene={scene} place={selectedPlace} sceneNumber={currentScene} sceneChanges={sceneChanges} onSceneChangesChange={setSceneChangesPreference} onClose={toggleScenePanel} companionName={activePersona.name} />}
+      {storyMode && scenePanelOpen && selectedPlace && <ScenePanel scene={scene} place={selectedPlace} sceneNumber={currentScene} sceneChanges={sceneChanges} onSceneChangesChange={setSceneChangesPreference} onClose={toggleScenePanel} companionName={activePersona.name} companionColor={companionColor} />}
       <JourneySettingsPanel
         open={showSettings}
         onClose={() => setShowSettings(false)}

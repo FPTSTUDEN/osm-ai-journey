@@ -11,6 +11,7 @@ Commands (run from the repository root; used by .github/workflows/opencode.yml a
                 changes; a test that passes without them proves nothing. `--plan` only says whether there are any
   ci-failure    after the PR's CI job: which step failed, with test names and error excerpts; updates one PR comment
   agent-check   for the agent, before it replies: minutes used, stray files, ticks flipped, tests changed so far
+  progress      after an opencode run: regenerates the PR description progress section from TODO-gameplay.md checkboxes
 
 Environment: GH_TOKEN, REPO, NUMBER, RUN_URL, RUN_ID; DRY_RUN=1 prints comments instead of posting them.
 verify-tests also reads BASE (the PR head before the run), HEAD_SHA (after it) and PW_CMD (the Playwright command).
@@ -494,7 +495,98 @@ def agent_check():
     print('Now end your reply with "Not done / not checked" and list what these lines show is still open.')
 
 
-COMMANDS = {'summary': summary, 'verify-tests': verify_tests, 'ci-failure': ci_failure, 'agent-check': agent_check}
+
+
+# ---------------------------------------------------------------- progress
+
+MARK_START = '<!-- progress-start -->'
+MARK_END = '<!-- progress-end -->'
+
+
+def progress():
+    '''Regenerate the PR description progress section from TODO-gameplay.md checkboxes.'''
+    path = os.environ.get('TODO_FILE', 'TODO-gameplay.md')
+    try:
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+    except OSError as error:
+        warn(f'Could not read {path}: {error}')
+        return
+
+    sections = {}
+    current = None
+    for line in text.splitlines():
+        m = re.match(r'##?\s+(.+)', line)
+        if m:
+            current = m.group(1).strip()
+            sections[current] = {'total': 0, 'checked': 0, 'items': []}
+            continue
+        m = re.match(r'\s*-\s*\[([ x~])\]\s+\*\*(.+?)\*\*', line)
+        if m and current:
+            mark, title = m.group(1), m.group(2)
+            sections[current]['items'].append((mark, title))
+            sections[current]['total'] += 1
+            if mark == 'x':
+                sections[current]['checked'] += 1
+
+    lines = []
+    for section, data in sections.items():
+        total = data['total']
+        checked = data['checked']
+        if total == 0:
+            status = '[ ]'
+        elif checked == total:
+            status = '[x]'
+        else:
+            status = '[~]'
+        lines.append(f'### {status} {section} — {checked}/{total}')
+        lines.append('')
+        for mark, title in data['items']:
+            lines.append(f'- [{"x" if mark == "x" else " "}] **{title}**')
+        lines.append('')
+
+    body = chr(10).join(lines)
+
+    repo = os.environ.get('REPO', '')
+    number = os.environ.get('NUMBER', '')
+    if not repo or not number:
+        print(body)
+        return
+
+
+    if os.environ.get('DRY_RUN'):
+        print(body)
+        return
+    r = run(['gh', 'api', f'repos/{repo}/pulls/{number}', '--jq', '.body'])
+    if r.returncode:
+        warn(f'Could not fetch PR body: {r.stderr.strip()[:300]}')
+        return
+
+    pr_body = r.stdout.strip()
+    si = pr_body.find(MARK_START)
+    ei = pr_body.find(MARK_END)
+    if si == -1 or ei == -1:
+        warn('Progress markers not found in PR body')
+        return
+
+    si_end = pr_body.find(chr(10), si + len(MARK_START))
+    if si_end == -1:
+        si_end = len(pr_body)
+    else:
+        si_end += 1
+
+    new_body = pr_body[:si_end] + body + pr_body[ei:]
+
+    path_tmp = os.path.join(os.environ.get('RUNNER_TEMP', tempfile.gettempdir()), 'opencode-progress.md')
+    with open(path_tmp, 'w', encoding='utf-8') as f:
+        f.write(new_body)
+
+    r = run(['gh', 'api', '-X', 'PATCH', f'repos/{repo}/pulls/{number}', '-F', f'body=@{path_tmp}', '--silent'])
+    if r.returncode:
+        warn(f'Could not update PR description: {r.stderr.strip()[:300]}')
+
+
+COMMANDS = {'summary': summary, 'verify-tests': verify_tests, 'ci-failure': ci_failure, 'agent-check': agent_check, 'progress': progress}
 
 if __name__ == '__main__':
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else '')

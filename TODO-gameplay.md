@@ -88,7 +88,7 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
   3. **Suggestions:** 3–5 cards (see the next item). The cards follow the chips that are selected.
   4. **Describe a scene:** a search field (see below).
   5. **Controls:** Another photo, Not this one, Lock scene, and the "Scene changes" choice.
-- [~] **Suggestion cards.** Each card shows a real thumbnail, a short label ("Inside the café", "Terrace at dusk", "The square at night", "Back outside") and a small source line, so the user can see why it's offered. *A validated model scene suggestion is now shown as "Companion suggests" only when an already-loaded photo matches; it stays a choice. The source line does not yet use the companion's color.*
+- [x] **Suggestion cards.** Each card shows a real thumbnail, a short label ("Inside the café", "Terrace at dusk", "The square at night", "Back outside") and a small source line, so the user can see why it's offered. *A validated model scene suggestion is shown as "Companion suggests" only when an already-loaded photo matches; its source line uses the active companion's color. The focused browser test confirms the color treatment and that the traveller still chooses the card.*
   - "Nearby" (from place facts)
   - "From your message" (keyword match)
   - "Often photographed here" (from the photos' Commons categories)
@@ -111,7 +111,7 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
   | any place | street, view | – |
 
   Every place also gets the time chips (sunrise, sunset, night), weather chips (rain, snow) and season chips. Keep the lists in one file next to the keyword lists.
-- [~] **Tag chips.** A row of chips that refine the scene, in the Scene panel and (the top 3–4) on the photo itself (see 4.0b). Example at a café: *Interior · Terrace · Coffee · Pastry · Night*. Example in a park: *Sunrise · Sunset · Fountain · Path · Autumn*. *Context, vocabulary, category, message and validated model chips have counts and follow the source order; selected-chip searches keep old cards dimmed and show a spinner. Model chips still lack the companion-colored dot.*
+- [x] **Tag chips.** A row of chips that refine the scene, in the Scene panel and (the top 3–4) on the photo itself (see 4.0b). Example at a café: *Interior · Terrace · Coffee · Pastry · Night*. Example in a park: *Sunrise · Sunset · Fountain · Path · Autumn*. *Context, vocabulary, category, message and validated model chips have counts and follow the source order; selected-chip searches keep old cards dimmed and show a spinner. Model-suggested chips use the companion-colored dot, including when a suggestion duplicates a place-vocabulary chip; unit and browser tests cover the marker.*
   - **Where chips come from**, without the model:
     1. **Context:** the current time phase and weather. Sunset is offered first at dusk, Rain when it's raining.
     2. **The place type's vocabulary** (the table above).

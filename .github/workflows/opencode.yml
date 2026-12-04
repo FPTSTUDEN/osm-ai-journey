@@ -113,6 +113,19 @@ jobs:
           EXPORT_FILE: ${{ runner.temp }}/opencode-session.json
         run: python3 "$RUNNER_TEMP/opencode_tools.py" summary
 
+      # Update the PR description progress section from TODO-gameplay.md checkboxes.
+      # This is the repo-side automation that keeps <!-- progress-start --> ... <!-- progress -->
+      # in sync with what the agent ticked in TODO-gameplay.md.
+      - name: Update PR progress
+        if: always() && steps.opencode.outcome != 'skipped'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          TODO_FILE: TODO-gameplay.md
+        run: python3 "$RUNNER_TEMP/opencode_tools.py" progress
+
       # The session with sensitive data redacted (opencode export --sanitize), to look at what the agent did.
       - name: Upload the session
         if: always() && steps.opencode.outcome != 'skipped'

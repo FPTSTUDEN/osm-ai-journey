@@ -13,7 +13,7 @@ import { HINT_LIMIT, HINT_METRES, SAVED_HINT_METRES, resolveCollisions, selectHi
 import { walkNarrationEvents, narrationTemplate, NARRATION_MIN_INTERVAL_MS, canNarrate, nearestNeighbourhoodName, type WalkNarrationEvent } from '../src/providers/walkNarration'
 import { storyClockMillisecondsForWalk, walkSpeedMultiplier, withinZone } from '../src/components/mapWalk'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
-import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
+import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos, sourceLabel } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
 import { storyClockWaitDuration } from '../src/providers/storyClock'
 import { matchesPhrase, mergeTags, normalizeSceneSuggestion, sceneContextLine, sceneEntryText, sceneLabel, seasonFor, tagFromKeywords, tagFromPlaceFacts, tagsForAction, vocabularyForPlace, weatherFromCode, withValue } from '../src/providers/sceneTags'
@@ -1183,16 +1183,49 @@ test('chips only appear with matching photos, count with the current selection, 
 })
 
 test('companion scene cards appear only when a loaded photo matches the validated suggestion', () => {
-  const suggestion = { setting: 'inside', detail: ['coffee'] }
-  const matching = scenePhoto('matching', 'Café interior with coffee')
+  const suggestion = { setting: 'view' }
+  const matching = scenePhoto('matching', 'Rooftop view over the café')
   const chips = buildChips({ photos: [matching], place: { subcategory: 'cafe' }, context: { time: 'day' }, refine: undefined, modelSuggestion: suggestion })
   const cards = buildCards({ photos: [matching], chips, refine: undefined, placeName: 'Test Café', modelSuggestion: suggestion })
-  assert.ok(chips.some((chip) => chip.value === 'coffee'))
+  assert.ok(chips.some((chip) => chip.value === 'view'))
   assert.ok(cards.some((card) => card.source === 'Companion suggests' && card.photo.id === matching.id))
 
   const unrelated = scenePhoto('unrelated', 'Street outside the café')
   const noMatch = buildCards({ photos: [unrelated], chips: [], refine: undefined, placeName: 'Test Café', modelSuggestion: suggestion })
   assert.deepEqual(noMatch, [])
+})
+
+test('companion-sourced chips carry companion as their source', () => {
+  const suggestion = { setting: 'view' }
+  const matching = scenePhoto('matching', 'Rooftop view over the café')
+  const chips = buildChips({ photos: [matching], place: { subcategory: 'cafe' }, context: { time: 'day' }, refine: undefined, modelSuggestion: suggestion })
+  assert.ok(chips.some((chip) => chip.source === 'companion'))
+})
+
+test('companion suggestions mark chips already offered by the place vocabulary', () => {
+  const suggestion = { setting: 'inside', detail: ['coffee'] }
+  const matching = scenePhoto('matching', 'Café interior with coffee')
+  const chips = buildChips({ photos: [matching], place: { subcategory: 'cafe' }, context: { time: 'day' }, refine: undefined, modelSuggestion: suggestion })
+  assert.equal(chips.find((chip) => chip.value === 'inside')?.companionSuggested, true)
+  assert.equal(chips.find((chip) => chip.value === 'coffee')?.companionSuggested, true)
+})
+
+test('sourceLabel marks companion-sourced cards', () => {
+  assert.equal(sourceLabel('companion'), 'Companion suggests')
+  assert.equal(sourceLabel('time'), 'Fits the time')
+  assert.equal(sourceLabel('weather'), 'Fits the weather')
+})
+
+test('area scope searches anywhere in the city', () => {
+  const place = { id: 'p', name: 'Test', city: 'Lisbon', coordinates: [2.35, 48.85] as [number, number], source: 'map' as const }
+  assert.equal(sceneSearchQuery('rooftop view', place, 'area'), 'rooftop view Lisbon')
+  assert.equal(sceneSearchQuery('rainy street', { ...place, city: undefined }, 'area'), 'rainy street nearcoord:15km,48.85000,2.35000')
+})
+
+test('tagFromKeywords with no scene keywords returns empty', () => {
+  assert.deepEqual(tagFromKeywords('hello world'), {})
+  assert.deepEqual(tagFromKeywords('What did you do today?'), {})
+  assert.deepEqual(tagFromKeywords('Tell me a story'), {})
 })
 
 test('details from Commons categories need at least three photos', () => {

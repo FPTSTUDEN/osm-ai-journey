@@ -1233,6 +1233,9 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 .scene-cards[aria-busy='true'] { opacity: .55; }
 .tag-chip-spinner { width: 12px; height: 12px; border: 1px solid #496b5a; border-top-color: #d5ef9a; border-radius: 50%; animation: scene-chip-spin 650ms linear infinite; }
 @keyframes scene-chip-spin { to { transform: rotate(360deg); } }
+
+/* Dot showing a chip was suggested by the companion */
+.chip-companion-dot { width: 7px; height: 7px; border-radius: 50%; background-color: var(--chip-companion-color); box-shadow: 0 0 2px #0004; }
 .scene-card { display: grid; gap: 4px; padding: 0 0 8px; overflow: hidden; border: 1px solid #496b5a; border-radius: 10px; background: #0a100e80; color: #eef4e6; text-align: left; cursor: pointer; }
 .scene-card:hover, .scene-card:focus-visible { border-color: #9cbd83; }
 .scene-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #1b2c26; }
