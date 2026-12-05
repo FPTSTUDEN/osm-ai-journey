@@ -66,6 +66,14 @@ export function availableDoActions(place: Place | null, state: { inside: boolean
   return actions
 }
 
+/**
+ * Returns true when the Walk action should be hidden (map panel is open on a phone-sized screen).
+ * Matches the TODO-gameplay.md rule: "Walk only opens the map to choose a place ... and is hidden while the map is open."
+ */
+export function walkActionHiddenOnPhone(mapOpen: boolean, viewportWidth: number): boolean {
+  return mapOpen && viewportWidth <= 520
+}
+
 export function recordJourneyAction(entries: ChatEntry[], action: ChatEntry): ChatEntry[] {
   const previous = entries.at(-1)
   const age = previous?.role === 'action' ? Date.parse(action.createdAt) - Date.parse(previous.createdAt) : Number.POSITIVE_INFINITY

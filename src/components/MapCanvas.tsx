@@ -1310,6 +1310,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         walkControlRef.current?.turnTowards(arrow.bearing)
         const route = walkControlRef.current?.routeTo(arrow.place.coordinates)
         if (route) setFaintRoute(route)
+        else walkControlRef.current?.turnTowards(arrow.bearing)
       }
       const marker = new maplibregl.Marker({ element, anchor: 'center' })
         .setLngLat(arrow.point)
