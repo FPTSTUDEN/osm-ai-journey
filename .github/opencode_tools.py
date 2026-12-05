@@ -6,18 +6,15 @@ items its tests didn't prove), so each check is a command that reads logs, git a
 what it found as a PR comment. The agent's next run gets those comments in its prompt.
 
 Commands (run from the repository root; used by .github/workflows/opencode.yml and deploy-pages.yml):
-  summary          after an opencode run: time, context size, reads, test runs, ticks flipped; updates one PR comment
-  verify-tests     after an opencode run: runs the browser tests the commit added or changed with and without its source
-                   changes; a test that passes without them proves nothing. `--plan` only says whether there are any
-  ci-failure       after the PR's CI job: which step failed, with test names and error excerpts; updates one PR comment
-  agent-check      for the agent, before it replies: minutes used, stray files, ticks flipped, tests changed so far
-  sync-progress    after an opencode run: rewrites the progress block at the bottom of the PR description from TODO*.md
-  section-gate     after an opencode run: checks whether a ### sub-section just went all-[x]; exits 0 with output if
-                   so, exits 1 if not. `--plan` writes completed_sections to GITHUB_OUTPUT and exits 0 always.
+  summary       after an opencode run: time, context size, reads, test runs, ticks flipped; updates one PR comment
+  verify-tests  after an opencode run: runs the browser tests the commit added or changed with and without its source
+                changes; a test that passes without them proves nothing. `--plan` only says whether there are any
+  ci-failure    after the PR's CI job: which step failed, with test names and error excerpts; updates one PR comment
+  agent-check   for the agent, before it replies: minutes used, stray files, ticks flipped, tests changed so far
+  progress      after an opencode run: regenerates the PR description progress section from TODO-gameplay.md checkboxes
 
 Environment: GH_TOKEN, REPO, NUMBER, RUN_URL, RUN_ID; DRY_RUN=1 prints comments instead of posting them.
 verify-tests also reads BASE (the PR head before the run), HEAD_SHA (after it) and PW_CMD (the Playwright command).
-section-gate also reads BASE and HEAD_SHA (or HEAD).
 """
 import collections
 import json
@@ -32,9 +29,6 @@ import time
 MARK_SUMMARY = '<!-- opencode-run-summary -->'
 MARK_TESTS = '<!-- opencode-test-check -->'
 MARK_CI = '<!-- ci-failure -->'
-MARK_GATE = '<!-- section-gate -->'
-PROGRESS_START = '<!-- progress-start -->'
-PROGRESS_END = '<!-- progress-end -->'
 
 # Compaction starts at input limit minus the reserve (opencode.json: input 150000, reserve 20000).
 COMPACT_AT = int(os.environ.get('COMPACT_AT') or 130_000)
@@ -501,273 +495,98 @@ def agent_check():
     print('Now end your reply with "Not done / not checked" and list what these lines show is still open.')
 
 
-# ---------------------------------------------------------------- TODO parsing helpers
 
-def parse_todo_sections(text):
-    """Parse a TODO*.md file into a list of sections and sub-sections with their checkbox items.
 
-    Returns a list of dicts:
-      { 'level': 2|3, 'heading': str, 'items': [{'mark': str, 'title': str}] }
+# ---------------------------------------------------------------- progress
 
-    Level 2 (##) are numbered sections like "4.1 Scene control".
-    Level 3 (###) are sub-sections like "Scene panel (UI)".
-    Only sections that contain at least one checkbox item are included.
-    Items without a bold title (**...**) are skipped — they can't be reliably matched across commits.
-    """
-    sections = []
+MARK_START = '<!-- progress-start -->'
+MARK_END = '<!-- progress-end -->'
+
+
+def progress():
+    '''Regenerate the PR description progress section from TODO-gameplay.md checkboxes.'''
+    path = os.environ.get('TODO_FILE', 'TODO-gameplay.md')
+    try:
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+    except OSError as error:
+        warn(f'Could not read {path}: {error}')
+        return
+
+    sections = {}
     current = None
     for line in text.splitlines():
-        h2 = re.match(r'^## (.+)', line)
-        h3 = re.match(r'^### (.+)', line)
-        item = re.match(r'^- \[(.)\] \*\*(.+?)\*\*', line)
-        if h2:
-            current = {'level': 2, 'heading': h2.group(1).strip(), 'items': []}
-            sections.append(current)
-        elif h3:
-            current = {'level': 3, 'heading': h3.group(1).strip(), 'items': []}
-            sections.append(current)
-        elif item and current is not None:
-            current['items'].append({'mark': item.group(1), 'title': item.group(2).strip()})
-    return [s for s in sections if s['items'] or s['level'] == 2]
+        m = re.match(r'##?\s+(.+)', line)
+        if m:
+            current = m.group(1).strip()
+            sections[current] = {'total': 0, 'checked': 0, 'items': []}
+            continue
+        m = re.match(r'\s*-\s*\[([ x~])\]\s+\*\*(.+?)\*\*', line)
+        if m and current:
+            mark, title = m.group(1), m.group(2)
+            sections[current]['items'].append((mark, title))
+            sections[current]['total'] += 1
+            if mark == 'x':
+                sections[current]['checked'] += 1
 
-def todo_state(ref):
-    """Return {filename: [section dicts]} for all TODO*.md files at git ref (None = working tree)."""
-    result = {}
-    if ref:
-        paths = out(['git', 'ls-tree', '--name-only', ref, '--']).splitlines()
-        paths = [p for p in paths if re.match(r'TODO.*\.md$', p)]
-        for path in paths:
-            text = out(['git', 'show', f'{ref}:{path}'])
-            result[path] = parse_todo_sections(text)
-    else:
-        import glob
-        for path in glob.glob('TODO*.md'):
-            try:
-                with open(path, encoding='utf-8') as f:
-                    result[path] = parse_todo_sections(f.read())
-            except OSError:
-                pass
-    return result
+    lines = []
+    for section, data in sections.items():
+        total = data['total']
+        checked = data['checked']
+        if total == 0:
+            status = '[ ]'
+        elif checked == total:
+            status = '[x]'
+        else:
+            status = '[~]'
+        lines.append(f'### {status} {section} — {checked}/{total}')
+        lines.append('')
+        for mark, title in data['items']:
+            lines.append(f'- [{"x" if mark == "x" else " "}] **{title}**')
+        lines.append('')
 
+    body = chr(10).join(lines)
 
-def section_key(section):
-    """A stable string key for a section: its heading."""
-    return section['heading']
-
-
-def all_x(items):
-    return bool(items) and all(i['mark'] == 'x' for i in items)
-
-
-# ---------------------------------------------------------------- sync-progress
-
-def build_progress_block(state):
-    """Build the markdown progress block from {filename: [sections]}."""
-    lines = [f'{PROGRESS_START}', '', '---', '', '## Progress']
-    for filename, sections in sorted(state.items()):
-        # Only include numbered top-level sections (## N.x ...) that have items or contain sub-sections with items.
-        # Group: emit the ## heading, then its ### children indented under it.
-        # Build a parent→children map from document order.
-        parents = []  # (section_index, section) for level-2 sections
-        for i, s in enumerate(sections):
-            if s['level'] == 2:
-                parents.append((i, s))
-
-        for pidx, (si, parent) in enumerate(parents):
-            # Collect level-3 children: sections between this ## and the next ##
-            next_si = parents[pidx + 1][0] if pidx + 1 < len(parents) else len(sections)
-            children = [sections[j] for j in range(si + 1, next_si) if sections[j]['level'] == 3]
-
-            # Count items recursively across parent + children
-            all_items = parent['items'] + [i for c in children for i in c['items']]
-            if not all_items:
-                continue
-
-            done = sum(1 for i in all_items if i['mark'] == 'x')
-            partial = sum(1 for i in all_items if i['mark'] == '~')
-            total = len(all_items)
-            pct = done * 100 // total
-
-            # Section heading row
-            status_icon = '✅' if done == total else ('🔄' if done + partial > 0 else '⬜')
-            lines.append(f'\n### {status_icon} {parent["heading"]} — {done}/{total}')
-
-            if children:
-                # Sub-section rows
-                for child in children:
-                    if not child['items']:
-                        continue
-                    cdone = sum(1 for i in child['items'] if i['mark'] == 'x')
-                    cpartial = sum(1 for i in child['items'] if i['mark'] == '~')
-                    ctotal = len(child['items'])
-                    if cdone == ctotal:
-                        icon = '✅'
-                    elif cdone + cpartial > 0:
-                        icon = '🔄'
-                    else:
-                        icon = '⬜'
-                    # Checkbox list of items for this sub-section
-                    item_lines = []
-                    for item in child['items']:
-                        cb = 'x' if item['mark'] == 'x' else ' '
-                        item_lines.append(f'  - [{cb}] {item["title"]}')
-                    lines.append(f'\n<details><summary>{icon} {child["heading"]} — {cdone}/{ctotal}</summary>\n')
-                    lines.extend(item_lines)
-                    lines.append('\n</details>')
-            else:
-                # No sub-sections: list items directly
-                for item in parent['items']:
-                    cb = 'x' if item['mark'] == 'x' else ' '
-                    lines.append(f'- [{cb}] {item["title"]}')
-
-    lines.append(f'\n{PROGRESS_END}')
-    return '\n'.join(lines)
-
-
-def sync_progress():
-    """Rewrite the progress block in the PR description from the current TODO*.md state."""
-    repo = os.environ.get('REPO')
-    number = os.environ.get('NUMBER')
+    repo = os.environ.get('REPO', '')
+    number = os.environ.get('NUMBER', '')
     if not repo or not number:
-        warn('sync-progress: REPO or NUMBER not set')
+        print(body)
         return
 
-    # Read the current PR description.
-    r = run(['gh', 'api', f'repos/{repo}/pulls/{number}', '--jq', '.body'])
-    if r.returncode:
-        warn('sync-progress: could not read PR description: ' + r.stderr.strip()[:200])
-        return
-    body = r.stdout.rstrip('\n') if r.returncode == 0 else ''
-
-    # Build the new progress block.
-    state = todo_state(None)  # working tree = what the agent just committed
-    if not state:
-        return
-    block = build_progress_block(state)
-
-    # Splice it in: replace the existing block if present, otherwise append.
-    if PROGRESS_START in body and PROGRESS_END in body:
-        new_body = re.sub(
-            re.escape(PROGRESS_START) + r'.*?' + re.escape(PROGRESS_END),
-            block,
-            body,
-            flags=re.DOTALL,
-        )
-    else:
-        new_body = body.rstrip() + '\n\n' + block
-
-    if new_body == body:
-        return  # nothing changed
 
     if os.environ.get('DRY_RUN'):
-        print(new_body)
+        print(body)
         return
-
-    path = os.path.join(os.environ.get('RUNNER_TEMP', tempfile.gettempdir()), 'pr-body.md')
-    with open(path, 'w', encoding='utf-8') as f:
-        f.write(new_body)
-    r = run(['gh', 'api', '-X', 'PATCH', f'repos/{repo}/pulls/{number}', '-F', f'body=@{path}', '--silent'])
+    r = run(['gh', 'api', f'repos/{repo}/pulls/{number}', '--jq', '.body'])
     if r.returncode:
-        warn('sync-progress: could not update PR description: ' + r.stderr.strip()[:200])
-
-
-# ---------------------------------------------------------------- section-gate
-
-def completed_subsections(base, head):
-    """Return names of ### sub-sections that just went all-[x] between base and head.
-
-    A sub-section counts as newly completed when:
-    - every item in it is [x] at head, AND
-    - at base, at least one item was not [x] (i.e. it wasn't already complete before this run).
-    """
-    if not base:
-        return []
-    base_state = todo_state(base)
-    head_state = todo_state(head or 'HEAD')
-
-    # Build lookup: {heading -> items} for each ref, across all files, for level-3 sections only.
-    def index(state):
-        idx = {}
-        for sections in state.values():
-            for s in sections:
-                if s['level'] == 3:
-                    idx[s['heading']] = s['items']
-        return idx
-
-    before = index(base_state)
-    after = index(head_state)
-
-    completed = []
-    for heading, items in after.items():
-        if not all_x(items):
-            continue  # not complete at head
-        prev = before.get(heading, [])
-        if all_x(prev):
-            continue  # was already complete before this run
-        completed.append(heading)
-    return completed
-
-
-def section_gate():
-    base = os.environ.get('BASE', '')
-    head = os.environ.get('HEAD_SHA') or 'HEAD'
-    if base and out(['git', 'cat-file', '-t', base]).strip() != 'commit':
-        run(['git', 'fetch', '--no-tags', '--quiet', 'origin', base])
-
-    completed = completed_subsections(base, head)
-    plan_mode = '--plan' in sys.argv
-
-    if plan_mode:
-        value = ','.join(completed)
-        line = f'completed_sections={value}'
-        print(line)
-        if os.environ.get('GITHUB_OUTPUT'):
-            with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
-                f.write(line + '\n')
-        return  # always exit 0 in plan mode
-
-    if not completed:
-        print('No sub-sections newly completed in this run.')
-        sys.exit(1)
-
-    for name in completed:
-        print(f'Section completed: {name}')
-
-
-# ---------------------------------------------------------------- gate-report
-
-def gate_report():
-    """Post a comment reporting whether the section gate passed or failed.
-
-    Environment: GATE_SECTIONS (comma-separated section names), GATE_OUTCOME (passed|failed),
-    GATE_DETAILS (optional multi-line failure detail), RUN_URL, RUN_ID, REPO, NUMBER.
-    """
-    sections = [s.strip() for s in os.environ.get('GATE_SECTIONS', '').split(',') if s.strip()]
-    outcome = os.environ.get('GATE_OUTCOME', 'failed')
-    details = os.environ.get('GATE_DETAILS', '').strip()
-    run_url = os.environ.get('RUN_URL', '')
-    run_id = os.environ.get('RUN_ID', '')
-
-    if not sections:
+        warn(f'Could not fetch PR body: {r.stderr.strip()[:300]}')
         return
 
-    icon = '✅' if outcome == 'passed' else '❌'
-    section_list = ', '.join(f'**{s}**' for s in sections)
-    lines = [f'### {icon} Section gate — {outcome} ([run {run_id}]({run_url}))', '',
-             f'Sub-section(s) newly completed: {section_list}', '']
-    if outcome == 'passed':
-        lines += ['`tsc`, unit tests and browser tests all passed. This section is done.']
+    pr_body = r.stdout.strip()
+    si = pr_body.find(MARK_START)
+    ei = pr_body.find(MARK_END)
+    if si == -1 or ei == -1:
+        warn('Progress markers not found in PR body')
+        return
+
+    si_end = pr_body.find(chr(10), si + len(MARK_START))
+    if si_end == -1:
+        si_end = len(pr_body)
     else:
-        lines += ['The gate ran after a sub-section went all-`[x]` but checks did not pass.']
-        if details:
-            lines += ['', fence(details[:2000])]
-        lines += ['', 'Fix what failed and the gate will re-run on the next commit that tips a sub-section to all-`[x]`.']
+        si_end += 1
 
-    post(MARK_GATE, '\n'.join(lines))
+    new_body = pr_body[:si_end] + body + pr_body[ei:]
+
+    path_tmp = os.path.join(os.environ.get('RUNNER_TEMP', tempfile.gettempdir()), 'opencode-progress.md')
+    with open(path_tmp, 'w', encoding='utf-8') as f:
+        f.write(new_body)
+
+    r = run(['gh', 'api', '-X', 'PATCH', f'repos/{repo}/pulls/{number}', '-F', f'body=@{path_tmp}', '--silent'])
+    if r.returncode:
+        warn(f'Could not update PR description: {r.stderr.strip()[:300]}')
 
 
-COMMANDS = {'summary': summary, 'verify-tests': verify_tests, 'ci-failure': ci_failure, 'agent-check': agent_check,
-            'sync-progress': sync_progress, 'section-gate': section_gate, 'gate-report': gate_report}
+COMMANDS = {'summary': summary, 'verify-tests': verify_tests, 'ci-failure': ci_failure, 'agent-check': agent_check, 'progress': progress}
 
 if __name__ == '__main__':
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else '')

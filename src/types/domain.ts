@@ -27,6 +27,8 @@ export type Place = {
   osmType?: string
   osmId?: string
   wikidataId?: string
+  /** Resolved locality for city-scoped scene searches. */
+  city?: string
   wikipediaTitle?: string
   openingHours?: string
   description?: string
@@ -58,7 +60,7 @@ export type StoryPresentationMode = 'novel' | 'visual-novel' | 'chat'
 export type MotionPreference = 'on' | 'auto' | 'off'
 export type NarrationMode = 'ai' | 'simple'
 /** `set-scene` records a scene the user picked (a card, a chip on the photo or a search result). It asks for no reply. */
-export type JourneyActionType = 'step-in' | 'step-out' | 'look-around' | 'sit-down' | 'stand-up' | 'walk' | 'set-scene'
+export type JourneyActionType = 'step-in' | 'step-out' | 'look-around' | 'sit-down' | 'stand-up' | 'walk' | 'wait' | 'set-scene' | 'narration'
 
 export type SceneSetting = string
 export type SceneTime = 'dawn' | 'sunrise' | 'day' | 'sunset' | 'dusk' | 'night'
@@ -95,6 +97,8 @@ export type PersonaProfile = {
 export type UserSettings = {
   storyPresentationMode?: StoryPresentationMode
   narrationMode?: NarrationMode
+  /** Walking speed multiplier: "stroll" (10×), "normal" (20×, the default) or "brisk" (40×). */
+  walkingSpeed?: 'stroll' | 'normal' | 'brisk'
   motionPreference?: MotionPreference
   /** Map column width in px set with the divider; undefined uses the layout default. */
   mapPanelWidth?: number
@@ -137,6 +141,8 @@ export type StoryTurn = {
   blocks: StoryBlock[]
   /** A kind of nearby place the companion suggests, as a `PLACE_FILTERS` id. The map highlights real places of that kind. */
   highlight?: string
+  /** Optional, validated scene idea. It is a suggestion only; the traveller still chooses the scene. */
+  sceneSuggestion?: SceneTag
 }
 
 export type StoryProgress = { entryId: string; blockIndex: number }
@@ -153,14 +159,21 @@ export type JourneyLeg = {
   createdAt: string
 }
 
+export type JourneyPosition = { coordinates: Coordinates; bearing: number; streetName: string }
+
 export type JourneyTimeline = {
   personaId?: string
   currentDestination: Place | null
   mapViewport?: MapViewport | null
+  position?: JourneyPosition | null
   destinationHistory: Place[]
   currentScene: number
   sceneTag?: SceneTag
   scenePhotoId?: string
+  /** Elapsed story time from the device clock, shared by walking and explicit waits. */
+  storyClockOffsetMs?: number
+  /** Unfinished walked geometry, retained until a visit turns it into a journey leg. */
+  walkedPath?: Coordinates[]
   messages: ChatEntry[]
   knownPeople: string[]
   knownEntities: string[]

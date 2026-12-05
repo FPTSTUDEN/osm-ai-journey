@@ -3,7 +3,7 @@ import { retryImageUrl } from '../providers/retryImageUrl'
 import type { PlacePhoto } from '../types/domain'
 import { SCENE_VIEW_TRANSITION_CLASS } from './sceneTransition'
 
-const FADE_MS = 650
+const FADE_MS = 400
 
 function sceneUrl(photo: PlacePhoto) {
   return photo.sceneUrl ?? photo.imageUrl
@@ -48,7 +48,7 @@ export function SceneArt({ photo }: { photo: PlacePhoto | null }) {
         <img key={`${photo.id}:${retry?.id === photo.id ? retry.attempt : 0}`} className={ready ? 'scene-img-ready' : 'scene-img-loading'} src={retry?.id === photo.id && retry.attempt ? retryImageUrl(sceneUrl(photo), retry.attempt) : sceneUrl(photo)} alt="" onLoad={() => { setFailedId(null); setLoadedId(photo.id) }} onError={() => setFailedId(photo.id)} />
         <div className="scene-art-shade" />
         <p className="scene-art-note">Illustrative photo · not a live view · {(photo.distanceMeters ?? 0) > 500 && 'Similar place, not this one · '}{photo.author && `${photo.author} · `}{photo.license && <>{photo.license} · </>}<a href={photo.sourceUrl} target="_blank" rel="noreferrer">source</a></p>
-        {failedId === photo.id && <p className="scene-art-error" role="status">Photo failed to load. <button type="button" aria-label={`Reload image: ${photo.title}`} onClick={() => { setLoadedId(null); setRetry((current) => ({ id: photo.id, attempt: (current?.id === photo.id ? current.attempt : 0) + 1 })); setFailedId(null) }}>Reload image</button></p>}
+        {failedId === photo.id && <p className="scene-art-error" role="status">Couldn’t load that photo. <button type="button" aria-label={`Reload image: ${photo.title}`} onClick={() => { setLoadedId(null); setRetry((current) => ({ id: photo.id, attempt: (current?.id === photo.id ? current.attempt : 0) + 1 })); setFailedId(null) }}>Reload image</button></p>}
       </div>}
     </>
   )

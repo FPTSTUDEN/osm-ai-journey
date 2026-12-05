@@ -22,6 +22,8 @@ type NominatimResult = {
   category?: string
   lat?: string
   lon?: string
+  address?: { city?: string; town?: string; village?: string; municipality?: string }
+  extratags?: { wikidata?: string; wikipedia?: string }
 }
 
 type PhotonFeature = {
@@ -52,7 +54,7 @@ async function waitForNominatimRateLimit() {
 
 async function fetchNominatim(query: string) {
   await waitForNominatimRateLimit()
-  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=0&limit=8&q=${encodeURIComponent(query)}`
+  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=8&q=${encodeURIComponent(query)}`
   const response = await fetch(url, { headers: { Accept: 'application/json', 'Accept-Language': navigator.language } })
   if (!response.ok) throw new Error(`Nominatim returned HTTP ${response.status}`)
   const results = await response.json() as NominatimResult[]
@@ -68,6 +70,9 @@ async function fetchNominatim(query: string) {
       category: result.type || result.category,
       osmType: result.osm_type,
       osmId: result.osm_id ? String(result.osm_id) : undefined,
+      wikidataId: result.extratags?.wikidata,
+      wikipediaTitle: result.extratags?.wikipedia?.replace(/^[a-z-]+:/i, '').replace(/_/g, ' '),
+      city: result.address?.city ?? result.address?.town ?? result.address?.village ?? result.address?.municipality,
       description: result.display_name,
       coordinates,
       source: 'online' as const,
@@ -89,13 +94,15 @@ async function fetchPhoton(query: string) {
     const type = typeof properties.osm_value === 'string' ? properties.osm_value : typeof properties.type === 'string' ? properties.type : undefined
     const osmType = typeof properties.osm_type === 'string' ? properties.osm_type : undefined
     const osmId = typeof properties.osm_id === 'number' || typeof properties.osm_id === 'string' ? String(properties.osm_id) : undefined
-    const locality = [properties.city, properties.state, properties.country].filter((value): value is string => typeof value === 'string' && Boolean(value)).join(', ')
+    const city = typeof properties.city === 'string' ? properties.city : undefined
+    const locality = [city, properties.state, properties.country].filter((value): value is string => typeof value === 'string' && Boolean(value)).join(', ')
     return [{
       id: placeId('photon', osmType, osmId, coordinates),
       name,
       category: type,
       osmType,
       osmId,
+      city,
       description: locality || undefined,
       coordinates,
       source: 'online' as const,
@@ -112,7 +119,7 @@ export async function searchOnlinePlaces(query: string, provider: GeocoderName):
   const normalized = normalizeQuery(query)
   if (!normalized) return { places: [], cached: false }
 
-  const cacheKey = `${provider}:${normalized}`
+  const cacheKey = `v2:${provider}:${normalized}`
   const cached = await readCachedValue<Place[]>(cacheKey)
   if (cached) return { places: cached, cached: true }
 

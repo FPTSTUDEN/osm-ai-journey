@@ -456,6 +456,11 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 .dialogue-action { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 9px; font-size: 11px; white-space: nowrap; }
 .dialogue-action-do { border: 1px solid #9cbd83; background: #c5e3a414; color: #d5ef9a; }
 .dialogue-action-do:hover { background: #c5e3a42b; }
+.wait-until-menu { position: relative; display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; }
+.wait-until-options { display: flex; flex: 0 0 auto; align-items: center; gap: 5px; }
+.wait-until-options[hidden] { display: none; }
+.wait-until-option { min-height: 34px; padding: 0 9px; border: 1px solid #496b5a; border-radius: 9px; background: #12201ceb; color: #cdd8ce; font-size: 11px; white-space: nowrap; cursor: pointer; }
+.wait-until-option:hover, .wait-until-option:focus-visible { border-color: #c5e3a4; color: #d5ef9a; }
 .dialogue-action-say { border: 1px solid #496b5a; background: #12201ca8; color: #d3e2d4; }
 .dialogue-action-say:hover:not(:disabled) { border-color: #9cbd83; color: #e0edbc; }
 .dialogue-action:disabled { cursor: not-allowed; opacity: .45; }
@@ -792,12 +797,12 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 @keyframes send-morph { from { opacity: 0; transform: scale(.6) rotate(-45deg); } to { opacity: 1; transform: none; } }
 
 /* Scene art: crossfade on change, then a very slow drift. */
-.scene-art img { transition: opacity 650ms ease; transform-origin: 55% 45%; }
+.scene-art img { transition: opacity 400ms ease; transform-origin: 55% 45%; }
 .scene-art img.scene-img-loading { opacity: 0; }
 .scene-art img.scene-img-ready { animation: scene-drift 24s ease-out both; }
 .scene-art-fade { position: fixed; z-index: 1; inset: 0; overflow: hidden; pointer-events: none; }
 .scene-art-fade img { width: 100%; height: 100%; object-fit: cover; filter: saturate(.78) contrast(.94); opacity: .66; }
-.scene-art-fade-out { animation: scene-fade-out 650ms ease both; }
+.scene-art-fade-out { animation: scene-fade-out 400ms ease both; }
 @keyframes scene-drift { from { transform: scale(1); } to { transform: scale(1.04); } }
 @keyframes scene-fade-out { to { opacity: 0; } }
 
@@ -1188,8 +1193,14 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 .dialogue-scene-chips { position: absolute; bottom: 100%; left: 12px; right: 12px; margin-bottom: 10px; pointer-events: none; }
 .photo-chips { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
 .photo-chips::-webkit-scrollbar { display: none; }
+.photo-chip-wrap { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; }
 .photo-chip { flex: none; height: 30px; padding: 0 12px; border: 1px solid #ffffff47; border-radius: 999px; background: #080c0ba1; color: #eef3ea; font-size: 12px; font-weight: 500; text-shadow: 0 1px 4px #000; backdrop-filter: blur(8px); cursor: pointer; }
 .photo-chip:hover, .photo-chip:focus-visible { border-color: #c5e3a4; }
+.wait-until-photo-trigger { width: 30px; padding: 0; display: inline-grid; place-items: center; }
+.wait-until-photo-trigger .icon { width: 14px; height: 14px; }
+.wait-until-menu:has(.wait-until-photo-trigger) { gap: 5px; }
+.wait-until-menu:has(.wait-until-photo-trigger) .wait-until-options { padding: 3px; border: 1px solid #496b5a; border-radius: 12px; background: #12201ceb; backdrop-filter: blur(12px); }
+.wait-until-menu:has(.wait-until-photo-trigger) .wait-until-option { min-height: 28px; padding: 0 8px; border-radius: 999px; background: #080c0ba1; color: #eef3ea; font-size: 10px; }
 .photo-chip-more { border-style: dashed; }
 .photo-chips-notice { flex: none; margin: 0; padding: 5px 10px; border-radius: 999px; background: #080c0bc2; color: #e3c48a; font-size: 11px; }
 
@@ -1219,6 +1230,12 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 .scene-now a { color: #9cbd83; }
 .scene-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .scene-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.scene-cards[aria-busy='true'] { opacity: .55; }
+.tag-chip-spinner { width: 12px; height: 12px; border: 1px solid #496b5a; border-top-color: #d5ef9a; border-radius: 50%; animation: scene-chip-spin 650ms linear infinite; }
+@keyframes scene-chip-spin { to { transform: rotate(360deg); } }
+
+/* Dot showing a chip was suggested by the companion */
+.chip-companion-dot { width: 7px; height: 7px; border-radius: 50%; background-color: var(--chip-companion-color); box-shadow: 0 0 2px #0004; }
 .scene-card { display: grid; gap: 4px; padding: 0 0 8px; overflow: hidden; border: 1px solid #496b5a; border-radius: 10px; background: #0a100e80; color: #eef4e6; text-align: left; cursor: pointer; }
 .scene-card:hover, .scene-card:focus-visible { border-color: #9cbd83; }
 .scene-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #1b2c26; }
@@ -1259,4 +1276,287 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 }
 @media (prefers-reduced-motion: reduce) {
   :root[data-motion-preference='auto'] .scene-banner { animation: none; }
+}
+
+/* Walk mode (TODO-gameplay.md 4.2): the Walk button in the map header and the status pill over the map. */
+.map-walk-button { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid #496b5a; border-radius: 8px; background: #172921; color: #c8d7ca; font-size: 11px; white-space: nowrap; }
+.map-walk-button:hover { border-color: #9cbd83; color: #d5ef9a; }
+.map-walk-button[aria-pressed='true'] { border-color: #9cbd83; background: #c5e3a42b; color: #d5ef9a; }
+.map-walk-mobile-label { display: none; }
+/* Phones (≤520px): the Walk button is 44px tall and, while walking, shows "Stop" with a red-brown border
+   replacing Esc (TODO-gameplay.md 4.2 "Phones and touch"). */
+@media (max-width: 520px) {
+  .map-walk-button { height: 44px; padding: 0 14px; font-size: 12px; }
+  .map-walk-button[aria-pressed='true'] { border-color: #e49a86; }
+  .map-walk-label { display: none; }
+  .map-walk-mobile-label { display: inline; }
+}
+.walk-status { position: absolute; z-index: 4; top: 52px; left: 50%; display: flex; justify-content: center; width: max-content; max-width: calc(100% - 24px); transform: translateX(-50%); pointer-events: none; }
+.walk-status-pill { display: flex; align-items: center; min-height: 32px; margin: 0; padding: 5px 12px; border: 1px solid #496b5a; border-radius: 999px; background: #12201ceb; color: #cdd8ce; font-size: 11px; line-height: 1.3; box-shadow: 0 10px 26px #07110d99; backdrop-filter: blur(14px); animation: walk-status-in 160ms ease-out; }
+.walk-status-pill--paused, .walk-status-pill--problem { border-color: #e3c48a; color: #e3c48a; }
+.walk-status-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.walk-status-pill kbd { display: inline-grid; min-width: 18px; height: 18px; margin-right: 3px; padding: 0 4px; place-items: center; border: 1px solid #496b5a; border-radius: 4px; background: #172921; color: #d5ef9a; font: 10px ui-monospace, monospace; }
+.dialogue-action-do.is-active { background: #c5e3a440; }
+@keyframes walk-status-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion-preference='auto'] .walk-status-pill { animation: none; }
+}
+
+/* Walk mode narration line (TODO-gameplay.md 4.2 "Narration while walking"). */
+.walk-narration {
+  position: absolute;
+  z-index: 4;
+  top: 92px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #12201ceb;
+  color: #cdd8ce;
+  font-size: 13px;
+  font-style: italic;
+  line-height: 1.4;
+  border: 1px solid #496b5a;
+  box-shadow: 0 10px 26px #07110d99;
+  backdrop-filter: blur(14px);
+  pointer-events: none;
+  animation: walk-narration-in 160ms ease-out;
+}
+@keyframes walk-narration-in { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion-preference='auto'] .walk-narration { animation: none; }
+}
+
+/* Walk mode junction chevrons (TODO-gameplay.md 4.2 "Junctions"). */
+.junction-chevron { display: flex; flex-direction: column; align-items: center; }
+.junction-chevron-label { position: absolute; top: 34px; left: 50%; transform: translateX(-50%); font-size: 10px; color: #cdd8ce; white-space: nowrap; pointer-events: none; background: rgba(18,32,29,0.85); padding: 1px 4px; border-radius: 3px; border: 1px solid #496b5a; }
+
+/* Walk mode hint bubbles (TODO-gameplay.md 4.2 "How hints look"). */
+.hint-bubble {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(18, 32, 29, 0.85);
+  border: 1px solid #496b5a;
+  color: #cdd8ce;
+  font-size: 11px;
+  line-height: 1;
+  font-family: inherit;
+  text-align: left;
+  pointer-events: auto;
+  animation: hint-bubble-in 150ms ease-out both;
+}
+.hint-bubble-icon {
+  width: 14px;
+  height: 14px;
+  color: #d5ef9a;
+  flex: none;
+}
+.hint-bubble-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+}
+.hint-bubble--focused {
+  border-color: #d5ef9a;
+  box-shadow: 0 0 8px #d5ef9a44;
+}
+.hint-bubble--focused .hint-bubble-prompt {
+  color: #d5ef9a;
+}
+.hint-bubble--saved {
+  border-color: #e3c48a;
+}
+.hint-bubble-prompt {
+  margin-left: 6px;
+  font-size: 10px;
+  font-family: ui-monospace, monospace;
+  color: #cdd8ce;
+  white-space: nowrap;
+}
+@keyframes hint-bubble-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion-preference='auto'] .hint-bubble { animation: none; }
+}
+
+/* Walk mode edge arrows (TODO-gameplay.md 4.2 "Hints beyond the screen"). */
+.edge-arrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: rgba(18, 32, 29, 0.85);
+  border: 1px solid #e3c48a;
+  border-radius: 6px;
+  padding: 3px 6px;
+  color: #e3c48a;
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.edge-arrow:hover {
+  border-color: #f2c46d;
+  background: rgba(18, 32, 29, 0.95);
+}
+.edge-arrow-label {
+  max-width: 240px;
+  overflow: hidden;
+  font-family: ui-monospace, monospace;
+  text-shadow: 0 0 4px #12201c;
+  text-overflow: ellipsis;
+}
+
+/* Walk mode hint card (TODO-gameplay.md 4.2 "Hint card"). */
+.hint-card {
+  box-sizing: border-box;
+  background: rgba(18, 32, 29, 0.9);
+  border: 1px solid #d5ef9a;
+  border-radius: 8px;
+  padding: 10px;
+  color: #e6efe1;
+  box-shadow: 0 10px 26px #07110d99;
+  backdrop-filter: blur(10px);
+}
+.hint-card-name {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-family: Georgia, 'Times New Roman', serif;
+  color: #d5ef9a;
+}
+.hint-card-details {
+  margin: 0 0 8px;
+  font-size: 10px;
+  font-family: ui-monospace, monospace;
+  color: #a5bcae;
+}
+.hint-card-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.hint-card-button {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid #496b5a;
+  border-radius: 6px;
+  background: #172921;
+  color: #cdd8ce;
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+}
+.hint-card-button:hover {
+  border-color: #d5ef9a;
+  color: #d5ef9a;
+}
+.hint-card-button--save {
+  border-color: #e3c48a;
+  color: #e3c48a;
+}
+.hint-card-button--save:hover {
+  background: rgba(227, 196, 138, 0.15);
+}
+.hint-card-tap-hint {
+  margin-top: 8px;
+  font-size: 9px;
+  color: #a5bcae;
+  text-align: center;
+}
+
+@media (max-width: 520px) {
+  .story-mode.walk-mode-active .workspace .map-layout--compact {
+    bottom: 236px;
+  }
+  .story-mode.walk-mode-active .workspace .map-layout--compact .dock-history {
+    display: none;
+  }
+  .story-mode.walk-mode-active.walk-dialogue-expanded .workspace .map-layout--compact {
+    bottom: calc(32vh + 86px);
+  }
+  .story-mode.walk-mode-active .dialogue-panel {
+    bottom: 74px;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel {
+    height: 162px;
+    min-height: 0;
+    max-height: 162px;
+    gap: 6px;
+    padding: 8px 0;
+    overflow: hidden;
+  }
+  .story-mode.walk-mode-active .dialogue-panel[data-walk-dialogue-expanded='false'] .dialogue-heading {
+    min-height: 28px;
+    justify-content: flex-end;
+  }
+  .story-mode.walk-mode-active .dialogue-panel[data-walk-dialogue-expanded='false'] .dialogue-nameplate,
+  .story-mode.walk-mode-active .dialogue-panel[data-walk-dialogue-expanded='false'] .dialogue-heading-actions > :not(.walk-dialogue-toggle) {
+    display: none;
+  }
+  .walk-dialogue-toggle {
+    min-height: 28px;
+    padding: 5px 9px;
+    border: 1px solid #496b5a;
+    border-radius: 8px;
+    background: #12201ca8;
+    color: #d3e2d4;
+    font: 9px ui-monospace, monospace;
+    pointer-events: auto;
+  }
+  .walk-dialogue-toggle:hover {
+    border-color: #c5e3a4;
+    color: #e0edbc;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .dialogue-scene-chips,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .dialogue-continue-row,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .dialogue-error,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .optional-suggestions,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .composer,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .narration-mode-note,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .journey-footer,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .vn-character-stage {
+    display: none;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .conversation {
+    flex: 0 0 48px;
+    height: 48px;
+    max-height: 48px;
+    margin: 0 12px;
+    padding: 6px 10px;
+    overflow: hidden;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .story-entry-list {
+    min-height: 0;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .message p,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .vn-dialogue p,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .vn-narration,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .vn-action,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .chat-narration p,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .chat-line p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .vn-nameplate,
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .chat-speaker {
+    display: none;
+  }
+  .story-mode.walk-mode-active:not(.walk-dialogue-expanded) .dialogue-panel .dialogue-action-row {
+    flex: 0 0 40px;
+    min-height: 40px;
+    margin: 0 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
 }

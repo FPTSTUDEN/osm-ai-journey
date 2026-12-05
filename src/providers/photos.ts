@@ -13,6 +13,7 @@ type WikimediaMetadata = {
 
 type WikimediaPage = {
   pageid?: number
+  ns?: number
   title?: string
   imageinfo?: Array<{
     thumburl?: string
@@ -193,23 +194,33 @@ export type SceneSearchScope = 'here' | 'nearby' | 'area'
 export const SCENE_SEARCH_RADIUS: Record<SceneSearchScope, number> = { here: 500, nearby: 2000, area: 15000 }
 
 /** The Commons search text for words near a place, e.g. "cafe interior nearcoord:500m,48.85,2.35". */
-export function sceneSearchQuery(words: string, place: Place, scope: SceneSearchScope): string {
+export function sceneSearchQuery(words: string, place: Place, scope: SceneSearchScope, radius = SCENE_SEARCH_RADIUS[scope]): string {
+  if (scope === 'area' && place.city) {
+    const placeType = place.subcategory ?? place.category
+    return [...new Set([words.trim(), placeType, place.city].filter((value): value is string => Boolean(value?.trim())))].join(' ')
+  }
   const [longitude, latitude] = place.coordinates
-  const radius = SCENE_SEARCH_RADIUS[scope]
   const distance = radius >= 1000 ? `${radius / 1000}km` : `${radius}m`
   return `${words.trim()} nearcoord:${distance},${latitude.toFixed(5)},${longitude.toFixed(5)}`
 }
 
-/**
- * One targeted Commons keyword search near a place, used by "Describe a scene" and when the chips leave fewer than
- * three photos. Results are cached per place, words and scope, like the broad photo fetch.
- */
-export async function searchScenePhotos(place: Place, words: string, scope: SceneSearchScope): Promise<{ photos: PlacePhoto[]; cached: boolean }> {
-  const query = sceneSearchQuery(words, place, scope)
-  const key = `scene-search:v2:${cacheKey(place)}:${scope}:${encodeURIComponent(words.trim().toLocaleLowerCase())}`
-  const cached = await readCachedValue<PlacePhoto[]>(key)
-  if (cached) return { photos: cached, cached: true }
-  const params = new URLSearchParams({
+type SceneSearchResult = { photos: PlacePhoto[]; cached: boolean; requestCount: number; interiorCategory?: string }
+type CachedSceneSearch = { photos: PlacePhoto[]; interiorCategory?: string }
+
+async function requestScenePhotos(place: Place, params: URLSearchParams, key: string): Promise<SceneSearchResult> {
+  const cached = await readCachedValue<CachedSceneSearch>(key)
+  if (cached) return { photos: cached.photos, cached: true, requestCount: 0, ...(cached.interiorCategory ? { interiorCategory: cached.interiorCategory } : {}) }
+  const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params}`)
+  if (!response.ok) throw new Error(`Wikimedia Commons returned HTTP ${response.status}`)
+  const payload = await response.json() as WikimediaResponse
+  const photos = filterUsablePhotos(parseWikimediaPhotos(payload, place))
+  const interiorCategory = Object.values(payload.query?.pages ?? {}).find((page) => page.ns === 14 && /interior|inside/i.test(page.title ?? ''))?.title?.replace(/^Category:/i, '')
+  await writeCachedValue(key, { photos, ...(interiorCategory ? { interiorCategory } : {}) }, Date.now() + CACHE_TTL)
+  return { photos, cached: false, requestCount: 1, ...(interiorCategory ? { interiorCategory } : {}) }
+}
+
+function photoSearchParams(query: string) {
+  return new URLSearchParams({
     action: 'query',
     generator: 'search',
     gsrsearch: query,
@@ -223,9 +234,78 @@ export async function searchScenePhotos(place: Place, words: string, scope: Scen
     format: 'json',
     origin: '*',
   })
-  const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params}`)
-  if (!response.ok) throw new Error(`Wikimedia Commons returned HTTP ${response.status}`)
-  const photos = filterUsablePhotos(parseWikimediaPhotos(await response.json() as WikimediaResponse, place))
-  await writeCachedValue(key, photos, Date.now() + CACHE_TTL)
-  return { photos, cached: false }
+}
+
+function categorySearchParams(category: string) {
+  return new URLSearchParams({
+    action: 'query',
+    generator: 'categorymembers',
+    gcmtitle: `Category:${category.replace(/^Category:/i, '').trim()}`,
+    gcmtype: 'file|subcat',
+    gcmnamespace: '6|14',
+    gcmlimit: String(SEARCH_LIMIT),
+    prop: 'imageinfo|coordinates|categories',
+    iiprop: 'url|extmetadata|mime',
+    iiurlwidth: '1920',
+    cllimit: 'max',
+    clshow: '!hidden',
+    format: 'json',
+    origin: '*',
+  })
+}
+
+/**
+ * Search a scene through its place category and then bounded keyword radii. Results are cached per place and query;
+ * `maxRequests` keeps category and keyword steps inside the per-scene request budget.
+ */
+export async function searchScenePhotos(place: Place, words: string, scope: SceneSearchScope, options: {
+  commonsCategory?: string
+  setting?: string
+  maxRequests?: number
+} = {}): Promise<SceneSearchResult> {
+  let requestCount = 0
+  let cachedOnly = true
+  let photos: PlacePhoto[] = []
+  const maxRequests = Math.max(0, options.maxRequests ?? 2)
+  const request = async (params: URLSearchParams, key: string) => {
+    if (requestCount >= maxRequests) return null
+    const result = await requestScenePhotos(place, params, key)
+    requestCount += result.requestCount
+    cachedOnly &&= result.cached
+    return result
+  }
+
+  // Source 1: the place's own Commons category from Wikidata. If this is an interior scene,
+  // include the first explicitly named interior subcategory within the same two-request budget.
+  if (options.commonsCategory && maxRequests > 0) {
+    const categoryKey = `scene-category:v1:${cacheKey(place)}:${encodeURIComponent(options.commonsCategory.toLocaleLowerCase())}`
+    const category = await request(categorySearchParams(options.commonsCategory), categoryKey)
+    if (category) {
+      photos.push(...category.photos)
+      if (options.setting === 'inside' && requestCount < maxRequests) {
+        if (category.interiorCategory) {
+          const subcategory = category.interiorCategory
+          const subcategoryKey = `${categoryKey}:interior:${encodeURIComponent(subcategory.toLocaleLowerCase())}`
+          const nested = await request(categorySearchParams(subcategory), subcategoryKey)
+          if (nested) photos.push(...nested.photos)
+        }
+      }
+      const unique = [...new Map(photos.map((photo) => [photo.id, photo])).values()]
+      if (unique.length) return { photos: unique, cached: cachedOnly, requestCount }
+    }
+  }
+
+  // Source 2: Here stays at 500 m. Nearby widens from 1 km to 2 km; each actual
+  // request consumes the shared per-scene budget, including the category lookup above.
+  const radii = scope === 'nearby' ? [1000, 2000] : scope === 'here' ? [500] : [SCENE_SEARCH_RADIUS.area]
+  for (const radius of radii) {
+    if (requestCount >= maxRequests) break
+    const query = sceneSearchQuery(words, place, scope, radius)
+    const key = `scene-search:v3:${cacheKey(place)}:${scope}:${radius}:${encodeURIComponent(words.trim().toLocaleLowerCase())}:${place.city ?? ''}`
+    const result = await request(photoSearchParams(query), key)
+    if (!result) break
+    photos.push(...result.photos)
+    if (result.photos.length) break
+  }
+  return { photos: [...new Map(photos.map((photo) => [photo.id, photo])).values()], cached: cachedOnly, requestCount }
 }

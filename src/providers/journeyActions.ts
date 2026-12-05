@@ -5,7 +5,15 @@ export type DoAction = {
   label: string
   text: string
   requestsReply: boolean
+  /** Shown pressed (Walk while walking). */
+  active?: boolean
 }
+
+/**
+ * How the Walk button behaves: `off` and `on` toggle walk mode; `open-map` only opens the map (devices without a
+ * keyboard, until tap-to-walk exists); undefined hides it (the map is open on such a device, or no map is available).
+ */
+export type WalkActionState = 'off' | 'on' | 'open-map'
 
 const ENTERABLE_PLACES = new Set([
   'cafe', 'restaurant', 'bar', 'pub', 'fast food', 'food court',
@@ -28,7 +36,7 @@ function hasType(place: Place, types: Set<string>) {
   return placeTypes(place).some((value) => types.has(value))
 }
 
-export function availableDoActions(place: Place | null, state: { inside: boolean; sitting: boolean; mapClosed?: boolean }): DoAction[] {
+export function availableDoActions(place: Place | null, state: { inside: boolean; sitting: boolean; walk?: WalkActionState }): DoAction[] {
   const actions: DoAction[] = []
 
   if (place) {
@@ -50,12 +58,20 @@ export function availableDoActions(place: Place | null, state: { inside: boolean
         : `You sit down at ${place.name}.`
       actions.push({ type: 'sit-down', label: 'Sit down', text, requestsReply: true })
     }
+    actions.push({ type: 'wait', label: 'Wait until…', text: '', requestsReply: false })
   }
 
-  // Until walk mode exists (TODO-gameplay.md 4.2), Walk only opens the map to choose where to go. It adds no story
-  // entry, because nothing has happened yet, and it is offered only when the map is closed in story mode.
-  if (state.mapClosed) actions.push({ type: 'walk', label: 'Walk', text: '', requestsReply: false })
+  // Walk starts or stops walk mode (TODO-gameplay.md 4.2). It adds no story entry: the walk itself is the story.
+  if (state.walk) actions.push({ type: 'walk', label: 'Walk', text: '', requestsReply: false, active: state.walk === 'on' })
   return actions
+}
+
+/**
+ * Returns true when the Walk action should be hidden (map panel is open on a phone-sized screen).
+ * Matches the TODO-gameplay.md rule: "Walk only opens the map to choose a place ... and is hidden while the map is open."
+ */
+export function walkActionHiddenOnPhone(mapOpen: boolean, viewportWidth: number): boolean {
+  return mapOpen && viewportWidth <= 520
 }
 
 export function recordJourneyAction(entries: ChatEntry[], action: ChatEntry): ChatEntry[] {

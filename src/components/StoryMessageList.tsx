@@ -1,5 +1,6 @@
 import type { ChatEntry, StoryBlock, StoryPresentationMode, StoryProgress } from '../types/domain'
 import type { SpeakerResolver } from '../hooks/useEntrySpeakers'
+import type { MouseEvent } from 'react'
 
 type Props = {
   entries: ChatEntry[]
@@ -13,6 +14,7 @@ type Props = {
   expanded: boolean
   storyProgress: StoryProgress | null
   onAdvance: () => void
+  onClickCapture?: (event: MouseEvent<HTMLDivElement>) => void
 }
 
 function visibleText(entry: ChatEntry, props: Props) {
@@ -100,7 +102,7 @@ export function StoryMessageList(props: Props) {
   // The stage shows whoever wrote the reply on screen.
   const stageSpeaker = props.speakerFor([...props.entries].reverse().find((entry) => entry.role === 'assistant'))
   const conversationDepth = props.expanded || props.mode === 'chat' ? 'conversation-expanded' : 'conversation-latest'
-  return <div className={`conversation ${conversationDepth} story-conversation story-conversation-${props.mode}`} role="log" aria-live="polite" aria-label="Journey story">
+  return <div className={`conversation ${conversationDepth} story-conversation story-conversation-${props.mode}`} role="log" aria-live="polite" aria-label="Journey story" onClickCapture={props.onClickCapture}>
     {props.mode === 'visual-novel' && <div className="vn-character-stage" aria-label="Story character">
       <div className="vn-character vn-character-left"><CharacterAvatar name={stageSpeaker.name} imageUrl={stageSpeaker.imageUrl} side="left" /><span><i className="persona-color-dot" style={{ backgroundColor: stageSpeaker.color }} aria-hidden="true" />{stageSpeaker.name}</span></div>
     </div>}

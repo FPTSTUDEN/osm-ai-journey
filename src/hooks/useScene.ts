@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { searchScenePhotos, type SceneSearchScope } from '../providers/photos'
 import {
-  bestPhotoFor, buildCards, buildChips, firstSceneWithPhoto, nextPhoto, photoMatchesAll, rankPhotos,
+  bestPhotoFor, buildCards, buildChips, firstSceneWithPhoto, nearestPhotoWithin, nextPhoto, photoMatchesAll, rankPhotos,
   type SceneCard, type SceneChip,
 } from '../providers/scenePhotos'
 import {
-  mergeTags, sceneLabel, tagFromKeywords, tagFromPlaceFacts, tagHasValue, tagValues, tagsForAction, valueLabel, withValue, withoutValue,
+  mergeTags, sceneLabel, tagFromKeywords, tagFromPlaceFacts, tagHasValue, tagValues, tagsForAction, TIME_VALUES, valueLabel, withValue, withoutValue,
   type SceneContext,
 } from '../providers/sceneTags'
-import type { JourneyActionType, Place, PlacePhoto, SceneChanges, SceneTag } from '../types/domain'
+import type { JourneyActionType, Place, PlacePhoto, SceneChanges, SceneTag, SceneTime } from '../types/domain'
+import type { WaitTarget } from '../providers/storyClock'
+import { metresBetween, type LngLat } from '../providers/streetGraph'
 
 const HIDDEN_PHOTOS_KEY = 'osm-ai-journey.hidden-photos.v2'
 /** Hidden photos across all places; the oldest are dropped first. */
@@ -60,6 +62,14 @@ type UseSceneOptions = {
   minutesToSunset: number | null
   /** Records a scene the user picked as a story entry (no reply is requested). */
   onScenePicked: (tag: SceneTag) => void
+  /** True while walk mode is active and the traveller is between places. */
+  isWalking?: boolean
+  /** The traveller's current position and street name while walking. */
+  walkerPosition?: { coordinates: LngLat; streetName: string } | null
+  /** A validated model suggestion, scoped to the current place; it is never applied automatically. */
+  modelSceneSuggestion?: SceneTag
+  /** The place's Commons category from Wikidata, when available. */
+  commonsCategory?: string
 }
 
 function dedupe(photos: PlacePhoto[]) {
@@ -72,7 +82,7 @@ function dedupe(photos: PlacePhoto[]) {
  * hidden photos, keyword searches and banners. The scene label, the chips on the photo and the Scene panel all read
  * from here, so they never disagree.
  */
-export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, setScenePhotoId, sceneChanges, context, minutesToSunset, onScenePicked }: UseSceneOptions) {
+export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, setScenePhotoId, sceneChanges, context, minutesToSunset, onScenePicked, isWalking = false, walkerPosition = null, modelSceneSuggestion, commonsCategory }: UseSceneOptions) {
   const placeId = place?.id ?? ''
   const [locked, setLocked] = useState(false)
   const [refine, setRefine] = useState<SceneTag | undefined>(undefined)
@@ -86,8 +96,15 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
   const [searchScope, setSearchScope] = useState<SceneSearchScope>('here')
   const [search, setSearch] = useState<{ state: 'idle' | 'loading' | 'ready' | 'error' | 'offline'; results: PlacePhoto[]; words: string; message?: string }>({ state: 'idle', results: [], words: '' })
   const searchesUsed = useRef(0)
+  const searchBudgetEpoch = useRef(0)
+  const refinementRun = useRef(0)
+  const [pendingRefinement, setPendingRefinement] = useState<{ value: string; cards: SceneCard[] } | null>(null)
   const lastBannerAt = useRef(0)
   const shownBanners = useRef(new Set<string>())
+  /** Street scene between places: last street name, position and refresh time used for throttling. */
+  const lastStreetName = useRef<string>('')
+  const lastScenePosition = useRef<LngLat | null>(null)
+  const lastSceneRefresh = useRef(0)
 
   const isHidden = useCallback((photoId: string) => hidden.some((item) => item.placeId === placeId && item.photoId === photoId), [hidden, placeId])
   const pool = useMemo(() => dedupe([...photos, ...(extraPhotos.placeId === placeId ? extraPhotos.photos : [])]).filter((photo) => !isHidden(photo.id)), [extraPhotos, isHidden, photos, placeId])
@@ -102,14 +119,22 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
   }, [context, place])
   const shownTag = withFacts(sceneTag)
   const explicitPhoto = scenePhotoId ? pool.find((photo) => photo.id === scenePhotoId) ?? null : null
-  const photo = explicitPhoto ?? bestPhotoFor(pool, shownTag) ?? pool[0] ?? null
-  const label = sceneTag?.custom ? `Custom: ${sceneTag.custom}` : sceneLabel(shownTag, context.time)
+  let photo: PlacePhoto | null
+  if (shownTag?.setting === 'street') {
+    photo = explicitPhoto ?? (walkerPosition ? nearestPhotoWithin(pool, walkerPosition.coordinates, 300) : null) ?? null
+  } else {
+    photo = explicitPhoto ?? bestPhotoFor(pool, shownTag) ?? pool[0] ?? null
+  }
+  const label = sceneTag?.custom ? `Custom: ${sceneTag.custom}` : shownTag?.setting === 'street' ? `Walking ${walkerPosition?.streetName ?? 'the street'}` : sceneLabel(shownTag, context.time)
 
   const addExtraPhotos = useCallback((found: PlacePhoto[]) => {
     setExtraPhotos((current) => ({ placeId, photos: dedupe([...(current.placeId === placeId ? current.photos : []), ...found]) }))
   }, [placeId])
 
   const newSceneChange = useCallback(() => {
+    searchBudgetEpoch.current += 1
+    refinementRun.current += 1
+    setPendingRefinement(null)
     searchesUsed.current = 0
     setBanner(null)
     setNotice(null)
@@ -131,6 +156,28 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     if (wasLocked) setNotice('New place, scene unlocked')
   // Only a change of place starts a new scene; the other values are read at that moment.
   }, [place?.id])
+
+  // Street scene between places: refresh the photo when the street name changes or after 150 m of walking,
+  // at most once every 30 s. Walking is the user's own action, so the scene changes automatically unless locked.
+  useEffect(() => {
+    if (!isWalking || !walkerPosition || locked) return
+    const now = Date.now()
+    const { coordinates, streetName } = walkerPosition
+    const streetPhoto = nearestPhotoWithin(pool, coordinates, 300)
+    if (!streetPhoto) return
+    const distanceMoved = lastScenePosition.current ? metresBetween(lastScenePosition.current, coordinates) : 0
+    const streetChanged = streetName !== lastStreetName.current
+    const farEnough = distanceMoved > 150
+    const timePassed = now - lastSceneRefresh.current > 30_000
+    if ((streetChanged || farEnough) && timePassed) {
+      lastStreetName.current = streetName
+      lastScenePosition.current = coordinates
+      lastSceneRefresh.current = now
+      setSceneTag({ setting: 'street' })
+      setScenePhotoId(streetPhoto.id)
+    }
+  // walkerPosition changes each frame; the 30 s throttle inside keeps this cheap.
+  }, [isWalking, walkerPosition, pool, locked, setSceneTag, setScenePhotoId])
 
   // Once the first photo for a new scene is known, keep it: later clock or weather changes must not swap it
   // silently. They go through the rules below (a banner in "Ask me", a change in "Automatic").
@@ -157,14 +204,22 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     onScenePicked(next)
   }, [newSceneChange, onScenePicked, placeId, setSceneTag, setScenePhotoId])
 
-  const runSearch = useCallback(async (words: string, scope: SceneSearchScope) => {
+  const runSearch = useCallback(async (words: string, scope: SceneSearchScope, setting = sceneTag?.setting) => {
     if (!place || !words.trim()) return []
     if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('offline')
-    const { photos: found } = await searchScenePhotos(place, words, scope)
+    const maxRequests = SEARCHES_PER_SCENE_CHANGE - searchesUsed.current
+    if (maxRequests <= 0) return []
+    const epoch = searchBudgetEpoch.current
+    const budgetStart = searchesUsed.current
+    searchesUsed.current += maxRequests
+    // Reserve the remaining budget before awaiting so concurrent scene actions cannot exceed it.
+    const result = await searchScenePhotos(place, words, scope, { commonsCategory, setting, maxRequests })
+    if (epoch === searchBudgetEpoch.current) searchesUsed.current = Math.min(SEARCHES_PER_SCENE_CHANGE, budgetStart + result.requestCount)
+    const found = result.photos
     const visible = found.filter((item) => !isHidden(item.id))
     addExtraPhotos(visible)
     return visible
-  }, [addExtraPhotos, isHidden, place])
+  }, [addExtraPhotos, commonsCategory, isHidden, place, sceneTag?.setting])
 
   /** Do actions change the scene straight away: they are the user's own choice, even when the scene is locked. */
   const applyAction = useCallback(async (type: JourneyActionType) => {
@@ -172,14 +227,14 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     if (!candidates.length || !place) return
     newSceneChange()
     let found = firstSceneWithPhoto(pool, candidates)
+    let searchError: string | undefined
     if (!found && searchesUsed.current < SEARCHES_PER_SCENE_CHANGE) {
-      searchesUsed.current += 1
       try {
         const words = `${place.name} ${candidates[0].setting === 'inside' ? 'interior' : valueLabel(candidates[0].setting ?? 'outside')}`
-        const extra = await runSearch(words, 'here')
+        const extra = await runSearch(words, 'here', candidates[0].setting)
         found = firstSceneWithPhoto(dedupe([...pool, ...extra]), candidates)
-      } catch {
-        found = null
+      } catch (error) {
+        searchError = error instanceof Error ? error.message : 'Photo search failed'
       }
     }
     if (found) {
@@ -188,9 +243,30 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     } else {
       setSceneTag({ ...candidates[0], placeId })
       setScenePhotoId(photo?.id)
-      setNotice(`No photo of ${candidates[0].setting === 'inside' ? 'the inside' : valueLabel(candidates[0].setting ?? 'this').toLocaleLowerCase()} nearby; keeping this one.`)
+      setNotice(searchError
+        ? `Couldn’t search for a matching scene: ${searchError}`
+        : `No photo of ${candidates[0].setting === 'inside' ? 'the inside' : valueLabel(candidates[0].setting ?? 'this').toLocaleLowerCase()} nearby; keeping this one.`)
     }
   }, [newSceneChange, photo?.id, place, placeId, pool, runSearch, sceneTag, setSceneTag, setScenePhotoId])
+
+  const waitUntil = useCallback((target: WaitTarget) => {
+    if (!place) return
+    const time: SceneTime = target === 'morning' ? 'day' : target
+    const setting = sceneTag?.setting ?? 'outside'
+    const pinned = (sceneTag?.pinned ?? []).filter((value) => !TIME_VALUES.includes(value as SceneTime))
+    const tag: SceneTag = {
+      ...(sceneTag ?? {}),
+      setting,
+      time,
+      placeId,
+      pinned: [...new Set([...pinned, setting, time])],
+    }
+    const matchingPhoto = bestPhotoFor(pool, tag)
+    newSceneChange()
+    setSceneTag(tag)
+    setScenePhotoId(matchingPhoto?.id ?? photo?.id)
+    if (!matchingPhoto) setNotice(`No ${target} photo nearby; keeping this one.`)
+  }, [newSceneChange, place, placeId, photo?.id, pool, sceneTag, setNotice, setScenePhotoId, setSceneTag])
 
   const showBanner = useCallback((next: SceneBannerState) => {
     if (sceneChanges !== 'ask-me' || locked) return
@@ -267,25 +343,39 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
   }, [])
 
   // Chips and cards, all worked out locally from the photo pool.
-  const chips = useMemo(() => buildChips({ photos: pool, place, context, refine, messageValues }), [context, messageValues, place, pool, refine])
-  const cards = useMemo(() => buildCards({ photos: pool, chips, refine, placeName: place?.name }), [chips, place?.name, pool, refine])
+  const currentModelSuggestion = modelSceneSuggestion?.placeId === placeId ? modelSceneSuggestion : undefined
+  const chips = useMemo(() => buildChips({ photos: pool, place, context, refine, messageValues, modelSuggestion: currentModelSuggestion }), [context, currentModelSuggestion, messageValues, place, pool, refine])
+  const cards = useMemo(() => buildCards({ photos: pool, chips, refine, placeName: place?.name, modelSuggestion: currentModelSuggestion }), [chips, currentModelSuggestion, place?.name, pool, refine])
+  const visibleCards = pendingRefinement?.cards ?? cards
   /** Chips on the photo: the top ones that would change the current scene. */
   const photoChips = useMemo(() => buildChips({ photos: pool, place, context, refine: undefined, messageValues })
     .filter((chip) => !tagHasValue(sceneTag, chip.value) && !(chip.value === 'outside' && !sceneTag?.setting))
     .slice(0, 4), [context, messageValues, place, pool, sceneTag])
 
   const toggleRefine = useCallback((value: string) => {
-    setRefine((current) => tagHasValue(current, value) ? withoutValue(current, value) : withValue(current, value))
-  }, [])
+    const next = tagHasValue(refine, value) ? withoutValue(refine, value) : withValue(refine, value)
+    const values = tagValues(next)
+    const needsSearch = Boolean(place && values.length && searchesUsed.current < SEARCHES_PER_SCENE_CHANGE
+      && pool.filter((item) => photoMatchesAll(item, values)).length < 3)
+    const run = ++refinementRun.current
+    setRefine(next)
+    if (!needsSearch || !place) {
+      setPendingRefinement(null)
+      return
+    }
 
-  // When the selected chips leave fewer than 3 photos, one targeted search fills in (within the budget).
-  useEffect(() => {
-    const values = tagValues(refine)
-    if (!place || !values.length || searchesUsed.current >= SEARCHES_PER_SCENE_CHANGE) return
-    if (pool.filter((item) => photoMatchesAll(item, values)).length >= 3) return
-    searchesUsed.current += 1
-    void runSearch(`${place.subcategory ?? place.category ?? place.name} ${values.join(' ')}`, 'here').catch(() => undefined)
-  }, [refine])
+    setPendingRefinement({ value, cards })
+    void runSearch(`${place.subcategory ?? place.category ?? place.name} ${values.join(' ')}`, 'here', next.setting)
+      .then((found) => {
+        if (run === refinementRun.current && !found.length) setNotice('No more nearby photos found; keeping the current suggestions.')
+      })
+      .catch((error: unknown) => {
+        if (run === refinementRun.current) setNotice(error instanceof Error ? `Couldn’t search for more photos: ${error.message}` : 'Couldn’t search for more photos.')
+      })
+      .finally(() => {
+        if (run === refinementRun.current) setPendingRefinement(null)
+      })
+  }, [cards, place, pool, refine, runSearch])
 
   const pickCard = useCallback((card: SceneCard) => {
     pickScene(card.tag, card.photo)
@@ -356,7 +446,7 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
     }
     setSearch({ state: 'loading', results: localMatches.slice(0, 12), words })
     try {
-      const found = await runSearch(words, searchScope)
+      const found = await runSearch(words, searchScope, tagFromKeywords(words).setting ?? sceneTag?.setting)
       setSearch({ state: 'ready', results: dedupe([...localMatches, ...found]).slice(0, 12), words })
     } catch (error) {
       setSearch({ state: 'error', results: localMatches.slice(0, 12), words, message: error instanceof Error ? error.message : 'Search failed' })
@@ -372,12 +462,16 @@ export function useScene({ place, photos, sceneTag, setSceneTag, scenePhotoId, s
   }, [pickPhoto, sceneTag, search.words])
 
   return {
-    photo, pool, sceneTag: shownTag, label, locked, notice, banner, undo, chips, photoChips, cards, refine,
+    photo, pool, sceneTag: shownTag, label, locked, notice, banner, undo, chips, photoChips, cards: visibleCards, refine,
+    loadingChip: pendingRefinement?.value ?? null,
+    refinementLoading: pendingRefinement !== null,
     search, searchQuery, setSearchQuery, searchScope, setSearchScope,
     toggleLock: () => setLocked((current) => !current),
     unlock: () => setLocked(false),
     toggleRefine, pickCard, pickPhotoChip, pickPhoto, pickSearchResult, anotherPhoto, hideCurrent, undoHide,
-    clearUndo: () => setUndo(null), describe, applyAction, noteMessage, acceptBanner, dismissBanner, notifyActivity,
+    clearUndo: () => setUndo(null), describe, applyAction, waitUntil, noteMessage, acceptBanner, dismissBanner, notifyActivity,
+    streetName: walkerPosition?.streetName ?? '',
+    isStreetScene: shownTag?.setting === 'street',
   }
 }
 

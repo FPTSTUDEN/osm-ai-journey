@@ -14,6 +14,10 @@ export function normalizeNarrationMode(value: unknown): NonNullable<UserSettings
   return value === 'simple' ? 'simple' : 'ai'
 }
 
+export function normalizeWalkingSpeed(value: unknown): NonNullable<UserSettings['walkingSpeed']> {
+  return value === 'stroll' || value === 'brisk' ? value : 'normal'
+}
+
 export function normalizeSceneChanges(value: unknown): NonNullable<UserSettings['sceneChanges']> {
   return value === 'automatic' || value === 'only-when-i-choose' ? value : 'ask-me'
 }
@@ -56,6 +60,7 @@ export function loadSettings(availableSpriteIds: readonly string[] = [DEFAULT_PE
       ...saved,
       storyPresentationMode: normalizeStoryPresentationMode(saved.storyPresentationMode),
       narrationMode: normalizeNarrationMode(saved.narrationMode),
+      walkingSpeed: normalizeWalkingSpeed(saved.walkingSpeed),
       motionPreference: normalizeMotionPreference(saved.motionPreference),
       sceneChanges: normalizeSceneChanges(saved.sceneChanges),
       mapPanelWidth: normalizeMapPanelWidth(saved.mapPanelWidth),

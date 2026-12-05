@@ -164,6 +164,16 @@ export function SettingsDrawer({
         </div>
         <p className="settings-note">How your messages, the clock and the weather change the scene photo. Your own picks and actions always do.</p>
       </fieldset>
+      <fieldset className="narration-mode-control">
+        <legend>Walking speed</legend>
+        <div className="narration-mode-options" role="radiogroup" aria-label="Walking speed">
+          {([['stroll', 'Stroll'], ['normal', 'Normal'], ['brisk', 'Brisk']] as const).map(([value, label]) => <label key={value} className={(settings.walkingSpeed ?? 'normal') === value ? 'selected' : ''}>
+            <input type="radio" name="walkingSpeed" value={value} checked={(settings.walkingSpeed ?? 'normal') === value} onChange={() => onSettingsChange({ walkingSpeed: value })} />
+            <span>{label}</span>
+          </label>)}
+        </div>
+        <p className="settings-note">Stroll is 10×, Normal is 20× (the default), Brisk is 40×. Shift doubles the pace while holding W.</p>
+      </fieldset>
       <label>LLM provider<select value={settings.llmProvider} onChange={(event) => onProviderChange(event.target.value as UserSettings['llmProvider'])}><option value="ollama">Ollama</option><option value="openai">OpenAI</option><option value="lmstudio">LM Studio</option><option value="vllm">vLLM</option><option value="custom">Custom compatible server</option></select></label>
       <label>LLM base URL<input value={settings.llmBaseUrl} onChange={(event) => onSettingsChange({ llmProvider: 'custom', llmBaseUrl: event.target.value })} /></label>
       <label>Model<input value={settings.llmModel} onChange={(event) => onSettingsChange({ llmModel: event.target.value })} /></label>

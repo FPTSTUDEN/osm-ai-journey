@@ -187,7 +187,10 @@ export function useChat({
       }, controller.signal))
     }).then(async (content) => {
       if (controller.signal.aborted || chatAbort.current !== controller) return
-      const storyTurn = parseStoryResponse(content, reply.id)
+      const parsedTurn = parseStoryResponse(content, reply.id)
+      const storyTurn = requestPlace && parsedTurn.sceneSuggestion
+        ? { ...parsedTurn, sceneSuggestion: { ...parsedTurn.sceneSuggestion, placeId: requestPlace.id } }
+        : parsedTurn
       const displayText = storyTurnToText(storyTurn)
       setEntries((current) => current.some((entry) => entry.id === reply.id)
         ? current.map((entry) => entry.id === reply.id ? { ...entry, text: displayText, storyTurn } : entry)

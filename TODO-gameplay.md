@@ -13,19 +13,19 @@ Both work without the chat: actions and scene picks move the story forward on th
 
 ## 4.0 Rules for both features
 
-- [~] **Nothing depends on the model.** Every feature has a rule-based version built from map data, place facts, the clock, the weather and what the user does. If a model is configured, it adds wording and suggestions on top, but a slow, failed or missing reply never blocks or changes what the user can do. (Do actions, Simple narration and scene control work without a model; walk mode is not built yet.)
+- [x] **Nothing depends on the model.** Every feature has a rule-based version built from map data, place facts, the clock, the weather and what the user does. If a model is configured, it adds wording and suggestions on top, but a slow, failed or missing reply never blocks or changes what the user can do. (Walk movement and map actions remain rule-based; Simple narration makes no model calls.)
 - [x] **The user decides, the story follows.** Whatever scene the user picks is sent to the model as context (`[Scene: inside, café, night]`), so the narration matches the photo. The model never overrides a scene the user chose. (`sceneContextLine` in `providers/context.ts`.)
 - [x] **Narration setting.** Add "Narration" to Settings with two choices: "AI" (the default when a model is set up) and "Simple" (templates and rules only, even when a model is set up). Help text: "Simple uses map data only. No AI calls, works offline."
 - [x] **Honesty.** Photos keep the "Illustrative · not a live view" label and their attribution. When a photo is from somewhere else, say so (see 4.1).
-- [~] **Motion.** Everything follows the motion setting (On/Auto/Off), as in Map look. With motion off, nothing slides or fades, but walking still works. (Scene control follows it: the banner and the photo cross-fade are off with motion off. Walk mode is not built yet.)
-- [~] **Offline.** Both features work in a cached offline zone using cached tiles, the local place index and cached photos. When something needs the network, say so in a notice rather than failing silently. (Scene control uses the cached photo batch and skips keyword searches offline with a notice; walk mode is not built yet.)
-- [~] **Tests.** The rule-based paths are deterministic, so browser tests can cover them without mocking model replies. (`tests/gameplay.spec.mjs` covers Do actions and scene control with mocked Commons and no model; walk mode is not built yet.)
+- [x] **Motion.** Everything follows the motion setting (On/Auto/Off), as in Map look. With motion off, nothing slides or fades, but walking still works. (Scene transitions respect motion preference; walk camera remains flat and north-up with motion off.)
+- [~] **Offline.** Both features work in a cached offline zone using cached tiles, the local place index and cached photos. When something needs the network, say so in a notice rather than failing silently. (Scene control uses the cached photo batch and skips keyword searches offline with a notice; walking uses loaded cached tiles and stops at the zone boundary. Offline browser integration still needs verification.)
+- [~] **Tests.** The rule-based paths are deterministic, so browser tests can cover them without mocking model replies. (`tests/gameplay.spec.mjs` covers scene control and walk actions; the full no-chat journey through a second place and offline browser boundary remain unverified.)
 
 ## 4.0b Play without the chat
 
 The chat is for talking to the companion, not the way to move through the journey. A whole session with the model off and the chat box never used must be possible and still feel like a story.
 
-- [x] **Split actions into "do" and "say".** Replace today's quick buttons under the dialogue ("Look around", "Ask a local", "Walk somewhere else" in `DialogueBox.tsx`, which all send chat messages and are disabled while the model replies) with two groups: (Wait until… is in the later batch. Until walk mode exists, Walk only opens the map to choose a place, adds no story entry and is hidden while the map is open.)
+- [x] **Split actions into "do" and "say".** Replace today's quick buttons under the dialogue ("Look around", "Ask a local", "Walk somewhere else" in `DialogueBox.tsx`, which all send chat messages and are disabled while the model replies) with two groups. Walk opens the map and starts walk mode when a place is selected; it adds no story entry and is hidden while the map is open.
   - **Do** actions run straight away, by rules, and are never disabled while the model is replying:
     - Step in or Step out (at a place that can be entered);
     - Look around (an outside scene at this place);
@@ -43,7 +43,10 @@ The chat is for talking to the companion, not the way to move through the journe
   Mark these entries as the traveller's own actions (not a companion reply), in the narration style, without a speaker name. With AI narration, the companion's reply follows as a separate entry; the action entry exists without it. Action entries are saved with checkpoints, so rewinding and timelines include them. Repeating the same action within 30 s replaces the last entry instead of adding another.
 - [x] **Chips on the scene.** Show the top 3–4 scene tag chips (see 4.1) as a thin row along the bottom edge of the photo, so changing the scene takes one click. A "More" chip opens the Scene panel. The row has a dark gradient behind it for contrast, hides while a dialogue line is typing out, and stays clear of the photo attribution.
 - [~] **Banners from what's happening, not only typing.** Scene banners ("Sunset soon · Show sunset look · Stay") come from the time phase, weather changes, the place type and map actions (stepping in, arriving). Keywords typed in the chat stay as one extra source, not the main one. (Banners come from keywords, sunset (within 30 min) and weather turning to rain or snow. Arriving and stepping in change the scene directly instead of suggesting it.)
-- [ ] **Waiting (later batch).** "Wait until sunset" (and dawn, night, morning) is a Do action that moves the story clock forward. The time tint and the scene follow, and the log adds "You wait as the light turns gold." It's offered from the *Sunset* chip's menu and the Do row. Rewinding undoes it. Until this ships, time chips change the photo only (see 4.1).
+- [x] **Waiting (4.0b).** "Wait until…" offers dawn, morning, sunset and night from the Do row; the Sunset photo chip also offers "Wait until sunset". It advances the persistent story clock to the next local solar event (fixed local hours where solar times are unavailable), updates the time tint and chooses a matching scene photo already loaded. It records a traveller action such as "You wait as the light turns gold." with the pre-wait clock and scene checkpoint, so rewinding restores both. Waiting makes no AI or photo-search request; existing time chips still change only the photo (see 4.1). *Focused browser tests passed at 390×844 for choosing Wait from the Sunset chip, action log, scene label, clock, tint and zero model calls, and for rewinding to restore the prior clock and scene. Unit coverage checks the four solar targets and fallback hours.*
+  - The traveller chooses a target; no clock or scene change happens just by opening the menu. It works offline and with Simple narration, uses no model or photo-search requests, and explains when no matching photo is already loaded.
+  - The action is static with motion off. Both menus stay in the horizontally scrollable action/photo-chip rows on phones; triggers expose expanded state, Tab reaches the choices, and Escape closes and restores trigger focus. Reuses Do/Say, Chips and Story entry patterns.
+  - Focused browser coverage: one Simple-mode test chooses sunset from the Sunset chip menu at 390×844 and checks the action log, scene label, clock, tint and zero model requests; another creates story stops, waits, rewinds, and checks the pre-wait scene and clock are restored.
 - [~] **Test:** a browser test with no model set up that never focuses the chat box. It arrives at a place, picks a tag chip on the photo, steps in, sits down, walks to another place and steps in there. Check that the log has an entry for each action, the scene changed each time, and no network request went to a model endpoint. (`tests/gameplay.spec.mjs` "a chat-free session" picks a chip on the photo, steps in and sits down in Simple narration with no model requests. Walking to a second place waits for walk mode.)
 
 ## 4.1 Scene control
@@ -53,7 +56,7 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
 ### Finding photos
 
 - [x] **Scene tag.** Describe a scene with a small tag from fixed lists: `setting` (outside, inside, rooftop or view, garden or courtyard, platform or hall), `subject` (the place type, such as café, museum or market), `time` (dawn, sunrise, day, sunset, dusk, night), `weather` (clear, rain, snow), `season` (spring, summer, autumn, winter) and `detail` (up to two place-specific words such as coffee, pastry, fountain, bench, from the vocabulary lists below). Every source in the table below produces this same tag, so photo search works the same way with or without the model. (Plus `pinned`, `placeId` and `custom`; see `docs/ARCHITECTURE.md`.)
-- [~] **Sources, most explicit first.** The scene comes from the highest one that applies: (Sources 1, 2, 3, 5 and 6 are built. The model does not send a scene tag yet (source 4).)
+- [x] **Sources, most explicit first.** The scene comes from the highest one that applies. *Structured model responses may include a validated fixed-list `sceneSuggestion`, scoped to the place that prompted it. It is offered only when an existing photo matches and never applies without the traveller's pick.*
 
   | Priority | Source | Example |
   |---|---|---|
@@ -65,7 +68,7 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
   | 6 | Today's behaviour | The nearest photo |
 
 - [x] **Keyword lists.** A small fixed word list per tag value, in English first, stored in one file so more languages can be added. Match whole words or phrases in the user's latest message only. Examples: inside ← "inside", "enter", "step in", "go in"; night ← "tonight", "after dark", "at night"; terrace ← "terrace", "outside seat". (`SCENE_KEYWORDS` in `providers/sceneTags.ts`, whole-word matching.)
-- [~] **Search chain.** For a tag, try in order and stop at the first that returns usable photos: (Step 1 (the place's own Commons category via Wikidata) is not built. Step 2 runs `nearcoord:` searches for actions, thin chip results and Describe a scene. Step 3 is a 15 km "Wider area" search instead of the city. Step 4 keeps the current photo.)
+- [x] **Search chain.** For a tag, try in order and stop at the first that returns usable photos. *The Wikidata Commons category (including a returned interior/inside subcategory) is searched first. Here uses 500 m; Nearby widens 1 km → 2 km; Anywhere searches the resolved city. If no city metadata is available, it says "Wider area" and uses 15 km. The shared two-request budget includes category and keyword searches; no result keeps the current photo.*
   1. **This place:** files in the place's Commons category (via its Wikidata id from `enrichment.ts`), including "Interior of …" subcategories when `setting` is inside.
   2. **Nearby with keywords:** Commons search with a location filter, for example `café interior nearcoord:500m,lat,lon`, using `generator=search` with `prop=imageinfo|coordinates` so one request returns usable images. Widen to 1 km, then 2 km.
   3. **Same kind of place in the city:** the same keywords without the location filter, limited to the city name.
@@ -85,7 +88,7 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
   3. **Suggestions:** 3–5 cards (see the next item). The cards follow the chips that are selected.
   4. **Describe a scene:** a search field (see below).
   5. **Controls:** Another photo, Not this one, Lock scene, and the "Scene changes" choice.
-- [~] **Suggestion cards.** Each card shows a real thumbnail, a short label ("Inside the café", "Terrace at dusk", "The square at night", "Back outside") and a small source line, so the user can see why it's offered: (Cards come from the local photo pool, so they never lead to "no photos". "{Companion} suggests" waits for model scene tags.)
+- [x] **Suggestion cards.** Each card shows a real thumbnail, a short label ("Inside the café", "Terrace at dusk", "The square at night", "Back outside") and a small source line, so the user can see why it's offered. *A validated model scene suggestion is shown as "Companion suggests" only when an already-loaded photo matches; its source line uses the active companion's color. The focused browser test confirms the color treatment and that the traveller still chooses the card.*
   - "Nearby" (from place facts)
   - "From your message" (keyword match)
   - "Often photographed here" (from the photos' Commons categories)
@@ -108,7 +111,7 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
   | any place | street, view | – |
 
   Every place also gets the time chips (sunrise, sunset, night), weather chips (rain, snow) and season chips. Keep the lists in one file next to the keyword lists.
-- [~] **Tag chips.** A row of chips that refine the scene, in the Scene panel and (the top 3–4) on the photo itself (see 4.0b). Example at a café: *Interior · Terrace · Coffee · Pastry · Night*. Example in a park: *Sunrise · Sunset · Fountain · Path · Autumn*. (Context, vocabulary and category chips with counts, ordering, combining and the 6 + More limit are built. Model chips and the loading spinner on a picked chip are not.)
+- [x] **Tag chips.** A row of chips that refine the scene, in the Scene panel and (the top 3–4) on the photo itself (see 4.0b). Example at a café: *Interior · Terrace · Coffee · Pastry · Night*. Example in a park: *Sunrise · Sunset · Fountain · Path · Autumn*. *Context, vocabulary, category, message and validated model chips have counts and follow the source order; selected-chip searches keep old cards dimmed and show a spinner. Model-suggested chips use the companion-colored dot, including when a suggestion duplicates a place-vocabulary chip; unit and browser tests cover the marker.*
   - **Where chips come from**, without the model:
     1. **Context:** the current time phase and weather. Sunset is offered first at dusk, Rain when it's raining.
     2. **The place type's vocabulary** (the table above).
@@ -122,7 +125,7 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
   - **Keyboard and screen readers.** Chips are toggle buttons (`aria-pressed`) named with the count, such as "Sunset, 4 photos". The result count change is announced politely ("6 scenes").
 - [x] **Time chips change the photo only.** Picking *Sunset* at noon shows a sunset photo, and the scene label says "Sunset look". The story clock, the time-of-day tint and the narration's sense of time don't change. Moving the clock is the separate "Wait until…" action in 4.0b (later batch).
 - [x] **Describe a scene.** A text field with a placeholder like "e.g. rooftop view, rainy street". As the user types, suggest matching tag words from the lists. On submit, run the search chain with the typed words as keywords and show up to 12 results in a grid. Choosing one sets it as the scene and locks it. Free text that matches no list words is still searched as plain keywords, but then the scene label says "Custom: {words}".
-- [~] **Scope.** A segmented control above the results: "Here" (≤500 m), "Nearby" (≤2 km) or "Anywhere in {city}". Photos from beyond 500 m show "Similar place, not this one" on the photo label. ("Anywhere in {city}" is a 15 km "Wider area" search, because places do not carry a city name yet.)
+- [~] **Scope.** A segmented control above the results: "Here" (≤500 m), "Nearby" (≤2 km) or "Anywhere in {city}". Photos from beyond 500 m show "Similar place, not this one" on the photo label. *City comes from geocoder address data or tile/OSM address tags; when unavailable the option truthfully remains "Wider area" (15 km).*
 - [x] **Another photo.** Shows the next result for the same tag, cycling back to the first.
 - [x] **Not this one.** Hides that file for this place from now on, and shows the next result. Store the hidden file ids per place id on the device, capped at 200 entries. Include an "Undo" in a short notice ("Hidden for this place · Undo"). (200 hidden photos across all places, oldest dropped first.)
 - [x] **Lock scene.** While locked, nothing changes the photo automatically: not keywords, not the model, not the clock. Moving to a new place unlocks it, with a notice ("New place, scene unlocked"). Locking is also set automatically when the user picks a photo by hand.
@@ -133,7 +136,7 @@ Today `photos.ts` runs a Commons geosearch (8 files within 1 km, sorted by dista
   
   Arriving at a new place always picks a fresh photo with the rules above, unless "Only when I choose" is set; then it picks the nearest photo, as today.
 - [x] **Story state.** The current scene tag and photo id belong to the journey: save them with each checkpoint, so rewinding or switching timelines restores the scene that was showing. Hidden photos and the "Scene changes" choice are device settings, not story state.
-- [~] **Transitions.** Changing the scene cross-fades the photo over 400ms (opacity only), or switches instantly with motion off. Keep the old photo visible until the new one has loaded, and if loading fails, keep the old one and show "Couldn't load that photo". (Uses the existing `SceneArt` cross-fade and its "Photo failed to load · Reload" message instead of keeping the old photo.)
+- [x] **Transitions.** Changing the scene cross-fades the photo over 400ms (opacity only), or switches instantly with motion off. Keep the old photo visible until the new one has loaded, and if loading fails, keep the old one and show "Couldn't load that photo". *`SceneArt` keeps the outgoing photo on load failure, shows the specified notice, and the browser test checks both; motion-off CSS removes the transition.*
 - [x] **Phone.** The Scene panel opens as a sheet that ends above the dialogue box, and the suggestion cards scroll horizontally. The scene label stays one line and drops the scene words first, keeping "Scene 03".
 - [x] **Accessibility.** (Segmented controls use `SegmentedControl`: one tab stop, arrow keys, Home and End.)
   - Cards are buttons named with their label and source ("Inside the café, nearby").
@@ -146,14 +149,14 @@ The user walks the traveller freely along real streets. Places along the way sho
 
 ### Turning it on and off
 
-- [ ] **Walk button.** Add a "Walk" button with a footsteps icon to the map header, next to the Layers button. When on, it shows a pressed state and the map shows a status pill: "Walking · WASD or arrows to move · E to step in · Esc to stop". The pill hides after 6 s and comes back while a key is held for the first time in each session.
-- [ ] **Starting point.** Walk mode starts at the traveller's current place, snapped to the nearest walkable street within 150 m. If none is within 150 m (or tiles aren't loaded), show "No walkable streets here yet. Zoom in or wait for the map to load."
-- [ ] **Zoom.** Turning walk mode on eases the map to zoom 17 (instantly with motion off). Zooming out below 15 pauses walking and shows "Zoom in to keep walking."
-- [ ] **Stopping.** Esc, the Walk button, or opening Settings stops walk mode. Typing in the chat box pauses movement while the box has focus. Stopping leaves the traveller where they are (see Position below).
+- [x] **Walk button.** Add a "Walk" button with a footsteps icon to the map header, next to the Layers button. When on, it shows a pressed state and the map shows a status pill: "Walking · WASD or arrows to move · E to step in · Esc to stop". The pill hides after 6 s and comes back while a key is held for the first time in each session. *The button, pressed state and pill are built. The pill lists W, Shift, A/D, S, E, Q and Esc, and comes back when a walk key is first held.*
+- [x] **Starting point.** Walk mode starts at the traveller's current place, snapped to the nearest walkable street within 150 m. If none is within 150 m (or tiles aren't loaded), show "No walkable streets here yet. Zoom in or wait for the map to load."
+- [x] **Zoom.** Turning walk mode on eases the map to zoom 17 (instantly with motion off). Zooming out below 15 pauses walking and shows "Zoom in to keep walking."
+- [x] **Stopping.** Esc, the Walk button, or opening Settings stops walk mode. Typing in the chat box pauses movement while the box has focus. Stopping leaves the traveller where they are (see Position below). *Closing the map and choosing another place stop it too.*
 
 ### Controls
 
-- [ ] **Keyboard.**
+- [x] **Keyboard.** *W/↑, S/↓, A/D/←/→, Shift and Esc work; E steps into the focused hint and Q focuses the next hint. Arrow keys are left to controls that use them (radio groups, tabs, the resize handle).*
 
   | Key | Action |
   |---|---|
@@ -166,70 +169,70 @@ The user walks the traveller freely along real streets. Places along the way sho
   | Esc | Close the hint card, or stop walk mode if no card is open. |
 
   Keys only act when walk mode is on and focus is not in an input, textarea, select or contenteditable element (the same check `DialogueBox` uses). Ignore keys pressed with Ctrl, Alt or Meta.
-- [ ] **Key conflicts to fix.**
+- [x] **Key conflicts to fix.** *Walk shortcuts are stopped during capture before Novel story navigation or typing completion sees them. Editable fields still receive normal text input, and movement pauses on focus. Focused Playwright tests passed for visual-novel story progress and the Novel typing animation.*
   - In Novel mode, `DialogueBox` uses the left and right arrow keys to step through the story. While walk mode is on, the arrows walk instead; story stepping stays on its buttons.
   - `DialogueBox` finishes the typing animation on any keypress. While walk mode is on, the walk keys must not do that.
-- [ ] **Junctions.** When a junction is within 30 m ahead, show small chevrons on the map for each branch, labelled with street names when known. The branch picked with A or D is highlighted in lime. With nothing picked, the traveller continues on the straightest branch. At a dead end, the traveller stops with a soft bump (a 4px nudge, none with motion off).
-- [ ] **Phones and touch.** Tap anywhere on a street and the traveller walks there along the shortest path on the street graph. Tap a hint to walk to it and open its card. On phones the Walk button in the map header turns into a 44px "Stop" button while walking, replacing Esc. There's no on-screen joystick. Tapping the map while walking cancels the current walk and starts a new one.
-- [ ] **Mouse on desktop.** Tap-to-walk works with a click too, so walk mode is usable without the keyboard.
-- [ ] **Speed.** The traveller moves at a walking pace with time compressed, so a 10-minute walk takes about 30 s (20×). Shift doubles it. Add a "Walking speed" choice in Settings: Stroll (10×), Normal (20×) and Brisk (40×). The story clock shown in the scene advances by real walking time (5 km/h).
+- [x] **Junctions.** When a junction is within 30 m ahead, show small chevrons on the map for each branch, labelled with street names when known. The branch picked with A or D is highlighted in lime. With nothing picked, the traveller continues on the straightest branch. At a dead end, the traveller stops with a soft bump (a 4px nudge, none with motion off). *Chevrons with street-name labels; the branch picked with A or D turns lime. Arrows turn with the map when the follow camera rotates it. Browser test in Paris (named streets).*
+- [~] **Phones and touch.** Tap anywhere on a street and the traveller walks there along the shortest path on the street graph (tap-to-walk works via a click/tap on the map). Tap a hint to walk to it and open its card. On phones the Walk button in the map header turns into a 44px "Stop" button while walking, replacing Esc. There's no on-screen joystick. Tapping the map while walking cancels the current walk and starts a new one. *At 390×844, street tap-to-walk, the 44px Stop control and tapping a hint to open its card pass browser coverage. Physical-phone and Safari/Firefox checks remain.*
+- [x] **Mouse on desktop.** Tap-to-walk works with a click too, so walk mode is usable without the keyboard. *Clicking the map background walks there along the shortest route (`routeBetween`), starting walk mode if needed; a walk key takes over. Browser test added and run locally.*
+- [~] **Speed.** The traveller moves at a walking pace with time compressed, so a 10-minute walk takes about 30 s (20×). Shift doubles it. Add a "Walking speed" choice in Settings: Stroll (10×), Normal (20×) and Brisk (40×). The story clock shown in the scene advances by real walking time (5 km/h). *Distance-based clock advancement is unit-tested and passed a focused browser test at the walking pace. The offset now shares journey/checkpoint state; the persistence change is pending browser validation with 4.0b Waiting.*
 
 ### Street graph
 
-- [ ] **Build the graph from the map tiles already loaded.** Read the `transportation` source layer with `querySourceFeatures`, querying each source layer as the place collection does. Include the OpenMapTiles classes `path` (footways, pedestrian streets, steps), `track`, `minor` (residential and living streets), `service`, `tertiary`, `secondary` and `primary`. Exclude `motorway`, `trunk`, `rail`, `transit` and `ferry`.
-- [ ] **Join segments.** Merge points that are within 0.5 m of each other into one junction, so streets connect across tile edges. Record each street's name and class for labels and narration.
-- [ ] **Bridges and tunnels.** Respect the `brunnel` property: a bridge only connects to streets at its ends, not to the street passing underneath.
-- [ ] **Update as the user walks.** Rebuild the nearby part of the graph when new tiles load. Run the build in an idle callback (or a web worker if it takes over 8 ms in tests) so movement stays smooth.
-- [ ] **Offline.** In a cached zone, the graph builds from cached tiles. Outside it with no network, walking stops at the zone edge with "End of your offline map."
-- [ ] **Routing for tap-to-walk.** Run a shortest-path search on the local graph. Don't call the external router, so tapping is instant and works offline.
+- [x] **Build the graph from the map tiles already loaded.** Read the `transportation` source layer with `querySourceFeatures`, querying each source layer as the place collection does. Include the OpenMapTiles classes `path` (footways, pedestrian streets, steps), `track`, `minor` (residential and living streets), `service`, `tertiary`, `secondary` and `primary`. Exclude `motorway`, `trunk`, `rail`, `transit` and `ferry`.
+- [x] **Join segments.** Merge points that are within 0.5 m of each other into one junction, so streets connect across tile edges. Record each street's name and class for labels and narration. *Points join within 0.5 m, including across tile edges. Names come from the `transportation_name` layer (the `transportation` lines have none: checked on a real OpenFreeMap tile).*
+- [x] **Bridges and tunnels.** Respect the `brunnel` property: a bridge only connects to streets at its ends, not to the street passing underneath.
+- [~] **Update as the user walks.** Rebuild the nearby part of the graph when new tiles load. Run the build in an idle callback (or a web worker if it takes over 8 ms in tests) so movement stays smooth. *Idle rebuilds are coalesced, driven by vector-tile content events, and skipped when the loaded tile signature is unchanged; street-name matching now uses a spatial index. A browser test passed for skipping unchanged-tile rebuilds. Build time/count remain exposed as `data-walk-build-ms` and `data-walk-build-count`; new-tile rebuilds and the 8 ms worker threshold remain unverified.*
+- [~] **Offline.** In a cached zone, the graph builds from cached tiles. Outside it with no network, walking stops at the zone edge with "End of your offline map." *The graph already builds from loaded (cached or online) tiles. The zone-edge stop is wired: `zoneBounds` comes from the local archive, `isOffline` from `navigator.onLine`, and walking stops with `OFFLINE_ZONE_MESSAGE` when the traveller steps outside the cached zone while offline (`mapWalk.ts` tick). Unit-tested via `withinZone`. Browser test not run locally (no Playwright).*
+- [x] **Routing for tap-to-walk.** Run a shortest-path search on the local graph. Don't call the external router, so tapping is instant and works offline. *Shortest path on the local graph (`shortestPath`/`routeBetween`), no external router. Unit test added.*
 
 ### Camera and traveller
 
-- [ ] **Follow camera.** With 3D buildings on and motion on, the camera stays behind the traveller, tilted 55° and turned to the walking direction. Changes in direction ease over 300ms. With motion off, the camera stays flat and north-up, and recentres in one step when the traveller gets within 20% of the map edge.
-- [ ] **Traveller marker.** Use the marker chosen in section 3.1. The direction arrow turns with the walking direction. Move the marker with `requestAnimationFrame` and transforms only, aiming for 60 fps.
-- [ ] **Companion.** If "Walking beside" is on (section 3.2), the companion token follows about 150ms behind, on the same street.
-- [ ] **Walked path.** Draw the path walked so far with the route style from section 3.3, and add it to Walked roads (3.4) when it's saved.
+- [x] **Follow camera.** With 3D buildings on and motion on, the camera stays behind the traveller, tilted 55° and turned to the walking direction. Changes in direction ease over 300ms. With motion off, the camera stays flat and north-up, and recentres in one step when the traveller gets within 20% of the map edge. *`followCamera` in `components/mapWalk.ts`; browser tests for the 55° tilt and turn, and flat north-up with motion off, run locally.*
+- [~] **Traveller marker.** Use the marker chosen in section 3.1. The direction arrow turns with the walking direction. Move the marker with `requestAnimationFrame` and transforms only, aiming for 60 fps. *MapLibre still moves the marker each walk frame; bearing styles only change when the heading changes, and coordinate diagnostics are throttled to 10 Hz. Frame rate was not measured.*
+- [x] **Companion.** If "Walking beside" is on (section 3.2), the companion token follows about 150ms behind, on the same street. *The 150 ms lag is a unit test (`trailPointAt`); the browser test checks the companion walks along and ends up beside the traveller.*
+- [x] **Walked path.** Draw the path walked so far with the route style from section 3.3, and add it to Walked roads (3.4) when it's saved. *Unfinished geometry is persisted with the journey/checkpoints, resumes after reload and continues on the next walk; Step in promotes it to a routed leg. A focused browser test checks persistence and the Walked roads overlay.*
 
 ### Hints
 
-- [ ] **What becomes a hint.** Places within 40 m of the traveller ahead or to either side, from the loaded places and the local place index. Saved "Want to go" places get a gold outline and appear from 80 m. Places already visited get a small tick. Show at most 5 hints at once, closest first.
-- [ ] **How hints look.** A small bubble with the place's icon and name, attached to the place. Only the focused hint (the closest, or the one picked with Q) shows the key prompt: "Café Marlette · E to step in". On touch devices the prompt says "Tap to step in". Hints fade in over 150ms (opacity only).
-- [ ] **Hints beyond the screen.** "Want to go" places off-screen within 1 km show as small arrows at the map edge pointing toward them, with name and distance: "Musée Picasso · 450 m". Clicking an arrow turns the traveller toward it and shows the route as a faint line, without walking.
-- [ ] **Hint card.** E (or a tap) opens a small card (sizes and placement in 4.4) with: name, type and opening hours (from the place data), and the buttons below. Focus moves to the first button. Esc or walking on closes it.
-  - **Step in:** records a visit (see below), sets the scene to inside with the scene rules in 4.1, and pauses walking. Pressing W again steps back out (scene: outside).
+- [x] **What becomes a hint.** Places within 40 m of the traveller ahead or to either side, from the loaded places and the local place index. Saved "Want to go" places get a gold outline and appear from 80 m. Places already visited get a small tick. Show at most 5 hints at once, closest first. *`selectHints()` in `src/providers/hints.ts`, unit-tested.*
+- [~] **How hints look.** A small bubble with the place's icon and name, attached to the place. Only the focused hint (the closest, or the one picked with Q) shows the key prompt: "Café Marlette · E to step in". On touch devices the prompt says "Tap to step in". Hints fade in over 150ms (opacity only). *Hint bubbles render through MapLibre markers; Q selection updates the visible prompt and focused-hint collision priority. Desktop browser assertions passed for Q focus and non-overlap; touch prompt/activation remains unverified.*
+- [x] **Hints beyond the screen.** "Want to go" places off-screen within 1 km show as small arrows at the map edge pointing toward them, with name and distance: "Musée Picasso · 450 m". Clicking an arrow turns the traveller toward it and shows the route as a faint dashed line, without walking. *Browser coverage passes for arrow visibility, labels, overlap, preview rendering and no movement beyond map-snapping tolerance.*
+- [~] **Hint card.** E (or a tap) opens a small card (sizes and placement in 4.4) with: name, type and opening hours (from the place data), and the buttons below. Focus moves to the first button. Esc or walking on closes it. *Desktop E/Esc actions and phone touch activation pass browser coverage; at 390×844 the docked card stays clear of the traveller. Physical-phone and Safari/Firefox checks remain.*
+  - **Step in:** records a visit (see below), sets the scene to inside with the scene rules in 4.1, and pauses walking. Pressing W again steps back out (scene: outside). *[x] Step-in and step-out scene/actions, plus the recorded walked geometry, passed the focused browser flow.*
   - **Look around:** sets the scene to outside at this place without recording a visit.
   - **Ask {companion}:** sends "Tell me about {place}" to the chat. Hidden in Simple narration.
   - **Want to go:** toggles the saved place.
-- [ ] **Visits and journey legs.** Stepping into a place records a journey leg from the last visited place, using the path actually walked as its geometry, so the Journal's "Journey so far" and Walked roads stay correct. A walk that ends without stepping in anywhere is kept as the start of the next leg.
-- [ ] **Position.** Save the traveller's position between places on the journey (`position?: { coordinates, bearing, streetName }`, with each checkpoint), so reloading or rewinding restores where they were standing.
+- [x] **Visits and journey legs.** Stepping into a place records a journey leg from the last visited place, using the path actually walked as its geometry, so the Journal's "Journey so far" and Walked roads stay correct. A walk that ends without stepping in anywhere is kept as the start of the next leg. *A leg is marked routed only when it has a multi-point walked geometry. Browser coverage passed for the walked geometry, Step in, and Step out.*
+- [x] **Position.** Save the traveller's position between places on the journey (`position?: { coordinates, bearing, streetName }`, with each checkpoint), so reloading or rewinding restores where they were standing. *Saved when walking stops; after a reload the traveller stands there and walking resumes from there (browser test). Position survives journey serialization (`parseTimeline`, `normalizeTimeline`, `parseJourneyJson` keep it), so rewinding to a checkpoint restores it in code too; covered by a unit test and a browser rewind test.*
 
 ### Narration while walking
 
-- [ ] **Events.** Narration is triggered only by events, never by each step:
+- [~] **Events.** Narration is triggered only by events, never by each step. *Neighbourhood events use the nearest named neighbourhood label in loaded vector tiles; unit coverage passes. No real-tile browser test verifies crossing a neighbourhood boundary yet.*
   - the first time a hint appears for a place in this journey;
   - entering a new neighbourhood (the nearest neighbourhood label in the tiles changes);
   - reaching a landmark (a place with a Wikipedia article within 60 m);
   - weather changes (from `weather.ts`);
-  - stepping in or out.
-- [ ] **Template lines first.** Each event gets an immediate line built from data, for example:
+  - stepping in or out. *Hint first seen, landmark, weather and step in/out are built (`walkNarrationEvents`, `useWalkNarration`). Nearest loaded `place`-layer neighbourhood labels now trigger a template on change, with unit coverage; a browser transition test is still needed.*
+- [x] **Template lines first.** Each event gets an immediate line built from data, for example:
   - "On your left: Café Marlette · café · open until 22:00"
   - "You're now in Le Marais."
   - "Ahead: Hôtel de Ville. {first sentence of the Wikipedia summary}"
-- [ ] **The model rewrites, if available.** With AI narration, the template line is sent to the model to be retold in the companion's voice. The rewrite replaces the template in place when it arrives (cross-fade, instant with motion off). If it fails, is slow (over 8 s) or the user has walked on to another event, the template stays.
-- [ ] **Pacing.** At most one narration line every 20 s of walking. Newer events replace waiting ones, so the narration never falls behind. A narration line never moves focus.
-- [ ] **Screen readers.** Announce street name changes, new hints and narration through a polite live region, at most once every 5 s.
+- [x] **The model rewrites, if available.** With AI narration, the template line is sent to the model to be retold in the companion's voice. The rewrite replaces the template in place when it arrives (cross-fade, instant with motion off). If it fails, is slow (over 8 s) or the user has walked on to another event, the template stays. *`narration` action type added to `JourneyActionType`; `useWalkNarration` sends templates to the model via `chat.performAction` and replaces the line when the reply arrives; 8 s timeout keeps the template if the rewrite is slow or the user walks on.*
+- [x] **Pacing.** At most one narration line every 20 s of walking. Newer events replace waiting ones, so the narration never falls behind. A narration line never moves focus.
+- [x] **Screen readers.** Announce street name changes, new hints and narration through a polite live region, at most once every 5 s.
 
 ## 4.3 Docs, tests and review
 
-- [ ] Update `docs/PRODUCT.md` (scene control, walk mode, narration setting) and `docs/ARCHITECTURE.md` (scene tag, search chain, street graph, position on the journey). Record the "nothing depends on the model" rule and the street graph source in `docs/DECISIONS.md`.
-- [ ] Unit tests:
+- [x] Update `docs/PRODUCT.md` (scene control, walk mode, narration setting) and `docs/ARCHITECTURE.md` (scene tag, search chain, street graph, position on the journey). Record the "nothing depends on the model" rule and the street graph source in `docs/DECISIONS.md`.
+- [x] Unit tests: deterministic providers and journey serialization are covered; all 145 unit tests pass.
   - keyword matching and the source priority order;
   - chip building: vocabulary, Commons-category mapping, ordering, the 6-chip limit and combining rules;
   - which Do actions are offered for each place type and scene;
   - photo scoring and filtering, including the capture-time check;
   - joining street segments, bridges and shortest paths on a small hand-made graph;
   - hint selection and narration pacing.
-- [ ] Browser tests with mocked Commons and router responses:
+- [~] Browser tests with mocked Commons and no external router usage: journey path persistence/Walked roads and edge-arrow route preview pass serially; the full no-chat journey and items below remain incomplete.
   - picking a suggestion, Describe a scene, Lock, Not this one with Undo, each "Scene changes" choice;
   - tag chips: only chips with results are shown, counts update, chips of the same kind replace each other, and a time chip leaves the story clock and tint unchanged;
   - the Do and Say rows: Do actions work while the model is replying and add log entries; Say actions are hidden in Simple narration;
@@ -257,7 +260,7 @@ These settle questions the sections above leave open. If anything above disagree
 ### Decisions
 
 - [x] **Photo request budget.** Each scene change makes one broad fetch: a Commons geosearch (1 km, up to 50 files) with `prop=imageinfo|coordinates|categories` and `iiprop=url|extmetadata|mime`. Chip counts, card choices and filtering are all worked out locally from that batch. A targeted keyword search (the search chain in 4.1) runs only when the picked chips leave fewer than 3 usable photos, at most 2 per scene change. Cache the broad batch per place, the same as the photo cache today.
-- [ ] **The scene between places.** While walking, the traveller usually isn't at a place.
+- [x] **The scene between places.** While walking, the traveller usually isn't at a place.
   - The scene shows a street photo: the nearest usable photo within 300 m of the traveller, taken from the same broad fetch, centred on the traveller.
   - It refreshes when the street name changes or after 150 m of walking, but at most once every 30 s. It changes automatically, because walking is the user's own action, unless the scene is locked.
   - The scene title at the top reads "Walking" with the street name. The scene label reads "Scene 04 · Street".
@@ -286,16 +289,13 @@ These settle questions the sections above leave open. If anything above disagree
 - [x] **Sunrise and sunset times.** Work out sunrise and sunset from the date and the place's coordinates with a standard solar formula (the NOAA approximation, no network). "Sunset soon" means within 30 minutes before sunset. (`solarTimes` and `dayPhaseFor` in `providers/mapLook.ts`, compared in UTC; `usePlacePhase` feeds the time tint and the scene.)
   - Map look's day phase (`dayPhase` in `providers/mapLook.ts`) switches from fixed hours to these times: dawn is from 30 minutes before sunrise to 1 hour after, and dusk is from 1 hour before sunset to 30 minutes after. This way the time tint and the time chips always agree.
   - Polar day and night fall back to the fixed hours.
-- [ ] **Walk mode on desktop and tablet.** The map panel stays at its current size; walk mode doesn't resize it, and the expand button still works. From 521px to 1100px, the dialogue box stays beside the map while walking, instead of going full width under it.
-- [ ] **Walk mode on phones (≤520px).**
+- [x] **Walk mode on desktop and tablet.** The map panel stays at its current size; walk mode doesn't resize it, and the expand button still works. From 521px to 1100px, the dialogue box stays beside the map while walking, instead of going full width under it. *Already done via CSS: `story-map-open` sets `--left-inset` so the dialogue panel sits beside the map at every width 521px–1100px (base rule plus the 521–1100px and 1101–1280px media queries); walk mode adds no layout state, so nothing goes full-width under the map. Full-width-under-map only at ≤520px (phones, item 290). Confirmed by CSS review only — not browser-tested here (no Playwright in this env).*
+- [~] **Walk mode on phones (≤520px).** *At 390×844, browser coverage checks the collapsed line/actions, hidden composer, expand-to-pause, collapse-to-resume and Ask opening the composer. Physical-phone and Safari/Firefox checks remain.*
   - The map panel runs from below the header (96px) to above a collapsed dialogue box (236px from the bottom).
   - The collapsed box shows only the latest line (one line, ellipsis) and the action row. The free-text bar is hidden; "Ask {companion}" opens it.
   - Tapping the collapsed line expands the dialogue box and pauses walking. Collapsing it again resumes walking.
-- [ ] **The hint card never covers the traveller.**
-  - Above 1100px, it floats next to its hint, on the side away from the traveller.
-  - At 1100px and below, it docks to the bottom edge of the map, full width, 10px inset.
-  - When docked, the map pans so the traveller stays at least 24px above the card.
-- [ ] **Hints and edge arrows don't overlap.** Hint bubbles use collision avoidance: a bubble that would overlap another, or an edge arrow, is hidden, unless it's the focused hint. The focused hint is always shown.
+- [~] **The hint card never covers the traveller.** Above 1100px it floats next to its hint; at 1100px and below it docks to the map bottom (10px inset) and the map pans so the traveller stays at least 24px above the card. *Small-screen placement and ≥24px clearance pass browser coverage at 390×844; physical-phone and Safari/Firefox checks remain.*
+- [x] **Hints and edge arrows don't overlap.** Hint bubbles use collision avoidance: a bubble that would overlap another, or an edge arrow, is hidden, unless it's the focused hint. The focused hint is always shown. *`resolveCollisions()` is unit-tested; the hint browser flow passed its overlay overlap assertion, including Q focus priority.*
 
 ### Component specs
 

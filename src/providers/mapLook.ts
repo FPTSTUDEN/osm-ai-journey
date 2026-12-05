@@ -17,7 +17,7 @@ export const MAP_LOOK_INFO: Record<MapLookEffect, { label: string; description: 
   exploredGlow: { label: 'Explored glow', description: 'A soft light around places you have visited; the rest of the map is slightly dimmed.' },
   buildings3d: { label: '3D buildings', description: 'Raised buildings from zoom 14, and a gentle tilt when you arrive somewhere.', animated: true },
   globe: { label: 'Globe when zoomed out', description: 'Shows the Earth as a globe with an atmosphere below zoom 5, so long journeys curve over it.' },
-  timeTint: { label: 'Time-of-day tint', description: 'Shifts the map with your device clock: warm at dawn and dusk, blue at night. Never the photo.' },
+  timeTint: { label: 'Time-of-day tint', description: 'Follows story time: warm at dawn and dusk, blue at night. Never the photo.' },
   flowingRoutes: { label: 'Flowing route lines', description: 'A slow light moving along walking routes, towards the destination.', animated: true },
   hillshade: { label: 'Hill shading', description: 'Shaded relief for hilly places.', online: 'Downloads elevation tiles from Amazon’s public terrain dataset.' },
 }
