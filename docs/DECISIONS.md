@@ -58,4 +58,4 @@ Walk mode never depends on the model. Streets come from the loaded vector tiles 
 
 ## Street graph from loaded tiles
 
-The street graph is built from the `transportation` and `transportation_name` layers of the vector tiles already on screen (OpenMapTiles classes `path`, `track`, `minor`, `service`, `tertiary`, `secondary`, `primary`), joined within 0.5 m, with bridges and tunnels connected only at their ends. It is rebuilt as tiles load and never calls an external router, so tap-to-walk is instant and works offline.
+The street graph is built from the `transportation` and `transportation_name` layers of the vector tiles already on screen (OpenMapTiles classes `path`, `track`, `minor`, `service`, `tertiary`, `secondary`, `primary`), joined within 0.5 m, with bridges and tunnels connected only at their ends. It is rebuilt as tiles load and never calls an external router, so tap-to-walk is instant and works offline. An unfinished walked path is journey state: stopping, reloading or rewinding preserves it; stepping into a place promotes it to a routed journey leg. Walked roads draws both that saved path and completed legs.

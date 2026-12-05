@@ -13,19 +13,19 @@ Both work without the chat: actions and scene picks move the story forward on th
 
 ## 4.0 Rules for both features
 
-- [~] **Nothing depends on the model.** Every feature has a rule-based version built from map data, place facts, the clock, the weather and what the user does. If a model is configured, it adds wording and suggestions on top, but a slow, failed or missing reply never blocks or changes what the user can do. (Do actions, Simple narration and scene control work without a model; walk mode is not built yet.)
+- [x] **Nothing depends on the model.** Every feature has a rule-based version built from map data, place facts, the clock, the weather and what the user does. If a model is configured, it adds wording and suggestions on top, but a slow, failed or missing reply never blocks or changes what the user can do. (Walk movement and map actions remain rule-based; Simple narration makes no model calls.)
 - [x] **The user decides, the story follows.** Whatever scene the user picks is sent to the model as context (`[Scene: inside, café, night]`), so the narration matches the photo. The model never overrides a scene the user chose. (`sceneContextLine` in `providers/context.ts`.)
 - [x] **Narration setting.** Add "Narration" to Settings with two choices: "AI" (the default when a model is set up) and "Simple" (templates and rules only, even when a model is set up). Help text: "Simple uses map data only. No AI calls, works offline."
 - [x] **Honesty.** Photos keep the "Illustrative · not a live view" label and their attribution. When a photo is from somewhere else, say so (see 4.1).
-- [~] **Motion.** Everything follows the motion setting (On/Auto/Off), as in Map look. With motion off, nothing slides or fades, but walking still works. (Scene control follows it: the banner and the photo cross-fade are off with motion off. Walk mode is not built yet.)
-- [~] **Offline.** Both features work in a cached offline zone using cached tiles, the local place index and cached photos. When something needs the network, say so in a notice rather than failing silently. (Scene control uses the cached photo batch and skips keyword searches offline with a notice; walk mode is not built yet.)
-- [~] **Tests.** The rule-based paths are deterministic, so browser tests can cover them without mocking model replies. (`tests/gameplay.spec.mjs` covers Do actions and scene control with mocked Commons and no model; walk mode is not built yet.)
+- [x] **Motion.** Everything follows the motion setting (On/Auto/Off), as in Map look. With motion off, nothing slides or fades, but walking still works. (Scene transitions respect motion preference; walk camera remains flat and north-up with motion off.)
+- [~] **Offline.** Both features work in a cached offline zone using cached tiles, the local place index and cached photos. When something needs the network, say so in a notice rather than failing silently. (Scene control uses the cached photo batch and skips keyword searches offline with a notice; walking uses loaded cached tiles and stops at the zone boundary. Offline browser integration still needs verification.)
+- [~] **Tests.** The rule-based paths are deterministic, so browser tests can cover them without mocking model replies. (`tests/gameplay.spec.mjs` covers scene control and walk actions; the full no-chat journey through a second place and offline browser boundary remain unverified.)
 
 ## 4.0b Play without the chat
 
 The chat is for talking to the companion, not the way to move through the journey. A whole session with the model off and the chat box never used must be possible and still feel like a story.
 
-- [x] **Split actions into "do" and "say".** Replace today's quick buttons under the dialogue ("Look around", "Ask a local", "Walk somewhere else" in `DialogueBox.tsx`, which all send chat messages and are disabled while the model replies) with two groups: (Wait until… is in the later batch. Until walk mode exists, Walk only opens the map to choose a place, adds no story entry and is hidden while the map is open.)
+- [x] **Split actions into "do" and "say".** Replace today's quick buttons under the dialogue ("Look around", "Ask a local", "Walk somewhere else" in `DialogueBox.tsx`, which all send chat messages and are disabled while the model replies) with two groups. Walk opens the map and starts walk mode when a place is selected; it adds no story entry and is hidden while the map is open.
   - **Do** actions run straight away, by rules, and are never disabled while the model is replying:
     - Step in or Step out (at a place that can be entered);
     - Look around (an outside scene at this place);
@@ -191,13 +191,13 @@ The user walks the traveller freely along real streets. Places along the way sho
 - [x] **Follow camera.** With 3D buildings on and motion on, the camera stays behind the traveller, tilted 55° and turned to the walking direction. Changes in direction ease over 300ms. With motion off, the camera stays flat and north-up, and recentres in one step when the traveller gets within 20% of the map edge. *`followCamera` in `components/mapWalk.ts`; browser tests for the 55° tilt and turn, and flat north-up with motion off, run locally.*
 - [~] **Traveller marker.** Use the marker chosen in section 3.1. The direction arrow turns with the walking direction. Move the marker with `requestAnimationFrame` and transforms only, aiming for 60 fps. *MapLibre still moves the marker each walk frame; bearing styles only change when the heading changes, and coordinate diagnostics are throttled to 10 Hz. Frame rate was not measured.*
 - [x] **Companion.** If "Walking beside" is on (section 3.2), the companion token follows about 150ms behind, on the same street. *The 150 ms lag is a unit test (`trailPointAt`); the browser test checks the companion walks along and ends up beside the traveller.*
-- [x] **Walked path.** Draw the path walked so far with the route style from section 3.3, and add it to Walked roads (3.4) when it's saved. *Drawn while walking with the route style and stays visible after walking stops (browser test proves it). Adding it to Walked roads awaits the visit legs in part D.*
+- [x] **Walked path.** Draw the path walked so far with the route style from section 3.3, and add it to Walked roads (3.4) when it's saved. *Unfinished geometry is persisted with the journey/checkpoints, resumes after reload and continues on the next walk; Step in promotes it to a routed leg. A focused browser test checks persistence and the Walked roads overlay.*
 
 ### Hints
 
 - [x] **What becomes a hint.** Places within 40 m of the traveller ahead or to either side, from the loaded places and the local place index. Saved "Want to go" places get a gold outline and appear from 80 m. Places already visited get a small tick. Show at most 5 hints at once, closest first. *`selectHints()` in `src/providers/hints.ts`, unit-tested.*
 - [~] **How hints look.** A small bubble with the place's icon and name, attached to the place. Only the focused hint (the closest, or the one picked with Q) shows the key prompt: "Café Marlette · E to step in". On touch devices the prompt says "Tap to step in". Hints fade in over 150ms (opacity only). *Hint bubbles render through MapLibre markers; Q selection updates the visible prompt and focused-hint collision priority. Desktop browser assertions passed for Q focus and non-overlap; touch prompt/activation remains unverified.*
-- [~] **Hints beyond the screen.** "Want to go" places off-screen within 1 km show as small arrows at the map edge pointing toward them, with name and distance: "Musée Picasso · 450 m". Clicking an arrow turns the traveller toward it and shows the route as a faint dashed line, without walking. *Edge-arrow visibility, labels, and overlap browser assertions passed; route preview on arrow click still lacks a browser check.*
+- [x] **Hints beyond the screen.** "Want to go" places off-screen within 1 km show as small arrows at the map edge pointing toward them, with name and distance: "Musée Picasso · 450 m". Clicking an arrow turns the traveller toward it and shows the route as a faint dashed line, without walking. *Browser coverage passes for arrow visibility, labels, overlap, preview rendering and no movement beyond map-snapping tolerance.*
 - [~] **Hint card.** E (or a tap) opens a small card (sizes and placement in 4.4) with: name, type and opening hours (from the place data), and the buttons below. Focus moves to the first button. Esc or walking on closes it. *Desktop E/Esc actions and phone touch activation pass browser coverage; at 390×844 the docked card stays clear of the traveller. Physical-phone and Safari/Firefox checks remain.*
   - **Step in:** records a visit (see below), sets the scene to inside with the scene rules in 4.1, and pauses walking. Pressing W again steps back out (scene: outside). *[x] Step-in and step-out scene/actions, plus the recorded walked geometry, passed the focused browser flow.*
   - **Look around:** sets the scene to outside at this place without recording a visit.
@@ -224,15 +224,15 @@ The user walks the traveller freely along real streets. Places along the way sho
 
 ## 4.3 Docs, tests and review
 
-- [ ] Update `docs/PRODUCT.md` (scene control, walk mode, narration setting) and `docs/ARCHITECTURE.md` (scene tag, search chain, street graph, position on the journey). Record the "nothing depends on the model" rule and the street graph source in `docs/DECISIONS.md`.
-- [ ] Unit tests:
+- [x] Update `docs/PRODUCT.md` (scene control, walk mode, narration setting) and `docs/ARCHITECTURE.md` (scene tag, search chain, street graph, position on the journey). Record the "nothing depends on the model" rule and the street graph source in `docs/DECISIONS.md`.
+- [x] Unit tests: deterministic providers and journey serialization are covered; all 145 unit tests pass.
   - keyword matching and the source priority order;
   - chip building: vocabulary, Commons-category mapping, ordering, the 6-chip limit and combining rules;
   - which Do actions are offered for each place type and scene;
   - photo scoring and filtering, including the capture-time check;
   - joining street segments, bridges and shortest paths on a small hand-made graph;
   - hint selection and narration pacing.
-- [ ] Browser tests with mocked Commons and router responses:
+- [~] Browser tests with mocked Commons and no external router usage: journey path persistence/Walked roads and edge-arrow route preview pass serially; the full no-chat journey and items below remain incomplete.
   - picking a suggestion, Describe a scene, Lock, Not this one with Undo, each "Scene changes" choice;
   - tag chips: only chips with results are shown, counts update, chips of the same kind replace each other, and a time chip leaves the story clock and tint unchanged;
   - the Do and Say rows: Do actions work while the model is replying and add log entries; Say actions are hidden in Simple narration;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { deleteActiveJourney, loadActiveJourney, saveActiveJourney } from '../storage/journey'
 import { newEntry, starterEntries, STARTER_MESSAGE } from '../storage/messages'
-import type { ChatEntry, JourneyConversation, JourneyLeg, JourneyPosition, JourneyState, JourneyTimeline, MapViewport, NarrativeEvent, Place, SceneTag, StoryBranch, StoryCheckpoint, StoryProgress } from '../types/domain'
+import type { ChatEntry, Coordinates, JourneyConversation, JourneyLeg, JourneyPosition, JourneyState, JourneyTimeline, MapViewport, NarrativeEvent, Place, SceneTag, StoryBranch, StoryCheckpoint, StoryProgress } from '../types/domain'
 import { latestStoryStop } from '../providers/storyFormat'
 import { DEFAULT_PERSONA_ID } from '../providers/config'
 import { SAVED_PLACES_LIMIT } from '../storage/journeyTransfer'
@@ -30,6 +30,7 @@ export function useJourney() {
   const [personaId, setPersonaId] = useState(DEFAULT_PERSONA_ID)
   const [mapViewport, setMapViewport] = useState<MapViewport | null>(null)
   const [walkPosition, setWalkPosition] = useState<JourneyPosition | null>(null)
+  const [walkedPath, setWalkedPath] = useState<Coordinates[]>([])
   const [messages, setMessages] = useState<ChatEntry[]>(starterEntries)
   const [destinationHistory, setDestinationHistory] = useState<Place[]>([])
   const [currentScene, setCurrentScene] = useState(1)
@@ -56,7 +57,7 @@ export function useJourney() {
   const [journeyLoadAttempt, setJourneyLoadAttempt] = useState(0)
 
   function timeline(): JourneyTimeline {
-    return { personaId, currentDestination: selectedPlace, mapViewport, position: walkPosition, destinationHistory, currentScene, sceneTag, scenePhotoId, storyClockOffsetMs, messages, knownPeople, knownEntities, userFacts, narrativeEvents, conversationSummary, storyProgress, legs }
+    return { personaId, currentDestination: selectedPlace, mapViewport, position: walkPosition, destinationHistory, currentScene, sceneTag, scenePhotoId, storyClockOffsetMs, ...(walkedPath.length ? { walkedPath } : {}), messages, knownPeople, knownEntities, userFacts, narrativeEvents, conversationSummary, storyProgress, legs }
   }
 
   function checkpoint(): StoryCheckpoint {
@@ -96,6 +97,7 @@ export function useJourney() {
     setSceneTag(snapshot.sceneTag)
     setScenePhotoId(snapshot.scenePhotoId)
     setStoryClockOffsetMs(snapshot.storyClockOffsetMs ?? 0)
+    setWalkedPath(snapshot.walkedPath ?? [])
     setMessages(snapshot.messages)
     setNarrativeEvents(snapshot.narrativeEvents)
     setKnownPeople(snapshot.knownPeople)
@@ -117,6 +119,7 @@ export function useJourney() {
     setSceneTag(snapshot.sceneTag)
     setScenePhotoId(snapshot.scenePhotoId)
     setStoryClockOffsetMs(snapshot.storyClockOffsetMs ?? 0)
+    setWalkedPath(snapshot.walkedPath ?? [])
     setNarrativeEvents(snapshot.narrativeEvents)
     setKnownPeople(snapshot.knownPeople)
     setKnownEntities(snapshot.knownEntities)
@@ -139,6 +142,7 @@ export function useJourney() {
       setSelectedPlace(restored.currentDestination)
       setMapViewport(restored.mapViewport ?? null)
       setWalkPosition(restored.position ?? null)
+      setWalkedPath(restored.walkedPath ?? [])
       setDestinationHistory(restored.destinationHistory)
       setCurrentScene(restored.currentScene)
       setSceneTag(restored.sceneTag)
@@ -196,7 +200,7 @@ export function useJourney() {
     if (skipDebouncedSave.current) { skipDebouncedSave.current = false; return }
     window.clearTimeout(pendingSave.current)
     pendingSave.current = window.setTimeout(flushSave, 400)
-  }, [journeyReady, mapViewport, messages, storyClockOffsetMs, walkPosition])
+  }, [journeyReady, mapViewport, messages, storyClockOffsetMs, walkPosition, walkedPath])
 
   // Do not lose a pending debounced save when the tab is hidden, closed or the hook unmounts.
   useEffect(() => {
@@ -217,6 +221,7 @@ export function useJourney() {
     setSelectedPlace(journey.currentDestination)
     setMapViewport(journey.mapViewport ?? null)
     setWalkPosition(journey.position ?? null)
+    setWalkedPath(journey.walkedPath ?? [])
     setDestinationHistory(journey.destinationHistory)
     setCurrentScene(journey.currentScene)
     setSceneTag(journey.sceneTag)
@@ -244,6 +249,7 @@ export function useJourney() {
     setSelectedPlace(journey.currentDestination)
     setMapViewport(journey.mapViewport ?? null)
     setWalkPosition(null)
+    setWalkedPath([])
     setDestinationHistory(journey.destinationHistory)
     setCurrentScene(journey.currentScene)
     setSceneTag(journey.sceneTag)
@@ -396,5 +402,7 @@ export function useJourney() {
     toggleSavedPlace,
     walkPosition,
     setWalkPosition,
+    walkedPath,
+    setWalkedPath,
   }
 }

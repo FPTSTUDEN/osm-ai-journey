@@ -172,6 +172,8 @@ export type JourneyTimeline = {
   scenePhotoId?: string
   /** Elapsed story time from the device clock, shared by walking and explicit waits. */
   storyClockOffsetMs?: number
+  /** Unfinished walked geometry, retained until a visit turns it into a journey leg. */
+  walkedPath?: Coordinates[]
   messages: ChatEntry[]
   knownPeople: string[]
   knownEntities: string[]

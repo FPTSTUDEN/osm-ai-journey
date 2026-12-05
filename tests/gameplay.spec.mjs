@@ -903,10 +903,20 @@ test('walk mode: after a reload the traveller stands where they stopped walking'
   const stoppedAt = await traveller.getAttribute('data-coordinates')
   // The journey is saved (debounced 400 ms) before reloading.
   await page.waitForTimeout(1000)
+  const stoppedPathLength = await page.locator('.map-canvas').getAttribute('data-walked-path-length')
+  expect(Number(stoppedPathLength)).toBeGreaterThan(1)
+  await page.evaluate(() => {
+    const key = 'osm-ai-journey.settings.v1'
+    const settings = JSON.parse(localStorage.getItem(key) ?? '{}')
+    localStorage.setItem(key, JSON.stringify({ ...settings, mapStyle: { ...settings.mapStyle, walkedRoads: true } }))
+  })
 
   await page.reload()
   await page.locator('.story-dock button').nth(0).click()
+  const mapCanvas = page.locator('.map-canvas')
   await expect(page.locator('.map-canvas .traveller-map-marker')).toHaveAttribute('data-coordinates', stoppedAt, { timeout: 30_000 })
+  await expect(mapCanvas).toHaveAttribute('data-walked-path-length', stoppedPathLength)
+  await expect(mapCanvas).toHaveAttribute('data-walked-roads-feature-count', '1')
   // Walking again starts from there, not from the café.
   await actions.getByRole('button', { name: 'Walk', exact: true }).click()
   await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
@@ -916,6 +926,10 @@ test('walk mode: after a reload the traveller stands where they stopped walking'
   const distance = (a, b) => Math.hypot((a[0] - b[0]) * 91_000, (a[1] - b[1]) * 111_000)
   expect(distance(resumed, stopped)).toBeLessThan(5)
   expect(distance(stopped, cafe)).toBeGreaterThan(10)
+
+  await page.keyboard.down('w')
+  await expect.poll(async () => Number(await mapCanvas.getAttribute('data-walked-path-length')), { timeout: 10_000 }).toBeGreaterThan(Number(stoppedPathLength))
+  await page.keyboard.up('w')
 })
 
 test('walk mode: edge arrows appear for saved places off-screen', async ({ page }) => {
@@ -951,6 +965,14 @@ test('walk mode: edge arrows appear for saved places off-screen', async ({ page 
   await expect(edgeArrow).toContainText(/Test Café/)
   await expect(edgeArrow).toContainText(/m/)
   await expectWalkOverlaysDoNotOverlap(page)
+
+  const atPreview = await traveller.getAttribute('data-coordinates')
+  await edgeArrow.click()
+  await expect(mapCanvas).toHaveAttribute('data-faint-route-length', /[2-9]\d*/)
+  await expect(mapCanvas).not.toHaveAttribute('data-walk-route', /,/)
+  const [beforeLng, beforeLat] = atPreview.split(',').map(Number)
+  const [afterLng, afterLat] = (await traveller.getAttribute('data-coordinates')).split(',').map(Number)
+  expect(Math.hypot((afterLng - beforeLng) * 90_000, (afterLat - beforeLat) * 111_000)).toBeLessThan(2)
 
   // Esc stops walking and leaves the map open.
   await page.locator('.map-header').getByRole('button', { name: 'Walking' }).focus()

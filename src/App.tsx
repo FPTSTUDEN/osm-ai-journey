@@ -61,7 +61,7 @@ function App() {
     checkpoint, forkAt, switchBranch, applyJourney: applyJourneyState,
     resetJourney: resetJourneyState, snapshot: journeySnapshot, deleteJourney: deleteSavedJourney,
     appendArrival, appendLeg, legs, savedPlaces, toggleSavedPlace,
-    walkPosition, setWalkPosition, storyClockOffsetMs, setStoryClockOffsetMs,
+    walkPosition, setWalkPosition, walkedPath, setWalkedPath, storyClockOffsetMs, setStoryClockOffsetMs,
   } = useJourney()
   const appSettings = useAppSettings(showSettings, companionArtInputRef, personaId)
   const { settings, setSettings, connectionState, connectionMessage, checkLlmConnection, changeProvider, companionImageUrl, companionArtError, uploadCompanionArt, removeCompanionArt } = appSettings
@@ -177,7 +177,6 @@ function App() {
   })
   const { llmState, llmError, animatedEntryId, summaryState } = chat
 const [route, setRoute] = useState<WalkingRoute | null>(null)
-const [walkedPath, setWalkedPath] = useState<Coordinates[]>([])
 const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
   const [routeState, setRouteState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [routeMessage, setRouteMessage] = useState('')
@@ -643,6 +642,7 @@ const [pendingDestination, setPendingDestination] = useState<Place | null>(null)
           narrationMode={narrationMode}
           onWalkPosition={onWalkPosition}
           walkPosition={walkPosition}
+          walkedPath={walkedPath}
           onWalkedPath={onWalkedPath}
           onHintStepIn={onHintStepIn}
           onHintLookAround={onHintLookAround}

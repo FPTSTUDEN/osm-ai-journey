@@ -25,6 +25,7 @@ const COMPANION_LAG_MS = 150
 
 type Options = {
   start: LngLat
+  initialPath?: LngLat[]
   motionEnabled: () => boolean
   /** 3D buildings on: the camera follows the traveller, tilted and turned to the walking direction. */
   buildings3d: () => boolean
@@ -203,8 +204,8 @@ export function startMapWalk(map: MapLibreMap, options: Options): { stop: () => 
   // Traveller position history with timestamps, so the companion can trail ~150 ms behind.
   const trail: TrailPoint[] = []
   let pendingStoryClockMs = 0
-  // The path walked so far, drawn on the map while walking (not saved yet).
-  const path: LngLat[] = []
+  // The path walked so far, including any unfinished path restored from the journey.
+  const path: LngLat[] = [...(options.initialPath ?? [])]
   // How long the last graph rebuild took, in milliseconds. Used to decide whether to defer
   // the rebuild off the main thread (TODO-gameplay.md 4.2 "Update as the user walks").
   let graphBuildMs = 0
@@ -716,7 +717,7 @@ let helpReOffered = false
       document.removeEventListener('focusin', onFocusIn)
       map.off('idle', scheduleRebuild)
       map.off('sourcedata', onSourceData)
-      // Hand back where the traveller stopped so the journey can save it (the walked path isn't saved yet).
+      // Hand back where the traveller stopped; the accumulated path is already saved through onPath.
       const final = position && graph ? positionPoint(graph, position) : null
       const finalStreet = position && graph ? streetNameAt(graph, position) : undefined
       options.onWalkStopped?.(final ? { coordinates: final.coordinates, bearing: final.bearing, streetName: finalStreet ?? '' } : null)

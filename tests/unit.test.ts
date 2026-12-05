@@ -398,18 +398,20 @@ test('a leg created from a walked path keeps its geometry through journey export
     currentScene: 2,
     messages: [{ id: 'm1', role: 'user' as const, text: 'hello', createdAt: '2026-01-01T00:00:00.000Z' }],
     knownPeople: [], knownEntities: [], userFacts: [], narrativeEvents: [],
-    conversationSummary: '', storyProgress: null, legs: [leg],
+    conversationSummary: '', storyProgress: null, legs: [leg], walkedPath: [[2.35, 48.85], [2.351, 48.851]],
   }
   const restored = parseJourneyJson(JSON.parse(journeyJson(journey)))
   assert.equal(restored.legs?.length, 1)
   assert.equal(restored.legs?.[0].routed, true)
   assert.deepEqual(restored.legs?.[0].geometry, walkedPath)
+  assert.deepEqual(restored.walkedPath, journey.walkedPath)
   assert.equal(restored.legs?.[0].from?.id, 'cafe-a')
   assert.equal(restored.legs?.[0].to?.id, 'cafe-b')
   // Both ends of the leg count as visited for hint ticks.
   const visited = new Set<string>()
   for (const l of restored.legs ?? []) { if (l.from) visited.add(l.from.id); if (l.to) visited.add(l.to.id) }
   assert.deepEqual([...visited], ['cafe-a', 'cafe-b'])
+  assert.throws(() => parseJourneyJson({ ...journey, walkedPath: [[181, 48.85]] }), /invalid walked path/)
 })
 
 test('journey export round-trips the saved walk position, scene and story clock', () => {

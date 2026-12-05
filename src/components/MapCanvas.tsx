@@ -90,6 +90,8 @@ type MapCanvasProps = {
   /** Where the traveller stopped walking (saved with the journey). The traveller marker stands here instead of at the
    * place, and walk mode starts from here. */
   walkPosition?: { coordinates: Coordinates; bearing: number; streetName: string } | null
+  /** Unfinished path retained with the journey, including after reload. */
+  walkedPath?: Coordinates[]
   /** Hint card actions (TODO-gameplay.md 4.2 "Hint card"). */
   onHintStepIn?: (place: Place) => void
   onHintLookAround?: (place: Place) => void
@@ -589,7 +591,8 @@ function selectedPlaceLabelOverlaps(map: MapLibreMap, place: Place, offset: [num
   return map.queryRenderedFeatures(bounds, { layers: symbolLayers }).some((feature) => Object.values(feature.properties ?? {}).some((value) => typeof value === 'string' && value === place.name))
 }
 
-export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase, storyClockOffsetMs = 0, walking = false, walkPaused = false, onWalkStart, onWalkStop, onWalkNotice, onStoryClockAdvance, onWalkPosition, walkPosition, onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath, onNarrationHints, onNarrationPosition, walkSpeed, narrationMode = 'ai', zoneBounds, isOffline }: MapCanvasProps) {
+export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelected, onPlacesLoaded, onMapStatusChange, selectedPlace, initialViewport, onViewportChange, route, localArchive, legs, flyToLegsSignal, offlineZone, zoneEditing, onZoneBoundsChange, savedPlaces, highlights, highlightFocusId = null, onHighlightHover, onBoundsChange, look, travellerMarker, companionMarker, routeStyle, routeColor, visitedMarkers, visitedPhotoUrls = {}, placeIcons, labelLanguage, labelDensity, fogOfWar, searchResults = [], walkedRoads, roadEmphasis, companionPersonaId, companionName, companionColor, companionSpriteUrl, onCompanionTalk, onHideCompanion,     highlightSuggestedBy, highlightColor,   dayPhase, storyClockOffsetMs = 0, walking = false, walkPaused = false, onWalkStart, onWalkStop, onWalkNotice, onStoryClockAdvance, onWalkPosition, walkPosition, walkedPath = [], onHintStepIn, onHintLookAround, onHintAsk, onHintSave, onWalkedPath, onNarrationHints, onNarrationPosition, walkSpeed, narrationMode = 'ai', zoneBounds, isOffline }: MapCanvasProps) {
+  const savedWalkedPath = walking ? null : walkedPath
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -1037,6 +1040,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const start = walkPosition?.coordinates ?? markerRef.current?.getLngLat().toArray() as [number, number] | undefined ?? selectedPlace.coordinates
     const control = startMapWalk(map, {
       start: start ?? selectedPlace.coordinates,
+      initialPath: walkedPath,
       motionEnabled: () => motionEnabledRef.current,
       buildings3d: () => Boolean(lookRef.current?.buildings3d),
       travellerElement: () => markerRef.current?.getElement(),
@@ -1162,6 +1166,20 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       if (map.getSource(sourceId)) map.removeSource(sourceId)
     }
   }, [styleGeneration])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleReadyRef.current || walking) return
+    const source = map.getSource('walked-path') as maplibregl.GeoJSONSource | undefined
+    if (!source) return
+    containerRef.current?.setAttribute('data-walked-path-length', String(walkedPath.length))
+    source.setData({
+      type: 'FeatureCollection',
+      features: walkedPath.length > 1
+        ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: walkedPath } }]
+        : [],
+    })
+  }, [walkedPath, walking, styleGeneration])
 
   // Draw chevrons at junctions ahead while walking.
   useEffect(() => {
@@ -1311,6 +1329,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     const sourceId = 'faint-route'
     const layerId = 'faint-route-line'
     if (faintRoute) {
+      map.getContainer().dataset.faintRouteLength = String(faintRoute.length)
       if (!map.getSource(sourceId)) {
         map.addSource(sourceId, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
       }
@@ -1336,10 +1355,12 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
         })
       }
     } else {
+      delete map.getContainer().dataset.faintRouteLength
       if (map.getLayer(layerId)) map.removeLayer(layerId)
       if (map.getSource(sourceId)) map.removeSource(sourceId)
     }
     return () => {
+      delete map.getContainer().dataset.faintRouteLength
       if (map.getLayer(layerId)) map.removeLayer(layerId)
       if (map.getSource(sourceId)) map.removeSource(sourceId)
     }
@@ -1768,17 +1789,29 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
     if (!walkedRoads) {
       if (map.getLayer(layerId)) map.removeLayer(layerId)
       if (map.getSource(sourceId)) map.removeSource(sourceId)
+      delete map.getContainer().dataset.walkedRoadsFeatureCount
       return
     }
 
+    const savedPathFeature = savedWalkedPath && savedWalkedPath.length > 1
+      ? [{
+          type: 'Feature' as const,
+          properties: { legId: 'unfinished-walk' },
+          geometry: { type: 'LineString' as const, coordinates: savedWalkedPath },
+        }]
+      : []
     const data = {
       type: 'FeatureCollection' as const,
-      features: routedLegs.map((leg) => ({
-        type: 'Feature' as const,
-        properties: { legId: leg.id },
-        geometry: { type: 'LineString' as const, coordinates: leg.geometry! },
-      })),
+      features: [
+        ...routedLegs.map((leg) => ({
+          type: 'Feature' as const,
+          properties: { legId: leg.id },
+          geometry: { type: 'LineString' as const, coordinates: leg.geometry! },
+        })),
+        ...savedPathFeature,
+      ],
     }
+    map.getContainer().dataset.walkedRoadsFeatureCount = String(data.features.length)
     const source = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined
     if (source) source.setData(data)
     else map.addSource(sourceId, { type: 'geojson', data })
@@ -1812,7 +1845,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
       if (walkedRoadFrameRef.current !== null) cancelAnimationFrame(walkedRoadFrameRef.current)
       walkedRoadFrameRef.current = null
     }
-  }, [legs, walkedRoads, motionEnabled, styleGeneration])
+  }, [legs, walkedRoads, savedWalkedPath, motionEnabled, styleGeneration])
 
   useEffect(() => {
     const map = mapRef.current
