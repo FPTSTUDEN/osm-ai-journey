@@ -26,6 +26,21 @@
 - [x] Add separate map-cache status and clearing controls alongside the app cache; clear map indexes and mark affected zones incomplete.
 - [x] Enlarge the map panel and make offline-zone tools collapsible so they do not obscure the map.
 
+### Cold-start offline walking
+
+- [ ] **Start a walk from a cold offline launch.** After a traveller has cached a ready offline zone, they can close the app, reopen it with no connection, open the map and start walking on streets covered by that cache.
+  - **Intent:** Opening the map offline shows whether the saved zone is ready for walking and which area it covers; the traveller explicitly starts walking and can see the edge where it will stop.
+  - **Control:** Never start walking or move the traveller automatically. Keep the existing Walk action; stop at the cached-zone boundary with "End of your offline map." If saved tiles or the street graph are unavailable, explain why and keep the traveller's saved position unchanged.
+  - **Without AI, offline and without typing:** The flow uses only local zone metadata, cached vector tiles and the local street graph. It makes no model calls and requires no chat input. If the browser has discarded cached data, report that state instead of claiming offline readiness.
+  - **Honesty:** Distinguish a ready saved cache from an uncached view or a cache that is incomplete/unavailable. Show the cached boundary as an estimate of tile coverage, not a promise that every road or place is present.
+  - **Motion off:** The coverage cue and boundary remain legible without animation; starting and stopping walking work as usual.
+  - **Phone:** At 390×844, keep the readiness cue and boundary visible within the map sheet, clear of the dialogue box, status pill and traveller marker.
+  - **Keyboard and screen reader:** Walk remains explicitly keyboard-operable. Announce readiness or a cache problem politely without taking focus; expose the boundary/readiness cue with a concise accessible name.
+  - **Pattern:** Reuse the map's existing WalkStatus/status-pill and Notice patterns; don't add a persistent dashboard or a new pattern.
+  - **Story:** Opening the map and reporting cache state add no story entry. Actual walking continues to advance the story clock and persist the walk position/path with journey checkpoints.
+  - **Cost:** An offline launch and walk make no network requests. Inspect local cache metadata and use only already-cached tiles; do not silently fetch missing tiles.
+  - **Done:** Browser-test a real cache populated through the existing cache flow, reload with the browser offline, and walk within the cached street graph to the boundary. Check readiness, cached-tile use, boundary stop, unchanged saved position when required data is missing, zero network/model requests, and desktop (1440×900) and phone (390×844) layout.
+
 ## 2. Highlight the complete journey on the map
 
 - [x] Persist each confirmed destination transition as a journey leg, including its endpoints, route status, and routed geometry when available. (`JourneyLeg`, `useJourney.appendLeg`, migrated in `journey.ts`/`journeyTransfer.ts`)
