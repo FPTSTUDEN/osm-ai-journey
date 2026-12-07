@@ -341,7 +341,8 @@ test('scene control: a failed replacement keeps the previous photo and explains 
 })
 
 test('a chat-free session: scene picks and Do actions move the story with no model calls', async ({ page }) => {
-  const requests = await arriveAtCafe(page)
+  test.setTimeout(120_000)
+  const requests = await arriveAtCafe(page, { at: parisCafe })
   await page.getByRole('button', { name: 'Toggle settings' }).click()
   await page.getByRole('radio', { name: 'Simple' }).check()
   await page.getByRole('button', { name: 'Close settings' }).click()
@@ -356,7 +357,59 @@ test('a chat-free session: scene picks and Do actions move the story with no mod
   for (const text of ['The scene: terrace at Test Café.', 'You step into Test Café.', 'You sit down at Test Café.']) {
     await expect(page.getByText(text).first()).toBeAttached()
   }
+
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+  const hint = page.locator('.hint-bubble').first()
+  await page.keyboard.down('w')
+  await expect(hint).toBeVisible({ timeout: 15_000 })
+  await page.keyboard.up('w')
+  await page.keyboard.press('e')
+  const hintCard = page.locator('.hint-card')
+  await expect(hintCard).toBeVisible()
+  const nextPlaceName = await hintCard.locator('.hint-card-name').innerText()
+  await hintCard.getByRole('button', { name: 'Step in' }).click()
+  await expect(page.getByText(`You step into ${nextPlaceName}.`).first()).toBeAttached()
   expect(requests.model).toBe(0)
+})
+
+test('walk mode: stops at the edge of a cached zone when offline', async ({ page }) => {
+  test.setTimeout(120_000)
+  await arriveAtCafe(page, { at: parisCafe })
+  const coordinates = parisCafe.coordinates ?? [Number(parisCafe.lon), Number(parisCafe.lat)]
+  await page.evaluate(async ([lng, lat]) => {
+    const { saveZoneStrict } = await import('/src/storage/offlineZones.ts')
+    const { writeOfflineIndex } = await import('/src/providers/offlineIndex.ts')
+    const { OFFLINE_TILE_CACHE_NAME } = await import('/src/providers/offlineTileCache.ts')
+    const zone = {
+      id: 'walk-offline-boundary-test',
+      label: 'Walk boundary test',
+      viewportDefault: false,
+      bounds: [lng - 0.001, lat - 0.001, lng + 0.001, lat + 0.001],
+      maxZoom: 16,
+      createdAt: new Date().toISOString(),
+      cachedBytes: 1,
+      cachedTileCount: 1,
+      cachedTileUrls: ['https://tiles.test/walk-boundary'],
+      cacheGeneration: 'walk-boundary-test',
+      indexedFeatureCount: 1,
+      status: 'ready',
+    }
+    await saveZoneStrict(zone)
+    await writeOfflineIndex(zone, [{ id: 'walk-start', name: 'Walk start', coordinates: [lng, lat], source: 'map' }], zone.cacheGeneration)
+    const cache = await caches.open(OFFLINE_TILE_CACHE_NAME)
+    await cache.put(zone.cachedTileUrls[0], new Response('cached tile'))
+  }, coordinates)
+  await page.reload()
+
+  const actions = page.getByRole('group', { name: 'Actions' })
+  await actions.getByRole('button', { name: 'Walk', exact: true }).click()
+  await expect(page.locator('.map-canvas[data-walk="ready"]')).toHaveCount(1, { timeout: 60_000 })
+  await page.context().setOffline(true)
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false)
+  await page.keyboard.down('w')
+  await expect(page.locator('.walk-status-pill')).toContainText('End of your offline map.', { timeout: 15_000 })
+  await page.keyboard.up('w')
 })
 
 test('walk mode: the traveller walks the loaded streets with the keys, typing does not move them, Esc stops', async ({ page }) => {
@@ -1026,6 +1079,7 @@ test('walk mode: tap-to-walk walks to a clicked point along the street graph', a
 test('walk mode: rewinding to a checkpoint restores where the traveller stood', async ({ page }) => {
   // Real OpenFreeMap tiles around the café in Tokyo. Visual-novel mode so story stops can be rewound.
   test.setTimeout(210_000)
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await page.evaluate(() => {
     const key = 'osm-ai-journey.settings.v1'

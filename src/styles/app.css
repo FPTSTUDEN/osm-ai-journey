@@ -464,7 +464,7 @@ h1 { font-size: 18px; letter-spacing: -.03em; } h2 { font-size: 19px; letter-spa
 .dialogue-action-say { border: 1px solid #496b5a; background: #12201ca8; color: #d3e2d4; }
 .dialogue-action-say:hover:not(:disabled) { border-color: #9cbd83; color: #e0edbc; }
 .dialogue-action:disabled { cursor: not-allowed; opacity: .45; }
-.dialogue-action-divider { align-self: stretch; flex: 0 0 1px; background: #496b5a; }
+.dialogue-action-divider { align-self: stretch; flex: 0 0 1px; background: #496b5a; pointer-events: none; }
 .narration-mode-note { margin: 0 12px; color: #9bb6a5; font: 10px/1.5 ui-monospace, monospace; }
 .stop-button { border-color: #b88270; color: #f0c2ae; }
 .stop-button:hover { background: #472b26; }

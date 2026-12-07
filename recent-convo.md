@@ -70,4 +70,3 @@ Should I start with step 1?
 > on 2nd thought, having too many commits on pr is acceptable if the heavy tests only run when a whole feature is decided to be completed, thoughts
 
 
-

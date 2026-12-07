@@ -106,7 +106,7 @@ type MapCanvasProps = {
   onWalkedPath?: (path: Coordinates[]) => void
   /** Narration mode: 'ai' sends model calls, 'simple' hides the Ask {companion} button. */
   narrationMode?: 'ai' | 'simple'
-  /** The cached offline zone bounds [west, south, east, north], when a local archive is loaded. */
+  /** Bounds [west, south, east, north] for a loaded local archive or ready cached zone. */
   zoneBounds?: [number, number, number, number] | null
   /** True when there's no network connection. Walking stops at the zone edge when offline. */
   isOffline?: boolean
@@ -650,7 +650,7 @@ export const MapCanvas = memo(function MapCanvas({ motionEnabled, onPlaceSelecte
   onViewportChangeRef.current = onViewportChange
   onZoneBoundsChangeRef.current = onZoneBoundsChange
   motionEnabledRef.current = motionEnabled
-  zoneBoundsRef.current = zoneBounds
+  zoneBoundsRef.current = zoneBounds ?? (offlineZone?.status === 'ready' ? offlineZone.bounds : null)
   isOfflineRef.current = isOffline ?? false
   companionMarkerModeRef.current = companionMarker
   onCompanionTalkRef.current = onCompanionTalk
