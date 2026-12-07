@@ -43,6 +43,7 @@ export function placeFromFeature(feature: { id?: string | number; properties?: R
     osmType,
     osmId,
     wikidataId,
+    city: firstText(properties, ['city', 'addr:city']) || undefined,
     wikipediaTitle,
     openingHours: firstText(properties, ['opening_hours']) || undefined,
     coordinates: [coordinates[0], coordinates[1]],

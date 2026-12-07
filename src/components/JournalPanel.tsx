@@ -40,7 +40,7 @@ export function JournalPanel({ events, legs, isOpen, onClose, onFitJourney, save
           {onFitJourney && <button type="button" className="journey-fit-button" onClick={onFitJourney}>Fit map</button>}
         </div>
         <ol className="journey-legs-list">
-          {legs.map((leg, index) => <li key={leg.id} className={index === legs.length - 1 ? 'journey-leg journey-leg-current' : 'journey-leg'}>
+          {legs.map((leg, index) => <li key={leg.id} className={index === legs.length - 1 ? 'journey-leg journey-leg-current' : 'journey-leg'} data-geometry-points={leg.geometry?.length ?? 0}>
             <span className="journey-leg-marker" aria-hidden="true">{index + 1}</span>
             <div>
               <strong>{leg.to.name}</strong>

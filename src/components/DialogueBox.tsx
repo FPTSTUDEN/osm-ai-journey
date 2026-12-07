@@ -10,6 +10,8 @@ import { placeFilterById } from '../providers/placeFilters'
 import type { DoAction } from '../providers/journeyActions'
 import type { NarrationMode } from '../types/domain'
 import { SceneLabel } from './SceneLabel'
+import { WaitUntilMenu } from './WaitUntilMenu'
+import type { WaitTarget } from '../providers/storyClock'
 
 type DialogueBoxProps = {
   entries: ChatEntry[]
@@ -42,6 +44,7 @@ type DialogueBoxProps = {
   onShowSuggestedPlaces: (filterId: string, suggestedBy: string, suggestedColor: string) => void
   doActions: DoAction[]
   onDoAction: (action: DoAction) => void
+  onWaitUntil: (target: WaitTarget) => void
   onSayAction: (prompt: string) => void
   narrationMode: NarrationMode
   canTalk: boolean
@@ -52,6 +55,10 @@ type DialogueBoxProps = {
   sceneChips?: ReactNode
   scenePanelOpen: boolean
   onToggleScenePanel: () => void
+  walking: boolean
+  phoneViewport: boolean
+  walkDialogueExpanded: boolean
+  onWalkDialogueExpandedChange: (expanded: boolean) => void
 }
 
 type SkippedContent = { id: string; label: string; text: string; type: 'dialogue' | 'narration' | 'scene' | 'event' | 'action' }
@@ -113,6 +120,7 @@ export function DialogueBox({
   onShowSuggestedPlaces,
   doActions,
   onDoAction,
+  onWaitUntil,
   onSayAction,
   narrationMode,
   canTalk,
@@ -121,6 +129,10 @@ export function DialogueBox({
   sceneChips,
   scenePanelOpen,
   onToggleScenePanel,
+  walking,
+  phoneViewport,
+  walkDialogueExpanded,
+  onWalkDialogueExpandedChange,
 }: DialogueBoxProps) {
   const [expanded, setExpanded] = useState(false)
   const [showConversationManager, setShowConversationManager] = useState(false)
@@ -128,6 +140,7 @@ export function DialogueBox({
   const [revealCompleteId, setRevealCompleteId] = useState<string | null>(null)
   const [revealedLength, setRevealedLength] = useState(0)
   const revealStart = useRef<{ id: string; at: number } | null>(null)
+  const focusComposerAfterExpand = useRef(false)
   const latestEntry = entries.at(-1)
   const progress = storyProgress ?? latestStoryStop(entries)
   const allStops = storyStops(entries)
@@ -136,18 +149,25 @@ export function DialogueBox({
   const activeSpeaker = activeEntry?.role === 'assistant' ? speakerFor(activeEntry) : null
   const visibleEntries = expanded || presentationMode === 'chat'
     ? entries
-    : presentationMode === 'visual-novel' && progress
-      ? entries.filter((entry) => entry.id === progress.entryId)
+    : presentationMode === 'visual-novel' && storyProgress
+      ? entries.filter((entry) => entry.id === storyProgress.entryId)
       : entries.slice(-1)
   const canMovePrevious = activeStopIndex > 0
   const canMoveNext = activeStopIndex >= 0 && activeStopIndex < allStops.length - 1
   const skipped = skippedContent(entries, progress)
   const suggestedFilter = latestEntry?.role === 'assistant' && latestEntry.storyTurn?.highlight ? placeFilterById(latestEntry.storyTurn.highlight) : null
   const reduceMotion = !motionEnabled
+  const phoneWalkCollapsed = walking && phoneViewport && !walkDialogueExpanded
   const isTyping = llmState === 'loading' && !entries.some((entry) => entry.id === animatedEntryId && entry.text)
   // A reply is finished once streaming stopped and the typewriter has shown all of it.
   const replyFinished = llmState !== 'loading' && latestEntry?.role === 'assistant'
     && (reduceMotion || latestEntry.id !== animatedEntryId || revealCompleteId === latestEntry.id || revealedLength >= latestEntry.text.length)
+
+  useEffect(() => {
+    if (!walkDialogueExpanded || !focusComposerAfterExpand.current) return
+    composerInputRef.current?.focus()
+    focusComposerAfterExpand.current = false
+  }, [composerInputRef, walkDialogueExpanded])
 
   useEffect(() => {
     if (!latestEntry || latestEntry.role !== 'assistant' || latestEntry.id !== animatedEntryId || reduceMotion || revealCompleteId === latestEntry.id) {
@@ -167,7 +187,8 @@ export function DialogueBox({
 
   useEffect(() => {
     if (!latestEntry || latestEntry.role !== 'assistant' || latestEntry.id !== animatedEntryId || revealCompleteId === latestEntry.id || reduceMotion) return
-    const complete = () => {
+    const complete = (event: Event) => {
+      if (event.type === 'keydown' && event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable="true"],[contenteditable=""]')) return
       setRevealCompleteId(latestEntry.id)
       setRevealedLength(latestEntry.text.length)
     }
@@ -216,7 +237,7 @@ export function DialogueBox({
   }
 
   return (
-    <section className="journey-panel dialogue-panel">
+    <section className="journey-panel dialogue-panel" data-walk-dialogue-expanded={walking && phoneViewport ? String(walkDialogueExpanded) : undefined}>
       {sceneChips && <div className="dialogue-scene-chips">{sceneChips}</div>}
       <header className="dialogue-heading">
         <div className="dialogue-nameplate">
@@ -238,10 +259,11 @@ export function DialogueBox({
           </div>}
           <button type="button" className="log-toggle" aria-expanded={showConversationManager} onClick={() => setShowConversationManager(true)}>Conversations · {conversations.length}</button>
           <button type="button" className="log-toggle" aria-expanded={expanded} onClick={() => setExpanded((open) => !open)}>{expanded ? 'Close log' : 'Log'}</button>
+          {walking && phoneViewport && <button type="button" className="walk-dialogue-toggle" aria-expanded={walkDialogueExpanded} aria-label={walkDialogueExpanded ? 'Collapse dialogue and resume walking' : 'Expand dialogue and pause walking'} onClick={() => onWalkDialogueExpandedChange(!walkDialogueExpanded)}>{walkDialogueExpanded ? 'Collapse' : 'Expand'}</button>}
         </div>
       </header>
       <StoryMessageList
-        entries={visibleEntries}
+        entries={phoneWalkCollapsed ? entries.slice(-1) : visibleEntries}
         mode={presentationMode}
         speakerFor={speakerFor}
         animatedEntryId={revealCompleteId === latestEntry?.id ? null : animatedEntryId}
@@ -251,16 +273,31 @@ export function DialogueBox({
         expanded={expanded}
         storyProgress={progress}
         onAdvance={() => { if (!expanded) moveProgress(1) }}
+        onClickCapture={phoneWalkCollapsed ? (event) => {
+          if (event.target instanceof HTMLElement && event.target.closest('button,a,input,textarea,select,[contenteditable="true"]')) return
+          event.preventDefault()
+          event.stopPropagation()
+          onWalkDialogueExpandedChange(true)
+        } : undefined}
       />
       {llmState === 'error' && <div className="dialogue-error" role="alert"><p className="provider-error">{llmError}</p><button type="button" onClick={onRetry}>Retry</button></div>}
       {replyFinished && presentationMode !== 'chat' && <div className="dialogue-continue-row" aria-hidden="true"><span className="dialogue-continue" /></div>}
       {/* Re-keyed when a reply finishes, so the chips appear one after another instead of jumping while text streams. */}
       <div className="dialogue-action-row">
         <div className="dialogue-action-group" role="group" aria-label="Actions">
-          {doActions.map((action) => <button key={action.type} type="button" className="dialogue-action dialogue-action-do" onClick={() => onDoAction(action)}><Icon name={action.type === 'look-around' ? 'eye' : action.type === 'step-in' || action.type === 'step-out' ? 'door' : action.type === 'sit-down' || action.type === 'stand-up' ? 'seat' : 'walk'} size={15} />{action.label}</button>)}
+          {doActions.map((action) => action.type === 'wait'
+            ? <WaitUntilMenu key={action.type} label={action.label} icon="sun" buttonClassName="dialogue-action dialogue-action-do" onSelect={onWaitUntil} />
+            : <button key={action.type} type="button" className={`dialogue-action dialogue-action-do ${action.active ? 'is-active' : ''}`} aria-pressed={action.active === undefined ? undefined : action.active} onClick={() => onDoAction(action)}><Icon name={action.type === 'look-around' ? 'eye' : action.type === 'step-in' || action.type === 'step-out' ? 'door' : action.type === 'sit-down' || action.type === 'stand-up' ? 'seat' : 'walk'} size={15} />{action.label}</button>)}
         </div>
         {canTalk && <><span className="dialogue-action-divider" aria-hidden="true" /><div className="dialogue-action-group" role="group" aria-label="Talk">
-          <button type="button" className="dialogue-action dialogue-action-say" disabled={llmState === 'loading'} onClick={() => onSayAction(destinationName ? `Tell me about ${destinationName}.` : 'What should we do next?')}><Icon name="chat" size={15} />Ask {speakerFor(latestEntry).name}</button>
+            <button type="button" className="dialogue-action dialogue-action-say" disabled={llmState === 'loading'} onClick={() => {
+              if (walking && phoneViewport) {
+                focusComposerAfterExpand.current = true
+                onWalkDialogueExpandedChange(true)
+              } else {
+                onSayAction(destinationName ? `Tell me about ${destinationName}.` : 'What should we do next?')
+              }
+            }}><Icon name="chat" size={15} />Ask {speakerFor(latestEntry).name}</button>
           <button type="button" className="dialogue-action dialogue-action-say" disabled={llmState === 'loading'} onClick={() => onSayAction(destinationName ? `Ask a local about ${destinationName}.` : 'Ask a local for a suggestion.')}><Icon name="chat" size={15} />Ask a local</button>
         </div></>}
       </div>

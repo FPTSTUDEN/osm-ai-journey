@@ -1,5 +1,6 @@
-import type { JourneyConversation, JourneyLeg, JourneyState, JourneyTimeline, Place, StoryBranch, StoryProgress } from '../types/domain'
+import type { Coordinates, JourneyConversation, JourneyLeg, JourneyState, JourneyTimeline, Place, StoryBranch, StoryProgress } from '../types/domain'
 import { DEFAULT_PERSONA_ID } from '../providers/config'
+import { normalizeStoryClockOffset } from '../providers/storyClock'
 import { normalizeMessages } from './messages'
 
 export function isPlace(value: unknown): value is Place {
@@ -11,6 +12,19 @@ export function isPlace(value: unknown): value is Place {
     && place.coordinates.length === 2
     && place.coordinates.every((coordinate) => typeof coordinate === 'number' && Number.isFinite(coordinate))
     && (place.source === 'map' || place.source === 'online')
+}
+
+export function isCoordinatesPath(value: unknown): value is Coordinates[] {
+  return Array.isArray(value) && value.every((point) => Array.isArray(point)
+    && point.length === 2
+    && typeof point[0] === 'number' && Number.isFinite(point[0]) && point[0] >= -180 && point[0] <= 180
+    && typeof point[1] === 'number' && Number.isFinite(point[1]) && point[1] >= -90 && point[1] <= 90)
+}
+
+function parseWalkedPath(value: unknown): Coordinates[] | undefined {
+  if (value === undefined) return undefined
+  if (!isCoordinatesPath(value)) throw new Error('Journey file has an invalid walked path')
+  return value
 }
 
 function parseLegs(value: unknown): JourneyLeg[] {
@@ -57,6 +71,10 @@ function parseTimeline(value: unknown): JourneyTimeline {
     mapViewport: timeline.mapViewport ?? null,
     destinationHistory: timeline.destinationHistory,
     currentScene: timeline.currentScene,
+    ...(timeline.sceneTag !== undefined ? { sceneTag: timeline.sceneTag } : {}),
+    ...(typeof timeline.scenePhotoId === 'string' ? { scenePhotoId: timeline.scenePhotoId } : {}),
+    ...(timeline.storyClockOffsetMs !== undefined ? { storyClockOffsetMs: normalizeStoryClockOffset(timeline.storyClockOffsetMs) } : {}),
+    ...(timeline.walkedPath !== undefined ? { walkedPath: parseWalkedPath(timeline.walkedPath) } : {}),
     messages,
     knownPeople: timeline.knownPeople,
     knownEntities: timeline.knownEntities,
@@ -65,6 +83,7 @@ function parseTimeline(value: unknown): JourneyTimeline {
     conversationSummary: typeof timeline.conversationSummary === 'string' ? timeline.conversationSummary : '',
     storyProgress,
     legs: parseLegs(timeline.legs),
+    ...(timeline.position !== undefined ? { position: timeline.position } : {}),
   }
 }
 
@@ -147,6 +166,10 @@ export function parseJourneyJson(value: unknown): JourneyState {
     mapViewport: journey.mapViewport ?? null,
     destinationHistory: journey.destinationHistory,
     currentScene: journey.currentScene,
+    ...(journey.sceneTag !== undefined ? { sceneTag: journey.sceneTag } : {}),
+    ...(typeof journey.scenePhotoId === 'string' ? { scenePhotoId: journey.scenePhotoId } : {}),
+    ...(journey.storyClockOffsetMs !== undefined ? { storyClockOffsetMs: normalizeStoryClockOffset(journey.storyClockOffsetMs) } : {}),
+    ...(journey.walkedPath !== undefined ? { walkedPath: parseWalkedPath(journey.walkedPath) } : {}),
     messages,
     knownPeople: journey.knownPeople,
     knownEntities: journey.knownEntities,
@@ -156,6 +179,7 @@ export function parseJourneyJson(value: unknown): JourneyState {
     storyProgress: parseTimeline({ ...journey, storyProgress: journey.storyProgress }).storyProgress ?? null,
     legs: parseLegs(journey.legs),
     branches: parseBranches(journey.branches),
+    ...(journey.position !== undefined ? { position: journey.position } : {}),
     // Left out when empty so files from before this field round-trip unchanged.
     ...(savedPlaces.length ? { savedPlaces } : {}),
     ...(conversations ? { conversations, activeConversationId: journey.activeConversationId ?? conversations[0].id } : {}),

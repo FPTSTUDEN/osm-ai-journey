@@ -45,6 +45,7 @@ export function parseAreaResponse(payload: { elements?: OverpassElement[] }): Pl
       osmType: element.type,
       osmId: String(element.id),
       wikidataId: typeof tags.wikidata === 'string' ? tags.wikidata : undefined,
+      city: typeof tags['addr:city'] === 'string' ? tags['addr:city'] : undefined,
       openingHours: typeof tags.opening_hours === 'string' ? tags.opening_hours : undefined,
       coordinates: [lon, lat],
       source: 'online',

@@ -75,6 +75,7 @@ Before designing a new control, use one of these. Mockups `mockups/01`–`08` sh
 | Dock panel | A place to examine or choose, opened from the dock or a label | Header with eyebrow and serif title, close button, scrolls inside, Escape closes it and returns focus |
 | Do / Say action row | Things the traveller can do here | Do actions run by rules and never wait for the AI; Say actions go to the companion and hide without one |
 | Chips | Quick choices and refinements | Show only chips that lead somewhere, with counts where useful; selected chips get a check |
+| Inline action menu | A few choices attached to a Do action or scene chip | The trigger exposes `aria-expanded` and `aria-controls`; choices stay in the scrollable row, Tab moves through them, Escape closes and returns focus to the trigger |
 | Suggestion card | A ready-made choice with a preview | Only shown when its result already exists; says why it's offered ("Nearby", "Fits the time") |
 | Banner | One timely suggestion | Icon, short message, a primary action and "Stay"; closes after 12 s or on the next action; never takes focus |
 | Notice | Why something didn't happen | One short amber line, e.g. "No photo of the inside nearby; keeping this one" |
@@ -82,6 +83,7 @@ Before designing a new control, use one of these. Mockups `mockups/01`–`08` sh
 | Visual picker | Appearance choices | Preview tiles with a label, as in Map style |
 | Switch | On/off settings | `role="switch"`, with a one-line description |
 | Settings section plus popover | Device preferences | The same state in Settings and in a popover near what it affects; "Reset to defaults" and a "Customised" tag |
+| Status pill | What a mode is doing right now, over the map | Top centre of the map, below the chips; dark glass, 32 px; key caps for keyboard help; help hides after 6 s; amber for a pause or problem; `role="status"`, never takes focus (`WalkStatus`) |
 | Story entry | Something the traveller did | Italic, no speaker, saved with checkpoints so rewinding restores it |
 
 ## 6. Checklist for new UX work

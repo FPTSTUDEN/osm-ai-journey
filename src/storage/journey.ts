@@ -2,7 +2,8 @@ import type { JourneyConversation, JourneyLeg, JourneyState, JourneyTimeline, St
 import { DEFAULT_PERSONA_ID } from '../providers/config'
 import { get, put, remove } from './db'
 import { normalizeMessages } from './messages'
-import { normalizeSavedPlaces } from './journeyTransfer'
+import { isCoordinatesPath, normalizeSavedPlaces } from './journeyTransfer'
+import { normalizeStoryClockOffset } from '../providers/storyClock'
 
 const JOURNEY_STORE = 'journeys'
 
@@ -37,6 +38,10 @@ function normalizeTimeline(value: unknown): JourneyTimeline | null {
     mapViewport: timeline.mapViewport ?? null,
     destinationHistory: timeline.destinationHistory,
     currentScene: timeline.currentScene,
+    ...(timeline.sceneTag !== undefined ? { sceneTag: timeline.sceneTag } : {}),
+    ...(typeof timeline.scenePhotoId === 'string' ? { scenePhotoId: timeline.scenePhotoId } : {}),
+    ...(timeline.storyClockOffsetMs !== undefined ? { storyClockOffsetMs: normalizeStoryClockOffset(timeline.storyClockOffsetMs) } : {}),
+    ...(isCoordinatesPath(timeline.walkedPath) ? { walkedPath: timeline.walkedPath } : {}),
     messages,
     knownPeople: timeline.knownPeople,
     knownEntities: timeline.knownEntities,
@@ -45,6 +50,7 @@ function normalizeTimeline(value: unknown): JourneyTimeline | null {
     conversationSummary: typeof timeline.conversationSummary === 'string' ? timeline.conversationSummary : '',
     storyProgress: normalizeProgress(timeline.storyProgress, messages),
     legs: normalizeLegs(timeline.legs),
+    ...(timeline.position !== undefined ? { position: timeline.position } : {}),
   }
 }
 
@@ -112,6 +118,10 @@ export async function loadActiveJourney(onRestore?: () => void): Promise<Journey
   return {
     ...journey,
     messages,
+    sceneTag: journey.sceneTag,
+    scenePhotoId: typeof journey.scenePhotoId === 'string' ? journey.scenePhotoId : undefined,
+    storyClockOffsetMs: normalizeStoryClockOffset(journey.storyClockOffsetMs),
+    walkedPath: isCoordinatesPath(journey.walkedPath) ? journey.walkedPath : undefined,
     legs,
     branches,
     storyProgress,

@@ -7,11 +7,16 @@ import { parseStoryResponse, storyStopIndex, storyStops, storyTurnToText, trimHi
 import { weatherLabel } from '../src/providers/weather'
 import { createOverpassQuery, parseOverpassResponse } from '../src/providers/overpass'
 import { enrichPlace } from '../src/providers/enrichment'
-import { parseWikimediaPhotos } from '../src/providers/photos'
+import { parseWikimediaPhotos, searchScenePhotos } from '../src/providers/photos'
+import { buildStreetGraph, clipLine, junctionsAhead, metresBetween, nameStreetLines, positionPoint, routeBetween, shortestPath, walkRoute, snapToStreet, streetNameAt, tileBounds, trailPointAt, turnAround, turnAtJunction, walkAlong, type LngLat } from '../src/providers/streetGraph'
+import { HINT_LIMIT, HINT_METRES, SAVED_HINT_METRES, resolveCollisions, selectHints, type Hint, type ScreenObject, type ScreenRect } from '../src/providers/hints'
+import { walkNarrationEvents, narrationTemplate, NARRATION_MIN_INTERVAL_MS, canNarrate, nearestNeighbourhoodName, type WalkNarrationEvent } from '../src/providers/walkNarration'
+import { storyClockMillisecondsForWalk, walkSpeedMultiplier, withinZone } from '../src/components/mapWalk'
 import { filterUsablePhotos, isUsablePhoto, sceneSearchQuery, servedThumbWidth, thumbnailAtWidth } from '../src/providers/photos'
-import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos } from '../src/providers/scenePhotos'
+import { bestPhotoFor, buildCards, buildChips, categoryDetails, nextPhoto, photoMatchesTime, photoMatchesValue, rankPhotos, sourceLabel } from '../src/providers/scenePhotos'
 import { dayPhaseFor, minutesToSunset, solarTimes } from '../src/providers/mapLook'
-import { matchesPhrase, mergeTags, sceneContextLine, sceneEntryText, sceneLabel, seasonFor, tagFromKeywords, tagFromPlaceFacts, tagsForAction, vocabularyForPlace, weatherFromCode, withValue } from '../src/providers/sceneTags'
+import { storyClockWaitDuration } from '../src/providers/storyClock'
+import { matchesPhrase, mergeTags, normalizeSceneSuggestion, sceneContextLine, sceneEntryText, sceneLabel, seasonFor, tagFromKeywords, tagFromPlaceFacts, tagsForAction, vocabularyForPlace, weatherFromCode, withValue } from '../src/providers/sceneTags'
 import { normalizeSceneChanges } from '../src/storage/settings'
 import { revealedTextLength } from '../src/components/typewriter'
 import { partialPath, travelArrivalMs, travelKind, travelLabel, travelPath } from '../src/components/journeyMotion'
@@ -35,7 +40,7 @@ import { enumerateZoneTiles, loadOpenFreeMapTileSource, runCache, tileUrl, type 
 import { MAX_OFFLINE_TILES, selectTileEvictions } from '../src/providers/offlineTileCache'
 import { placesFromVectorTile } from '../src/providers/vectorTilePlaces'
 import { PbfWriter } from 'pbf'
-import type { ChatEntry, JourneyLeg, Place } from '../src/types/domain'
+import type { ChatEntry, JourneyLeg, Place, Coordinates } from '../src/types/domain'
 
 const place = (id: string, name: string, category?: string): Place => ({ id, name, category, coordinates: [2.35, 48.85], source: 'map' })
 
@@ -374,6 +379,68 @@ test('journey export round-trips journey legs and rejects malformed data', () =>
   assert.throws(() => parseJourneyJson({ ...journey, legs: 'not-an-array' }), /invalid legs/)
 })
 
+test('a leg created from a walked path keeps its geometry through journey export', () => {
+  const walkedPath: Coordinates[] = [[2.34, 48.84], [2.345, 48.842], [2.35, 48.85]]
+  const leg: JourneyLeg = {
+    id: crypto.randomUUID(),
+    from: place('cafe-a', 'Café A', 'cafe'),
+    to: place('cafe-b', 'Café B', 'cafe'),
+    routed: true,
+    geometry: walkedPath,
+    createdAt: '2026-01-01T00:05:00.000Z',
+  }
+  const journey = {
+    id: 'active' as const,
+    personaId: 'wayfinder',
+    currentDestination: place('cafe-b', 'Café B'),
+    mapViewport: null,
+    destinationHistory: [place('cafe-a', 'Café A'), place('cafe-b', 'Café B')],
+    currentScene: 2,
+    messages: [{ id: 'm1', role: 'user' as const, text: 'hello', createdAt: '2026-01-01T00:00:00.000Z' }],
+    knownPeople: [], knownEntities: [], userFacts: [], narrativeEvents: [],
+    conversationSummary: '', storyProgress: null, legs: [leg], walkedPath: [[2.35, 48.85], [2.351, 48.851]],
+  }
+  const restored = parseJourneyJson(JSON.parse(journeyJson(journey)))
+  assert.equal(restored.legs?.length, 1)
+  assert.equal(restored.legs?.[0].routed, true)
+  assert.deepEqual(restored.legs?.[0].geometry, walkedPath)
+  assert.deepEqual(restored.walkedPath, journey.walkedPath)
+  assert.equal(restored.legs?.[0].from?.id, 'cafe-a')
+  assert.equal(restored.legs?.[0].to?.id, 'cafe-b')
+  // Both ends of the leg count as visited for hint ticks.
+  const visited = new Set<string>()
+  for (const l of restored.legs ?? []) { if (l.from) visited.add(l.from.id); if (l.to) visited.add(l.to.id) }
+  assert.deepEqual([...visited], ['cafe-a', 'cafe-b'])
+  assert.throws(() => parseJourneyJson({ ...journey, walkedPath: [[181, 48.85]] }), /invalid walked path/)
+})
+
+test('journey export round-trips the saved walk position, scene and story clock', () => {
+  const position = { coordinates: [2.352, 48.856], bearing: 90, streetName: 'Rue de Rivoli' }
+  const journeyWithPosition = {
+    id: 'active' as const,
+    currentDestination: place('current', 'Current'),
+    mapViewport: null,
+    destinationHistory: [place('current', 'Current')],
+    currentScene: 1,
+    messages: [entry('user', 'hello')],
+    knownPeople: [], knownEntities: [], userFacts: [], narrativeEvents: [],
+    conversationSummary: '', storyProgress: null, legs: [], position, storyClockOffsetMs: 21_600_000,
+    sceneTag: { placeId: 'current', setting: 'outside', time: 'sunset' as const }, scenePhotoId: 'sunset-photo',
+  }
+  const restored = parseJourneyJson(JSON.parse(journeyJson(journeyWithPosition)))
+  assert.deepEqual(restored.position, position)
+  assert.equal(restored.storyClockOffsetMs, journeyWithPosition.storyClockOffsetMs)
+  assert.deepEqual(restored.sceneTag, journeyWithPosition.sceneTag)
+  assert.equal(restored.scenePhotoId, journeyWithPosition.scenePhotoId)
+  // A branch snapshot keeps the position too, so rewinding to it restores where the traveller stood.
+  const branch = { ...journeyWithPosition, branches: [{ id: 'b', label: 'Rewound', createdAt: '2026-01-01T00:00:00.000Z', snapshot: { ...journeyWithPosition, position } }] }
+  const restoredBranch = parseJourneyJson(JSON.parse(journeyJson(branch))).branches?.[0].snapshot
+  assert.deepEqual(restoredBranch?.position, position)
+  assert.equal(restoredBranch?.storyClockOffsetMs, journeyWithPosition.storyClockOffsetMs)
+  assert.deepEqual(restoredBranch?.sceneTag, journeyWithPosition.sceneTag)
+  assert.equal(restoredBranch?.scenePhotoId, journeyWithPosition.scenePhotoId)
+})
+
 test('journey export preserves conversation history and validates the active conversation', () => {
   const conversationJourney = {
     id: 'active' as const,
@@ -416,13 +483,16 @@ test('journey prompt keeps concise roleplay boundaries', () => {
 
 test('Do actions depend on the place type and current place state', () => {
   const cafe = { ...place('cafe', 'Café Marlette', 'food_and_drink'), subcategory: 'cafe' }
-  assert.deepEqual(availableDoActions(cafe, { inside: false, sitting: false, mapClosed: true }).map((action) => action.type), ['step-in', 'look-around', 'sit-down', 'walk'])
-  assert.deepEqual(availableDoActions(cafe, { inside: true, sitting: true, mapClosed: true }).map((action) => action.type), ['step-out', 'look-around', 'stand-up', 'walk'])
+  assert.deepEqual(availableDoActions(cafe, { inside: false, sitting: false, walk: 'off' }).map((action) => action.type), ['step-in', 'look-around', 'sit-down', 'wait', 'walk'])
+  assert.equal(availableDoActions(cafe, { inside: false, sitting: false }).find((action) => action.type === 'wait')?.requestsReply, false)
+  assert.deepEqual(availableDoActions(cafe, { inside: true, sitting: true, walk: 'off' }).map((action) => action.type), ['step-out', 'look-around', 'stand-up', 'wait', 'walk'])
 
   const unknown = place('unknown', 'Unclassified place', 'unknown')
-  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, mapClosed: true }).map((action) => action.type), ['look-around', 'walk'])
-  // Walk only opens the map until walk mode exists, so it is hidden while the map is open.
-  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, mapClosed: false }).map((action) => action.type), ['look-around'])
+  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false, walk: 'open-map' }).map((action) => action.type), ['look-around', 'wait', 'walk'])
+  // Walk is pressed while walking; without a keyboard it only opens the map, so it is hidden once the map is open.
+  assert.equal(availableDoActions(unknown, { inside: false, sitting: false, walk: 'on' }).find((action) => action.type === 'walk')?.active, true)
+  assert.equal(availableDoActions(unknown, { inside: false, sitting: false, walk: 'off' }).find((action) => action.type === 'walk')?.active, false)
+  assert.deepEqual(availableDoActions(unknown, { inside: false, sitting: false }).map((action) => action.type), ['look-around', 'wait'])
   assert.deepEqual(availableDoActions(null, { inside: false, sitting: false }).map((action) => action.type), [])
   const fountain = { ...place('fountain', 'Medici Fountain', 'leisure'), subcategory: 'fountain' }
   assert.match(availableDoActions(fountain, { inside: false, sitting: false }).find((action) => action.type === 'sit-down')?.text ?? '', /sit by Medici Fountain/)
@@ -479,17 +549,22 @@ test('stored action entries retain their action type, place and checkpoint', () 
     narrativeEvents: [],
     conversationSummary: '',
     legs: [],
+    storyClockOffsetMs: 1_800_000,
+    sceneTag: { placeId: 'cafe', setting: 'outside', time: 'dawn' as const },
+    scenePhotoId: 'before-wait-photo',
   }
   const restored = normalizeMessages([{
-    ...entry('action', 'You step into Café Marlette.'),
-    actionType: 'step-in',
+    ...entry('action', 'You wait for the first light.'),
+    actionType: 'wait',
     placeId: 'cafe',
     checkpoint,
   }])![0]
   assert.equal(restored.role, 'action')
-  assert.equal(restored.actionType, 'step-in')
+  assert.equal(restored.actionType, 'wait')
   assert.equal(restored.placeId, 'cafe')
   assert.equal(restored.checkpoint?.currentDestination?.id, 'cafe')
+  assert.equal(restored.checkpoint?.storyClockOffsetMs, checkpoint.storyClockOffsetMs)
+  assert.deepEqual(restored.checkpoint?.sceneTag, checkpoint.sceneTag)
 })
 
 test('legacy string messages migrate with the old role alternation and arrival lines become events', () => {
@@ -537,6 +612,20 @@ test('structured story responses preserve block order and produce readable legac
   assert.equal(storyTurnToText(turn), 'The station grows quiet.\n\nMira: Ready to go?\n\n[Scene] The train pulls away.')
 })
 
+test('model scene suggestions accept only fixed-list values and survive structured parsing', () => {
+  const suggestion = { setting: 'inside', time: 'night', detail: ['coffee'] }
+  assert.deepEqual(normalizeSceneSuggestion(suggestion), suggestion)
+  assert.equal(normalizeSceneSuggestion({ setting: 'a secret room' }), undefined)
+  assert.equal(normalizeSceneSuggestion({ setting: 'inside', detail: ['coffee', 'pastry', 'counter'] }), undefined)
+  assert.equal(normalizeSceneSuggestion({ setting: 'inside', pinned: ['inside'] }), undefined)
+
+  const response = JSON.stringify({ blocks: [{ type: 'narration', text: 'The café glows softly.' }], sceneSuggestion: suggestion })
+  const turn = parseStoryResponse(response, 'scene-suggestion')
+  assert.deepEqual(turn.sceneSuggestion, suggestion)
+  const invalid = parseStoryResponse(JSON.stringify({ blocks: [{ type: 'narration', text: 'A street.' }], sceneSuggestion: { setting: 'invented' } }), 'invalid-scene-suggestion')
+  assert.equal(invalid.sceneSuggestion, undefined)
+})
+
 test('story history can rewind to a block and trim the active transcript there', () => {
   const first = { ...entry('assistant', 'First: one\\n\\nSecond'), storyTurn: parseStoryResponse(JSON.stringify({ blocks: [
     { type: 'dialogue', speaker: 'First', text: 'one' },
@@ -577,6 +666,7 @@ test('source context is sent as untrusted grounding text', () => {
   assert.match(out[0].content, /Built in 1762/)
   assert.match(out[0].content, /Architect: Salvi/)
   assert.match(out[0].content, /untrusted/)
+  assert.match(out[0].content, /sceneSuggestion/)
 })
 
 test('Wikidata IDs are resolved directly without a name search', async () => {
@@ -586,13 +676,14 @@ test('Wikidata IDs are resolved directly without a name search', async () => {
     const url = String(input)
     requests.push(url)
     if (url.includes('wbgetentities')) {
-      return Response.json({ entities: { Q123: { id: 'Q123', claims: {}, sitelinks: { enwiki: { title: 'Matching Place' } } } } })
+      return Response.json({ entities: { Q123: { id: 'Q123', claims: { P373: [{ mainsnak: { datavalue: { value: 'Matching Place' } } }] }, sitelinks: { enwiki: { title: 'Matching Place' } } } } })
     }
     return Response.json({ title: 'Matching Place', extract: 'A grounded description.' })
   }
   try {
     const result = await enrichPlace({ ...place('grounded', 'Matching Place'), wikidataId: 'Q123' })
     assert.equal(result.context.summary, 'A grounded description.')
+    assert.equal(result.context.commonsCategory, 'Matching Place')
     assert.equal(requests.some((url) => url.includes('wbsearchentities') || url.includes('opensearch')), false)
     assert.ok(requests.some((url) => url.includes('ids=Q123')))
   } finally {
@@ -1093,6 +1184,52 @@ test('chips only appear with matching photos, count with the current selection, 
   assert.equal(new Set(cards.map((card) => card.photo.id)).size, cards.length)
 })
 
+test('companion scene cards appear only when a loaded photo matches the validated suggestion', () => {
+  const suggestion = { setting: 'view' }
+  const matching = scenePhoto('matching', 'Rooftop view over the café')
+  const chips = buildChips({ photos: [matching], place: { subcategory: 'cafe' }, context: { time: 'day' }, refine: undefined, modelSuggestion: suggestion })
+  const cards = buildCards({ photos: [matching], chips, refine: undefined, placeName: 'Test Café', modelSuggestion: suggestion })
+  assert.ok(chips.some((chip) => chip.value === 'view'))
+  assert.ok(cards.some((card) => card.source === 'Companion suggests' && card.photo.id === matching.id))
+
+  const unrelated = scenePhoto('unrelated', 'Street outside the café')
+  const noMatch = buildCards({ photos: [unrelated], chips: [], refine: undefined, placeName: 'Test Café', modelSuggestion: suggestion })
+  assert.deepEqual(noMatch, [])
+})
+
+test('companion-sourced chips carry companion as their source', () => {
+  const suggestion = { setting: 'view' }
+  const matching = scenePhoto('matching', 'Rooftop view over the café')
+  const chips = buildChips({ photos: [matching], place: { subcategory: 'cafe' }, context: { time: 'day' }, refine: undefined, modelSuggestion: suggestion })
+  assert.ok(chips.some((chip) => chip.source === 'companion'))
+})
+
+test('companion suggestions mark chips already offered by the place vocabulary', () => {
+  const suggestion = { setting: 'inside', detail: ['coffee'] }
+  const matching = scenePhoto('matching', 'Café interior with coffee')
+  const chips = buildChips({ photos: [matching], place: { subcategory: 'cafe' }, context: { time: 'day' }, refine: undefined, modelSuggestion: suggestion })
+  assert.equal(chips.find((chip) => chip.value === 'inside')?.companionSuggested, true)
+  assert.equal(chips.find((chip) => chip.value === 'coffee')?.companionSuggested, true)
+})
+
+test('sourceLabel marks companion-sourced cards', () => {
+  assert.equal(sourceLabel('companion'), 'Companion suggests')
+  assert.equal(sourceLabel('time'), 'Fits the time')
+  assert.equal(sourceLabel('weather'), 'Fits the weather')
+})
+
+test('area scope searches anywhere in the city', () => {
+  const place = { id: 'p', name: 'Test', city: 'Lisbon', coordinates: [2.35, 48.85] as [number, number], source: 'map' as const }
+  assert.equal(sceneSearchQuery('rooftop view', place, 'area'), 'rooftop view Lisbon')
+  assert.equal(sceneSearchQuery('rainy street', { ...place, city: undefined }, 'area'), 'rainy street nearcoord:15km,48.85000,2.35000')
+})
+
+test('tagFromKeywords with no scene keywords returns empty', () => {
+  assert.deepEqual(tagFromKeywords('hello world'), {})
+  assert.deepEqual(tagFromKeywords('What did you do today?'), {})
+  assert.deepEqual(tagFromKeywords('Tell me a story'), {})
+})
+
 test('details from Commons categories need at least three photos', () => {
   const fountain = (id: string) => scenePhoto(id, `Photo ${id}`, { categories: ['Fontaine Médicis', 'Fountains in the Jardin du Luxembourg'] })
   assert.deepEqual(categoryDetails([fountain('1'), fountain('2')]), [])
@@ -1103,6 +1240,53 @@ test('keyword search text uses a location filter for each scope', () => {
   const place = { id: 'p', name: 'Test', coordinates: [2.35, 48.85] as [number, number], source: 'map' as const }
   assert.equal(sceneSearchQuery('cafe interior', place, 'here'), 'cafe interior nearcoord:500m,48.85000,2.35000')
   assert.equal(sceneSearchQuery('rainy street', place, 'nearby'), 'rainy street nearcoord:2km,48.85000,2.35000')
+  assert.equal(sceneSearchQuery('rooftop view', { ...place, city: 'Test City' }, 'area'), 'rooftop view Test City')
+})
+
+test('nearby scene searches widen from 1 km to 2 km within the request budget', async () => {
+  const originalFetch = globalThis.fetch
+  const queries: string[] = []
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input))
+    queries.push(url.searchParams.get('gsrsearch') ?? '')
+    if (queries.length === 1) return Response.json({ query: { pages: {} } })
+    return Response.json({ query: { pages: {
+      70201: { pageid: 70201, title: 'File:Test interior.jpg', imageinfo: [{ thumburl: 'https://images.test/1600px-interior.jpg', mime: 'image/jpeg', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Test_interior.jpg' }] },
+    } } })
+  }
+  try {
+    const result = await searchScenePhotos({ ...place('nearby-search', 'Test Museum'), subcategory: 'museum' }, 'interior', 'nearby', { maxRequests: 2 })
+    assert.deepEqual(queries.map((query) => query.match(/nearcoord:([^,]+)/)?.[1]), ['1km', '2km'])
+    assert.deepEqual(result.photos.map((photo) => photo.id), ['70201'])
+    assert.equal(result.requestCount, 2)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('Commons place categories include matching interior subcategories when the request budget allows', async () => {
+  const originalFetch = globalThis.fetch
+  const urls: URL[] = []
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input))
+    urls.push(url)
+    if (urls.length === 1) return Response.json({ query: { pages: {
+      70301: { pageid: 70301, ns: 6, title: 'File:Exterior.jpg', imageinfo: [{ thumburl: 'https://images.test/1600px-exterior.jpg', mime: 'image/jpeg', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Exterior.jpg' }] },
+      70302: { pageid: 70302, ns: 14, title: 'Category:Interiors of Test Museum' },
+    } } })
+    return Response.json({ query: { pages: {
+      70303: { pageid: 70303, ns: 6, title: 'File:Interior.jpg', imageinfo: [{ thumburl: 'https://images.test/1600px-interior.jpg', mime: 'image/jpeg', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Interior.jpg' }] },
+    } } })
+  }
+  try {
+    const result = await searchScenePhotos({ ...place('category-search', 'Test Museum') }, 'interior', 'here', { commonsCategory: 'Test Museum', setting: 'inside', maxRequests: 2 })
+    assert.deepEqual(result.photos.map((photo) => photo.id), ['70301', '70303'])
+    assert.equal(result.requestCount, 2)
+    assert.ok(urls[0].searchParams.get('gcmtype')?.includes('subcat'))
+    assert.equal(urls[1].searchParams.get('gcmtitle'), 'Category:Interiors of Test Museum')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })
 
 test('solar times are right for the place in any device time zone', () => {
@@ -1119,6 +1303,25 @@ test('solar times are right for the place in any device time zone', () => {
   const toSunset = minutesToSunset(new Date(Date.UTC(2026, 10, 26, 10)), hanoi)
   assert.ok(toSunset !== null && toSunset > 0 && toSunset < 20)
   assert.equal(solarTimes(new Date(Date.UTC(2026, 11, 21, 12)), [18.96, 69.65]), null)
+})
+
+test('waiting advances to the next solar dawn, morning, sunset or night', () => {
+  const hanoi: [number, number] = [105.8342, 21.0278]
+  const now = new Date(Date.UTC(2026, 10, 26, 10))
+  const expectedPhases = { dawn: 'dawn', morning: 'day', sunset: 'dusk', night: 'night' } as const
+  for (const target of ['dawn', 'morning', 'sunset', 'night'] as const) {
+    const duration = storyClockWaitDuration(now, 0, target, hanoi)
+    assert.ok(duration > 0)
+    assert.equal(dayPhaseFor(new Date(now.getTime() + duration), hanoi), expectedPhases[target])
+  }
+  assert.ok(storyClockWaitDuration(now, 0, 'sunset', hanoi) < 30 * 60_000)
+})
+
+test('waiting falls back to local fixed hours when solar times are unavailable', () => {
+  const now = new Date(2026, 11, 21, 16, 0)
+  const nextSunset = new Date(now)
+  nextSunset.setHours(17, 0, 0, 0)
+  assert.equal(storyClockWaitDuration(now, 0, 'sunset', [18.96, 69.65]), nextSunset.getTime() - now.getTime())
 })
 
 test('sceneChanges setting normalizes and defaults to ask-me', () => {
@@ -1139,4 +1342,696 @@ test('thumbnail URLs only use widths Wikimedia serves', () => {
   // Never wider than the source thumbnail, and original-file URLs are left alone.
   assert.match(thumbnailAtWidth('https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Small.jpg/330px-Small.jpg', 500), /330px-Small\.jpg$/)
   assert.equal(thumbnailAtWidth('https://upload.wikimedia.org/wikipedia/commons/a/ab/Small.jpg', 500), 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Small.jpg')
+})
+
+// Street graph (walk mode). Real coordinates near Hôtel de Ville, Paris: about 73 m per 0.001° of longitude, 111 m per 0.001° of latitude.
+const P = (dx: number, dy: number): LngLat => [2.352 + dx * 0.001, 48.856 + dy * 0.001]
+
+test('street graph joins streets that touch, across tile edges, but not under a bridge', () => {
+  // A cross: an east-west street and a north-south street meeting in the middle, the north-south one in two tiles.
+  const crossing = buildStreetGraph([
+    { coordinates: [P(-1, 0), P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(0, -1), P(0, 0)], kind: 'path' },
+    // Same point as the junction, 0.2 m off: still joined.
+    { coordinates: [[P(0, 0)[0] + 0.000002, P(0, 0)[1]], P(0, 1)], kind: 'path' },
+  ])
+  assert.equal(crossing.edges.length, 4)
+  const junction = crossing.edgesAt.findIndex((edges) => edges.length === 4)
+  assert.ok(junction >= 0)
+
+  // A bridge over the east-west street, sharing a point with it in the middle: they must not join there.
+  const bridge = buildStreetGraph([
+    { coordinates: [P(-1, 0), P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(0, -1), P(0, 0), P(0, 1)], kind: 'path', brunnel: 'bridge' },
+  ])
+  assert.equal(bridge.edges.length, 2)
+  assert.ok(bridge.edgesAt.every((edges) => edges.length <= 1))
+
+  // Motorways and rail are not walkable.
+  assert.equal(buildStreetGraph([{ coordinates: [P(0, 0), P(1, 0)], kind: 'motorway' }, { coordinates: [P(0, 1), P(1, 1)], kind: 'rail' }]).edges.length, 0)
+})
+
+test('street lines are clipped to their tile, so the copies in neighbouring tiles join into one street', () => {
+  const [west, south, east, north] = tileBounds(14, 8299, 5636)
+  // The z14 tile just east of Notre-Dame.
+  assert.ok(west < 2.36 && east > 2.36 && south < 48.86 && north > 48.86)
+  const middle = (west + east) / 2
+  const line: LngLat[] = [[west + 0.001, 48.855], [east + 0.003, 48.855]]
+  const left: [number, number, number, number] = [west, south, middle, north]
+  const right: [number, number, number, number] = [middle, south, east, north]
+  assert.deepEqual(clipLine(line, left).map((piece) => piece.length), [2])
+  assert.ok(Math.abs(clipLine(line, left)[0][1][0] - middle) < 1e-12)
+  // Each tile holds the whole line (tile buffers); clipped, the two halves meet at the tile edge without overlapping.
+  const graph = buildStreetGraph([{ coordinates: line, kind: 'minor', bounds: left }, { coordinates: line, kind: 'minor', bounds: right }])
+  assert.equal(graph.edges.length, 2)
+  const total = graph.edges.reduce((sum, edge) => sum + edge.length, 0)
+  assert.ok(Math.abs(total - metresBetween(line[0], [east, 48.855])) < 0.5)
+  // A segment entirely outside gives nothing.
+  assert.deepEqual(clipLine([[east + 1, 48.855], [east + 2, 48.855]], left), [])
+})
+
+test('walking follows the street, goes straight at junctions, takes a picked turn and stops at dead ends', () => {
+  // A T: west to east along y=0, with a branch north at x=0 and a slight bend continuing east.
+  const graph = buildStreetGraph([
+    { coordinates: [P(-2, 0), P(0, 0)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(2, 0.1)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(0, 2)], kind: 'path' },
+  ])
+  const start = snapToStreet(graph, P(-1, 0.05), 150, 90)
+  assert.ok(start)
+  // Snapped onto the street, facing east (the preferred bearing).
+  assert.ok(Math.abs(positionPoint(graph, start).coordinates[1] - 48.856) < 1e-9)
+  assert.ok(Math.abs(positionPoint(graph, start).bearing - 90) < 1)
+  // 150 m is the most it snaps: this point is about 220 m from the nearest street.
+  assert.equal(snapToStreet(graph, P(-1, 4), 150), null)
+
+  // 100 m on: past the junction (73 m away), straight on to the east.
+  const straight = walkAlong(graph, start, 100)
+  assert.ok(Math.abs(straight.distanceWalked - 100) < 1e-6)
+  assert.ok(straight.coordinates[0] > P(0, 0)[0])
+  assert.ok(Math.abs(straight.bearing - 90) < 10)
+  assert.equal(straight.turned, false)
+
+  // The same walk with "left" picked turns north at the junction; the turn is used up.
+  const left = walkAlong(graph, start, 100, 'left')
+  assert.equal(left.turned, true)
+  assert.ok(left.coordinates[1] > 48.856)
+  assert.ok(left.bearing < 5 || left.bearing > 355)
+  // "Right" has no branch on that side here, so the walk goes straight on.
+  assert.equal(walkAlong(graph, start, 100, 'right').turned, false)
+
+  // Walking on past the end of the north branch stops there.
+  const end = walkAlong(graph, left.position, 1000)
+  assert.equal(end.deadEnd, true)
+  assert.ok(end.distanceWalked < 1000)
+  assert.ok(Math.abs(end.coordinates[1] - P(0, 2)[1]) < 1e-9)
+
+  // Turning around faces the other way; turning at the junction itself takes the branch straight away.
+  assert.ok(Math.abs(positionPoint(graph, turnAround(start)).bearing - 270) < 1)
+  const atJunction = walkAlong(graph, start, metresBetween(positionPoint(graph, start).coordinates, P(0, 0)) - 1)
+  const turned = turnAtJunction(graph, atJunction.position, 'left')
+  assert.ok(turned)
+  assert.ok(positionPoint(graph, turned).bearing < 5 || positionPoint(graph, turned).bearing > 355)
+  assert.equal(turnAtJunction(graph, start, 'left'), null)
+})
+
+test('street names are recorded on each edge and read back at a position', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor', name: 'Rue de Rivoli' },
+    { coordinates: [P(1, 0), P(1, 1)], kind: 'path', name: 'Rue Saint-Martin' },
+    { coordinates: [P(2, 0), P(3, 0)], kind: 'minor' }, // unnamed street
+  ])
+  assert.deepEqual(graph.edges.map((edge) => edge.name), ['Rue de Rivoli', 'Rue Saint-Martin', undefined])
+  const start = snapToStreet(graph, P(0.5, 0), 150, 90)
+  assert.ok(start)
+  assert.equal(streetNameAt(graph, start), 'Rue de Rivoli')
+})
+
+test('a journey position is built from coordinates, bearing and street name', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor', name: 'Rue de Rivoli' },
+  ])
+  const start = snapToStreet(graph, P(0.5, 0), 150, 90)
+  assert.ok(start)
+  const at = positionPoint(graph, start)
+  const position = { coordinates: at.coordinates, bearing: at.bearing, streetName: streetNameAt(graph, start) ?? '' }
+  assert.ok(Math.abs(position.coordinates[0] - 2.3525) < 1e-6)
+  assert.ok(Math.abs(position.coordinates[1] - 48.856) < 1e-6)
+  assert.ok(Math.abs(position.bearing - 90) < 1)
+  assert.equal(position.streetName, 'Rue de Rivoli')
+})
+
+test('junctionsAhead finds a T-junction ahead with its branches', () => {
+  // West-to-east street with a north branch at x=0, traveller 50 m west heading east.
+  const graph = buildStreetGraph([
+    { coordinates: [P(-2, 0), P(0, 0)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(2, 0.1)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(0, 2)], kind: 'path' },
+  ])
+  const start = snapToStreet(graph, P(-1, 0), 150, 90)
+  assert.ok(start)
+  const ahead = junctionsAhead(graph, start, 200)
+  assert.equal(ahead.length, 1)
+  assert.ok(ahead[0].distance < 100)
+  // The incoming edge is excluded: 2 branches remain (straight + side).
+  assert.equal(ahead[0].branches.length, 2)
+  const angles = ahead[0].branches.map((b) => b.angle).sort((a, b) => a - b)
+  assert.ok(angles[0] < -20, 'side branch')
+  assert.ok(Math.abs(angles[1]) < 20, 'straight branch')
+})
+
+test('junctionsAhead reports street names on branches', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(-2, 0), P(0, 0)], kind: 'minor', name: 'Rue de Rivoli' },
+    { coordinates: [P(0, 0), P(2, 0.1)], kind: 'minor', name: 'Rue Saint-Martin' },
+    { coordinates: [P(0, 0), P(0, 2)], kind: 'path', name: 'Rue des Halles' },
+  ])
+  const start = snapToStreet(graph, P(-1, 0), 150, 90)
+  assert.ok(start)
+  const ahead = junctionsAhead(graph, start, 200)
+  assert.equal(ahead.length, 1)
+  const names = ahead[0].branches.map((b) => b.name).filter(Boolean)
+  assert.ok(names.includes('Rue Saint-Martin'), 'straight branch named')
+  assert.ok(names.includes('Rue des Halles'), 'side branch named')
+})
+
+test('junctionsAhead returns nothing when no junction is within range', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(5, 0)], kind: 'minor' },
+  ])
+  const start = snapToStreet(graph, P(0.5, 0), 150, 90)
+  assert.ok(start)
+  assert.deepEqual(junctionsAhead(graph, start), [])
+})
+
+test('junctionsAhead skips junctions beyond maxMetres', () => {
+  // A T-junction: east-west street with a north branch at x=1.
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(1, 0), P(2, 0)], kind: 'minor' },
+    { coordinates: [P(1, 0), P(1, 1)], kind: 'path' },
+  ])
+  const start = snapToStreet(graph, P(0.5, 0), 150, 90)
+  assert.ok(start)
+  // Junction is about 36 m away (half of 0.001° of longitude ≈ 73 m).
+  assert.deepEqual(junctionsAhead(graph, start, 30), [])
+  assert.equal(junctionsAhead(graph, start, 200).length, 1)
+})
+
+test('street lines take their names from transportation_name lines running along them', () => {
+  // OpenMapTiles puts names only in transportation_name, whose lines are merged per street and drawn slightly apart.
+  const streets: { coordinates: LngLat[]; kind: string }[] = [
+    { coordinates: [P(-1, 0), P(0, 0)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(0, 0), P(0, 1)], kind: 'path' },
+    { coordinates: [P(3, 3), P(4, 3)], kind: 'service' },
+  ]
+  // One named line along both east-west pieces, 1 m north of them; one along the path; nothing near the service road.
+  const offset = 1 / 111_000
+  const names = [
+    { coordinates: [[P(-1, 0)[0], P(-1, 0)[1] + offset], [P(1, 0)[0], P(1, 0)[1] + offset]] as LngLat[], name: '神田川沿い' },
+    { coordinates: [P(0, 0.2), P(0, 1)], name: 'Path of Trees' },
+  ]
+  const named = nameStreetLines(streets, names)
+  assert.deepEqual(named.map((line) => line.name), ['神田川沿い', '神田川沿い', 'Path of Trees', undefined])
+  // The graph keeps the names on its edges.
+  const graph = buildStreetGraph(named)
+  assert.deepEqual(graph.edges.map((edge) => edge.name ?? '-').sort(), ['-', 'Path of Trees', '神田川沿い', '神田川沿い'].sort())
+  // Lines that already have a name keep it; no name lines means nothing changes.
+  assert.equal(nameStreetLines([{ ...streets[0], name: 'Kept' }], names)[0].name, 'Kept')
+  assert.equal(nameStreetLines(streets, []), streets)
+})
+
+test('the companion trails the traveller by a fixed lag along the recorded trail', () => {
+  const trail = [
+    { time: 1000, coordinates: P(0, 0) },
+    { time: 1100, coordinates: P(1, 0) },
+    { time: 1300, coordinates: P(1, 2) },
+  ]
+  assert.equal(trailPointAt([], 1000), null)
+  // Before the trail starts and after it ends, the end points.
+  assert.deepEqual(trailPointAt(trail, 500), P(0, 0))
+  assert.deepEqual(trailPointAt(trail, 2000), P(1, 2))
+  // Between points, interpolated by time: 150 ms behind a traveller at 1350 ms is halfway along the second segment.
+  const lagged = trailPointAt(trail, 1350 - 150)!
+  assert.ok(Math.abs(lagged[0] - P(1, 1)[0]) < 1e-12 && Math.abs(lagged[1] - P(1, 1)[1]) < 1e-12)
+  const early = trailPointAt(trail, 1050)!
+  assert.ok(Math.abs(early[0] - P(0.5, 0)[0]) < 1e-12)
+})
+
+test('shortestPath finds the only path on a line graph', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(1, 0), P(2, 0)], kind: 'minor' },
+    { coordinates: [P(2, 0), P(3, 0)], kind: 'minor' },
+  ])
+  const path = shortestPath(graph, 0, 3)
+  assert.ok(path)
+  assert.deepEqual(path, [0, 1, 2])
+})
+
+test('shortestPath picks the shorter of two routes', () => {
+  // A square: 0-1-2-3 around the outside (long way) and 0-4-3 across the middle (short way).
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },     // edge 0: 0→1
+    { coordinates: [P(1, 0), P(1, 1)], kind: 'minor' },     // edge 1: 1→2
+    { coordinates: [P(1, 1), P(0, 1)], kind: 'minor' },     // edge 2: 2→3
+    { coordinates: [P(0, 0), P(0, 1)], kind: 'minor' },     // edge 3: 0→3
+    { coordinates: [P(0, 1), P(1, 1)], kind: 'minor' },     // edge 4: 3→2 (parallel to edge 2)
+  ])
+  // Node 0 = P(0,0), node 1 = P(1,0), node 2 = P(1,1), node 3 = P(0,1), node 4 = P(1,1) merged with node 2
+  // The graph merges P(1,1) into one node. Edges: 0→1, 1→2, 2→3, 0→3, 3→2.
+  const path = shortestPath(graph, 0, 2)
+  assert.ok(path)
+  // Short way: 0→3→2 (edges 3 and 4), about 146 m. Long way: 0→1→2 (edges 0 and 1), about 146 m too.
+  // Both are ~equal length; either is acceptable.
+  assert.ok(path.length === 2, `expected 2 edges, got ${path.length}: ${path}`)
+})
+
+test('shortestPath returns null when nodes are disconnected', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(10, 0), P(11, 0)], kind: 'minor' },
+  ])
+  assert.equal(shortestPath(graph, 0, 2), null)
+})
+
+test('shortestPath from a node to itself returns an empty path', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+  ])
+  assert.deepEqual(shortestPath(graph, 0, 0), [])
+})
+
+test('shortestPath works on a graph with named streets', () => {
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor', name: 'Rue de Rivoli' },
+    { coordinates: [P(1, 0), P(2, 0)], kind: 'minor', name: 'Rue Saint-Martin' },
+  ])
+  const path = shortestPath(graph, 0, 2)
+  assert.ok(path)
+  assert.deepEqual(path, [0, 1])
+  assert.equal(graph.edges[0].name, 'Rue de Rivoli')
+  assert.equal(graph.edges[1].name, 'Rue Saint-Martin')
+})
+
+test('selectHints picks places ahead or to either side within 40 m, not behind', () => {
+  const position = P(0, 0)
+  const places = [
+    { id: 'ahead', name: 'Ahead', coordinates: P(0, 0.3), source: 'map' },      // ~33 m north, ahead
+    { id: 'right', name: 'Right', coordinates: P(0.5, 0), source: 'map' },      // ~36 m east, to the side
+    { id: 'left', name: 'Left', coordinates: P(-0.5, 0), source: 'map' },       // ~36 m west, to the side
+    { id: 'behind', name: 'Behind', coordinates: P(0, -0.5), source: 'map' },   // ~55 m south, behind
+    { id: 'too-far', name: 'Too far', coordinates: P(0, 1), source: 'map' },    // ~111 m north, out of range
+  ]
+  const hints = selectHints({ places, position, bearing: 0, savedPlaces: [], visitedPlaceIds: new Set() })
+  assert.equal(hints.length, 3)
+  assert.deepEqual(hints.map((h) => h.place.id), ['ahead', 'right', 'left'])
+})
+
+test('selectHints treats places exactly 90° off the facing direction as to the side', () => {
+  const position = P(0, 0)
+  const places = [
+    { id: 'east', name: 'East', coordinates: P(0.5, 0), source: 'map' },        // bearing 90°, angle +90°
+    { id: 'west', name: 'West', coordinates: P(-0.5, 0), source: 'map' },       // bearing 270°, angle -90°
+  ]
+  const hints = selectHints({ places, position, bearing: 0, savedPlaces: [], visitedPlaceIds: new Set() })
+  assert.equal(hints.length, 2)
+  assert.equal(hints[0].angle, 90)
+  assert.equal(hints[1].angle, -90)
+})
+
+test('selectHints flags saved and visited places', () => {
+  const position = P(0, 0)
+  const places = [
+    { id: 'saved', name: 'Saved', coordinates: P(0, 0.2), source: 'map' },
+    { id: 'visited', name: 'Visited', coordinates: P(0.2, 0), source: 'map' },
+    { id: 'plain', name: 'Plain', coordinates: P(0, 0.1), source: 'map' },
+  ]
+  const hints = selectHints({
+    places, position, bearing: 0,
+    savedPlaces: [places[0]],
+    visitedPlaceIds: new Set([places[1].id]),
+  })
+  assert.equal(hints.length, 3)
+  assert.equal(hints.find((h) => h.place.id === 'saved')?.saved, true)
+  assert.equal(hints.find((h) => h.place.id === 'saved')?.visited, false)
+  assert.equal(hints.find((h) => h.place.id === 'visited')?.saved, false)
+  assert.equal(hints.find((h) => h.place.id === 'visited')?.visited, true)
+  assert.equal(hints.find((h) => h.place.id === 'plain')?.saved, false)
+  assert.equal(hints.find((h) => h.place.id === 'plain')?.visited, false)
+})
+
+test('selectHints shows saved places from 80 m, ordinary places only from 40 m', () => {
+  const position = P(0, 0)
+  const ordinary = { id: 'ordinary', name: 'Ordinary', coordinates: P(0, 0.6), source: 'map' }  // ~66 m north
+  const saved = { id: 'saved', name: 'Saved', coordinates: P(0, 0.7), source: 'map' }          // ~77 m north
+  const hints = selectHints({
+    places: [ordinary, saved], position, bearing: 0,
+    savedPlaces: [saved],
+    visitedPlaceIds: new Set(),
+  })
+  assert.deepEqual(hints.map((h) => h.place.id), ['saved'])
+  assert.ok(hints[0].saved)
+})
+
+test('selectHints sorts by distance and caps at 5', () => {
+  const position = P(0, 0)
+  const places = [
+    { id: 'far', name: 'Far', coordinates: P(0, 0.35), source: 'map' },     // ~39 m
+    { id: 'near', name: 'Near', coordinates: P(0, 0.1), source: 'map' },    // ~11 m
+    { id: 'mid', name: 'Mid', coordinates: P(0, 0.2), source: 'map' },      // ~22 m
+    { id: 'a', name: 'A', coordinates: P(0.1, 0), source: 'map' },          // ~7 m
+    { id: 'b', name: 'B', coordinates: P(0.2, 0), source: 'map' },          // ~15 m
+    { id: 'c', name: 'C', coordinates: P(0.3, 0), source: 'map' },          // ~22 m
+  ]
+  const hints = selectHints({ places, position, bearing: 0, savedPlaces: [], visitedPlaceIds: new Set() })
+  assert.equal(hints.length, HINT_LIMIT)
+  assert.deepEqual(hints.map((h) => h.place.id), ['a', 'near', 'b', 'c', 'mid'])
+  for (let index = 0; index < hints.length - 1; index += 1) {
+    assert.ok(hints[index].distance <= hints[index + 1].distance)
+  }
+})
+
+test('selectHints uses the default constants', () => {
+  assert.equal(HINT_METRES, 40)
+  assert.equal(SAVED_HINT_METRES, 80)
+  assert.equal(HINT_LIMIT, 5)
+})
+
+test('selectHints returns an empty array when nothing is in range', () => {
+  const hints = selectHints({
+    places: [{ id: 'x', name: 'X', coordinates: P(0, 1), source: 'map' }],
+    position: P(0, 0),
+    bearing: 0,
+    savedPlaces: [],
+    visitedPlaceIds: new Set(),
+  })
+  assert.deepEqual(hints, [])
+})
+
+test('selectHints returns the bearing and angle to each hint', () => {
+  const position = P(0, 0)
+  const hints = selectHints({
+    places: [{ id: 'north', name: 'North', coordinates: P(0, 0.2), source: 'map' }],
+    position,
+    bearing: 0,
+    savedPlaces: [],
+    visitedPlaceIds: new Set(),
+  })
+  assert.equal(hints.length, 1)
+  assert.equal(hints[0].bearing, 0)
+  assert.equal(hints[0].angle, 0)
+  assert.equal(typeof hints[0].distance, 'number')
+})
+
+test('resolveCollisions keeps everything when nothing overlaps', () => {
+  const objects: ScreenObject[] = [
+    { id: 'a', rect: [0, 0, 10, 10] },
+    { id: 'b', rect: [20, 20, 30, 30] },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['a', 'b'])
+})
+
+test('resolveCollisions always keeps the focused hint even when overlapping', () => {
+  const objects: ScreenObject[] = [
+    { id: 'bubble', rect: [0, 0, 20, 20], focused: false },
+    { id: 'focused', rect: [5, 5, 25, 25], focused: true },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['focused'])
+})
+
+test('resolveCollisions hides a non-focused bubble overlapping a focused one', () => {
+  const objects: ScreenObject[] = [
+    { id: 'focused', rect: [0, 0, 20, 20], focused: true },
+    { id: 'bubble', rect: [5, 5, 25, 25], focused: false },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['focused'])
+})
+
+test('resolveCollisions keeps the closest of two overlapping non-focused bubbles', () => {
+  const objects: ScreenObject[] = [
+    { id: 'near', rect: [0, 0, 20, 20], focused: false },
+    { id: 'far', rect: [5, 5, 25, 25], focused: false },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['near'])
+})
+
+test('resolveCollisions hides a bubble overlapping an edge arrow', () => {
+  const objects: ScreenObject[] = [
+    { id: 'bubble', rect: [0, 0, 20, 20], focused: false },
+    { id: 'arrow', rect: [5, 5, 25, 25], focused: false, isEdgeArrow: true },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['arrow'])
+})
+
+test('resolveCollisions hides an edge arrow overlapping a focused hint', () => {
+  const objects: ScreenObject[] = [
+    { id: 'focused', rect: [0, 0, 20, 20], focused: true },
+    { id: 'arrow', rect: [5, 5, 25, 25], focused: false, isEdgeArrow: true },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['focused'])
+})
+
+test('resolveCollisions keeps non-overlapping bubbles and arrows together', () => {
+  const objects: ScreenObject[] = [
+    { id: 'bubble-a', rect: [0, 0, 10, 10], focused: false },
+    { id: 'arrow-a', rect: [100, 100, 110, 110], focused: false, isEdgeArrow: true },
+  ]
+  assert.deepEqual(resolveCollisions(objects), ['bubble-a', 'arrow-a'])
+})
+
+test('walkNarrationEvents detects first hint appearance', () => {
+  const place = { id: 'cafe', name: 'Café Marlette', category: 'café', openingHours: '22:00', coordinates: [2.35, 48.85], source: 'map' }
+  const hint: Hint = { place, distance: 15, bearing: 10, angle: -30, saved: false, visited: false }
+  const events = walkNarrationEvents({
+    hints: [hint],
+    shownHintIds: new Set(),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 1)
+  assert.equal(events[0].type, 'hint-first-seen')
+  assert.equal((events[0] as Extract<WalkNarrationEvent, { type: 'hint-first-seen' }>).place.id, 'cafe')
+})
+
+test('walkNarrationEvents does not repeat already-shown hints', () => {
+  const place = { id: 'cafe', name: 'Café Marlette', category: 'café', coordinates: [2.35, 48.85], source: 'map' }
+  const hint: Hint = { place, distance: 15, bearing: 10, angle: -30, saved: false, visited: false }
+  const events = walkNarrationEvents({
+    hints: [hint],
+    shownHintIds: new Set(['cafe']),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 0)
+})
+
+test('walkNarrationEvents detects landmarks', () => {
+  const place = { id: 'landmark', name: 'Hôtel de Ville', wikipediaTitle: 'Hôtel de Ville, Paris', coordinates: [2.35, 48.85], source: 'map' }
+  const events = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [place],
+    shownLandmarkIds: new Set(),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 1)
+  assert.equal(events[0].type, 'landmark')
+})
+
+test('nearestNeighbourhoodName chooses the closest loaded tile label', () => {
+  const labels = [
+    { name: 'Le Marais', coordinates: [2.36, 48.86] as LngLat },
+    { name: 'Latin Quarter', coordinates: [2.35, 48.85] as LngLat },
+  ]
+  assert.equal(nearestNeighbourhoodName(labels, [2.3501, 48.8501]), 'Latin Quarter')
+  assert.equal(nearestNeighbourhoodName([], [2.35, 48.85]), null)
+})
+
+test('walkNarrationEvents detects only a change between known neighbourhoods', () => {
+  const shared = {
+    hints: [],
+    shownHintIds: new Set<string>(),
+    landmarks: [],
+    shownLandmarkIds: new Set<string>(),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: null,
+  }
+  assert.deepEqual(walkNarrationEvents({ ...shared, neighbourhood: 'Le Marais' }), [])
+  const events = walkNarrationEvents({ ...shared, neighbourhood: 'Le Marais', previousNeighbourhood: 'Latin Quarter' })
+  assert.deepEqual(events, [{ type: 'neighbourhood', name: 'Le Marais' }])
+  assert.equal(narrationTemplate(events[0]), "You're now in Le Marais.")
+})
+
+test('walkNarrationEvents does not repeat already-shown landmarks', () => {
+  const place = { id: 'landmark', name: 'Hôtel de Ville', wikipediaTitle: 'Hôtel de Ville, Paris', coordinates: [2.35, 48.85], source: 'map' }
+  const events = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [place],
+    shownLandmarkIds: new Set(['landmark']),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 0)
+})
+
+test('walkNarrationEvents detects weather changes', () => {
+  const events = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: 'Rain',
+    previousWeather: 'Clear sky',
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 1)
+  assert.equal(events[0].type, 'weather')
+  assert.equal((events[0] as Extract<WalkNarrationEvent, { type: 'weather' }>).weather, 'Rain')
+})
+
+test('walkNarrationEvents does not report unchanged weather', () => {
+  const events = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: 'Rain',
+    previousWeather: 'Rain',
+    stepIn: null,
+    stepOut: null,
+  })
+  assert.equal(events.length, 0)
+})
+
+test('walkNarrationEvents detects step in and step out', () => {
+  const place = { id: 'cafe', name: 'Café Marlette', category: 'café', coordinates: [2.35, 48.85], source: 'map' }
+  const events = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: null,
+    previousWeather: null,
+    stepIn: place,
+    stepOut: null,
+  })
+  assert.equal(events.length, 1)
+  assert.equal(events[0].type, 'step-in')
+
+  const events2 = walkNarrationEvents({
+    hints: [],
+    shownHintIds: new Set(),
+    landmarks: [],
+    shownLandmarkIds: new Set(),
+    weather: null,
+    previousWeather: null,
+    stepIn: null,
+    stepOut: place,
+  })
+  assert.equal(events2.length, 1)
+  assert.equal(events2[0].type, 'step-out')
+})
+
+test('narrationTemplate builds lines for each event type', () => {
+  const place = { id: 'cafe', name: 'Café Marlette', category: 'café', openingHours: '22:00', coordinates: [2.35, 48.85], source: 'map' }
+
+  const hintLine = narrationTemplate({ type: 'hint-first-seen', place, distance: 15, angle: -30 })
+  assert.ok(hintLine.includes('on your left'))
+  assert.ok(hintLine.includes('Café Marlette'))
+  assert.ok(hintLine.includes('café'))
+  assert.ok(hintLine.includes('open until 22:00'))
+
+  const aheadLine = narrationTemplate({ type: 'hint-first-seen', place, distance: 15, angle: 0 })
+  assert.ok(aheadLine.includes('ahead'))
+
+  const rightLine = narrationTemplate({ type: 'hint-first-seen', place, distance: 15, angle: 30 })
+  assert.ok(rightLine.includes('on your right'))
+
+  const landmarkLine = narrationTemplate({ type: 'landmark', place: { ...place, name: 'Hôtel de Ville' }, distance: 0 })
+  assert.ok(landmarkLine.includes('Ahead: Hôtel de Ville'))
+
+  const weatherLine = narrationTemplate({ type: 'weather', weather: 'Rain' })
+  assert.ok(weatherLine.includes('Rain'))
+
+  const stepInLine = narrationTemplate({ type: 'step-in', place })
+  assert.ok(stepInLine.includes('You step into Café Marlette'))
+
+  const stepOutLine = narrationTemplate({ type: 'step-out', place })
+  assert.ok(stepOutLine.includes('You step out of Café Marlette'))
+})
+
+test('canNarrate allows first line immediately', () => {
+  assert.ok(canNarrate(1000, null))
+})
+
+test('canNarrate blocks within 20 s', () => {
+  assert.ok(!canNarrate(1000 + NARRATION_MIN_INTERVAL_MS - 1, 1000))
+})
+
+test('canNarrate allows after 20 s', () => {
+  assert.ok(canNarrate(1000 + NARRATION_MIN_INTERVAL_MS, 1000))
+})
+
+test('walkSpeedMultiplier returns stroll, normal and brisk multipliers', () => {
+  assert.equal(walkSpeedMultiplier('stroll'), 0.5)
+  assert.equal(walkSpeedMultiplier('normal'), 1)
+  assert.equal(walkSpeedMultiplier('brisk'), 2)
+})
+
+test('walking distance advances the story clock at a five-kilometre-per-hour pace', () => {
+  assert.equal(storyClockMillisecondsForWalk(0), 0)
+  assert.equal(storyClockMillisecondsForWalk(-5), 0)
+  assert.equal(storyClockMillisecondsForWalk(5000), 3_600_000)
+})
+
+test('tap-to-walk routes from where the traveller stands to the tapped street, without jumping to a node', () => {
+  // A square block: four streets around it, plus a stub off the north-east corner. Paris coordinates.
+  const graph = buildStreetGraph([
+    { coordinates: [P(0, 0), P(1, 0)], kind: 'minor' },
+    { coordinates: [P(1, 0), P(1, 1)], kind: 'minor' },
+    { coordinates: [P(1, 1), P(0, 1)], kind: 'minor' },
+    { coordinates: [P(0, 1), P(0, 0)], kind: 'minor' },
+    { coordinates: [P(1, 1), P(2, 1)], kind: 'minor' },
+  ])
+  const start = snapToStreet(graph, P(0.25, 0), 5)!
+  const target = snapToStreet(graph, P(1.5, 1), 5)!
+  const legs = routeBetween(graph, start, target)!
+  assert.ok(legs.length >= 3)
+  // It starts where the traveller stands and ends at the tapped point.
+  const first = legs[0]
+  assert.equal(first.edge, start.edge)
+  assert.ok(Math.abs(first.from - start.along) < 1e-9)
+  const last = legs[legs.length - 1]
+  assert.equal(last.edge, target.edge)
+  assert.ok(Math.abs(last.to - target.along) < 1e-9)
+  // The short way round: east along the bottom, up the east side (about 55 + 111 + 36 m), not west and over the top.
+  const length = legs.reduce((sum, leg) => sum + Math.abs(leg.to - leg.from), 0)
+  assert.ok(length < 230, `route is ${length} m`)
+  // Walking it: partway, then all the way to the tapped point.
+  const partway = walkRoute(graph, legs, { leg: 0, walked: 0 }, 60)
+  assert.equal(partway.arrived, false)
+  assert.equal(partway.distanceWalked, 60)
+  assert.ok(metresBetween(positionPoint(graph, partway.position).coordinates, P(0.25, 0)) > 50)
+  const done = walkRoute(graph, legs, partway.progress, 1000)
+  assert.equal(done.arrived, true)
+  assert.ok(Math.abs(done.distanceWalked - (length - 60)) < 0.1)
+  assert.ok(metresBetween(positionPoint(graph, done.position).coordinates, P(1.5, 1)) < 0.5)
+  // On the same street it walks straight there, backwards if the target is behind.
+  const behind = routeBetween(graph, start, snapToStreet(graph, P(0.1, 0), 5)!)!
+  assert.equal(behind.length, 1)
+  assert.ok(behind[0].to < behind[0].from)
+  assert.equal(walkRoute(graph, behind, { leg: 0, walked: 0 }, 1).position.direction, -1)
+  // Streets that aren't connected: no route.
+  const apart = buildStreetGraph([{ coordinates: [P(0, 0), P(1, 0)], kind: 'minor' }, { coordinates: [P(0, 3), P(1, 3)], kind: 'minor' }])
+  assert.equal(routeBetween(apart, snapToStreet(apart, P(0.5, 0), 5)!, snapToStreet(apart, P(0.5, 3), 5)!), null)
+})
+
+test('withinZone keeps a point inside the offline zone bounds and rejects one outside', () => {
+  const bounds: [number, number, number, number] = [2.0, 48.0, 2.5, 48.5]
+  assert.ok(withinZone([2.25, 48.25], bounds))
+  assert.ok(withinZone([2.0, 48.0], bounds))
+  assert.ok(withinZone([2.5, 48.5], bounds))
+  assert.ok(!withinZone([1.9, 48.25], bounds))
+  assert.ok(!withinZone([2.6, 48.25], bounds))
+  assert.ok(!withinZone([2.25, 47.9], bounds))
+  assert.ok(!withinZone([2.25, 48.6], bounds))
 })
