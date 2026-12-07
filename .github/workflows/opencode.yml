@@ -49,6 +49,25 @@ jobs:
       - name: Copy CI rules and scripts
         run: cp .github/opencode-ci.md .github/opencode-report.sh .github/opencode-cleanup.sh .github/opencode_tools.py "$RUNNER_TEMP/"
 
+      # Pre-install dependencies and Playwright so the agent doesn't spend its 20-minute budget on npm/pnpm install.
+      # The pnpm cache means this usually takes under 30 s on a warm runner.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
       # The agent has no clock of its own: the CI rules tell it to check minutes used against OPENCODE_RUN_STARTED.
       # PR_HEAD_BEFORE is the PR's head before the agent pushes anything: its commits are compared against it.
       - name: Note the start time and the PR head
